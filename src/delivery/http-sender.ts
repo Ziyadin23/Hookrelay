@@ -95,5 +95,5 @@ function describeError(error: unknown, timeoutMs: number): string {
   if (name === 'TimeoutError') return `Timeout after ${timeoutMs}ms`;
   // fetch wraps network errors: TypeError('fetch failed', { cause: { code, message } }).
   if (cause?.code) return `${cause.code}: ${cause.message ?? message}`;
-  return cause?.message ?? message ?? String(error);
+  return cause?.message ?? message ?? 'Unknown error';
 }
