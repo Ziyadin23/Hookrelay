@@ -1,0 +1,131 @@
+// Data model for Hookrelay. See docs/PLAN.md §3 for the reasoning behind each table.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// A tenant. Authenticates with an API key; we store only its SHA-256 hash.
+model Application {
+  id           String   @id @default(cuid())
+  name         String
+  apiKeyHash   String   @unique @map("api_key_hash")
+  /// First characters of the key (e.g. "hr_3fA9k2"), safe to show in UIs.
+  apiKeyPrefix String   @map("api_key_prefix")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  endpoints Endpoint[]
+  events    Event[]
+
+  @@map("applications")
+}
+
+/// A destination URL owned by an application.
+model Endpoint {
+  id                  String    @id @default(cuid())
+  applicationId       String    @map("application_id")
+  url                 String
+  description         String?
+  /// "whsec_<base64>". Stored readable because we need it to compute signatures.
+  secret              String
+  /// Empty array = subscribed to all event types.
+  eventTypes          String[]  @map("event_types")
+  enabled             Boolean   @default(true)
+  disabledReason      String?   @map("disabled_reason")
+  disabledAt          DateTime? @map("disabled_at")
+  consecutiveFailures Int       @default(0) @map("consecutive_failures")
+  /// null = unlimited
+  rateLimitPerSecond  Int?      @map("rate_limit_per_second")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  deliveries  Delivery[]
+
+  @@index([applicationId, createdAt])
+  @@map("endpoints")
+}
+
+/// An event (message) sent in by an application. Immutable once created.
+model Event {
+  id             String   @id @default(cuid())
+  applicationId  String   @map("application_id")
+  eventType      String   @map("event_type")
+  payload        Json
+  idempotencyKey String?  @map("idempotency_key")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  deliveries  Delivery[]
+
+  /// Postgres treats NULLs as distinct, so events without a key never collide.
+  @@unique([applicationId, idempotencyKey])
+  @@index([applicationId, createdAt])
+  @@map("events")
+}
+
+enum DeliveryStatus {
+  PENDING
+  SUCCEEDED
+  /// Dead-letter: retries exhausted or a permanent error.
+  FAILED
+}
+
+/// The lifecycle of ONE event going to ONE endpoint.
+model Delivery {
+  id            String         @id @default(cuid())
+  eventId       String         @map("event_id")
+  endpointId    String         @map("endpoint_id")
+  status        DeliveryStatus @default(PENDING)
+  attemptCount  Int            @default(0) @map("attempt_count")
+  /// When the next attempt is due; null once finished.
+  nextAttemptAt DateTime?      @map("next_attempt_at")
+  lastError     String?        @map("last_error")
+  isReplay      Boolean        @default(false) @map("is_replay")
+  completedAt   DateTime?      @map("completed_at")
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+
+  event    Event             @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  endpoint Endpoint          @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+  attempts DeliveryAttempt[]
+
+  @@index([status, nextAttemptAt])
+  @@index([eventId])
+  @@index([endpointId, createdAt])
+  @@map("deliveries")
+}
+
+enum AttemptOutcome {
+  SUCCESS
+  RETRYABLE_FAILURE
+  PERMANENT_FAILURE
+}
+
+/// One row per HTTP attempt. Append-only history.
+model DeliveryAttempt {
+  id             String         @id @default(cuid())
+  deliveryId     String         @map("delivery_id")
+  /// 1-based.
+  attemptNumber  Int            @map("attempt_number")
+  outcome        AttemptOutcome
+  /// null on timeout / network error.
+  statusCode     Int?           @map("status_code")
+  responseTimeMs Int            @map("response_time_ms")
+  /// First 1 KB of the response body, for debugging.
+  responseBody   String?        @map("response_body")
+  error          String?
+  createdAt      DateTime       @default(now()) @map("created_at")
+
+  delivery Delivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+
+  /// The database enforces "an attempt is never recorded twice".
+  @@unique([deliveryId, attemptNumber])
+  @@map("delivery_attempts")
+}
