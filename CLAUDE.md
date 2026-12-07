@@ -61,6 +61,10 @@ SWE student who must be able to explain every design decision in interviews.
   so use `google-chrome --headless=new --screenshot=...` instead of bringing the
   window forward.
 
+- Load test: see `docs/LOAD_TEST.md` (k6 via `podman run grafana/k6`,
+  `loadtest/sink.ts`, `loadtest/cluster.ts`). Avoid unconditional writes to
+  shared rows (endpoints, applications) in the delivery hot path.
+
 ## Toolchain gotchas
 - **ESM everywhere** (NestJS 12 is ESM-only). Relative imports must end in `.js`,
   even from `.ts` files.

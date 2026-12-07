@@ -1,0 +1,89 @@
+# Load test
+
+Measured on 2026-12-07. Everything ran on one laptop, so the absolute numbers
+matter less than the shape: where the bottleneck is and what moved it.
+
+## Setup
+
+| | |
+|---|---|
+| Machine | AMD Ryzen 7 5800H (8 cores / 16 threads), 16 GB RAM, Fedora, Podman |
+| Postgres / Redis | 17-alpine / 7-alpine (AOF on), containers from `docker-compose.yml` |
+| Hookrelay | production build (`NODE_ENV=production`), `LOG_LEVEL=warn`, `WORKER_CONCURRENCY=50` |
+| Load | [k6](https://k6.io) 2.4 ([`loadtest/ingest.js`](../loadtest/ingest.js)): `POST /v1/events`, about 150-byte payloads, one endpoint subscribed |
+| Receiver | [`loadtest/sink.ts`](../loadtest/sink.ts): answers 200 immediately and records end-to-end latency (now minus the envelope's `timestamp`, i.e. accepted -> delivered) |
+
+`LOG_LEVEL=warn` turns off per-request access logs, so the measurement isn't
+dominated by writing log lines to a file.
+
+## Results
+
+| Scenario | API p50 | API p95 | Throughput | Errors | Delivered/s | End-to-end p50 / p95 |
+|---|---|---|---|---|---|---|
+| 1 API + 1 worker, 50 users back-to-back (max) | 178 ms | 490 ms | **237 req/s** | 0 | 202 | 42 ms / 4.1 s (backlog grows) |
+| 4 API + 2 workers, 100 users back-to-back (max) | 146 ms | 207–242 ms | **551–643 req/s** | 0 | 387–520 | 6–10 s / 9–16 s (backlog grows) |
+| **4 API + 2 workers, fixed 400 events/s for 60 s** | **17 ms** | **111 ms** | **399 req/s** | **0** | **400** | **21 ms / 217 ms** (p99 366 ms) |
+
+How to read it:
+
+- **Back-to-back users** (closed model) find the maximum: each simulated user
+  sends again the moment it gets a response. At the maximum, latency is mostly
+  queueing, and the worker can't quite keep up, so delivery latency grows for as
+  long as the test runs.
+- **A fixed arrival rate** (open model) is how real traffic behaves: requests keep
+  arriving whether or not the server keeps up. At 400 events/s every event was
+  delivered within 755 ms, with a p95 of 217 ms from "accepted" to "received".
+  k6 dropped 52 of ~24,000 iterations (0.2%) while it allocated more virtual
+  users; those requests were never sent, so they aren't server errors.
+
+## What limited it, and what changed
+
+**1. One API process is CPU-bound.** At 237 req/s the API process sat at ~110%
+CPU (one JavaScript thread plus GC), Postgres used ~100% of the machine's 1600%,
+and Redis ~1%. A CPU profile of the API under load (`node --cpu-prof`) put
+Prisma's client and its WebAssembly query compiler at about 28% of busy time,
+the largest single cost, followed by Node's HTTP/stream handling and the `pg`
+driver. The fix is horizontal: 4 processes gave 2.3–2.7x the throughput. On a
+real deployment that means more API containers behind a load balancer. Each one
+is stateless.
+
+**2. A hot row serialised the workers.** Scaling from one worker to two made
+delivery *slower* (202/s -> 178/s). `pg_stat_activity` showed 19 sessions
+waiting on a lock, all on
+
+```sql
+UPDATE endpoints SET consecutive_failures = 0 WHERE id = $1
+```
+
+Every successful delivery reset the endpoint's failure streak, even when it was
+already 0, so every delivery to the same endpoint queued for that one row lock.
+Making the update conditional (`... AND consecutive_failures > 0`) means the
+common case matches no row and locks nothing. Delivery with two workers went to
+387–520/s. A regression test checks that a successful delivery doesn't write the
+endpoint row (commit `fbdcfd3`).
+
+## Reproduce
+
+```bash
+docker compose up -d && npm run build
+export NODE_ENV=production LOG_LEVEL=warn WORKER_CONCURRENCY=50 ALLOW_PRIVATE_URLS=true
+node loadtest/sink.ts &                         # receiver on :4100
+API_PROCESSES=4 node loadtest/cluster.ts &      # or: node dist/main.js
+node dist/worker.js & node dist/worker.js &
+
+docker run --rm -i --network host -e ADMIN_API_KEY=$ADMIN_API_KEY \
+  -e MODE=open -e RATE=400 -e DURATION=60s \
+  -v "$PWD/loadtest:/scripts" grafana/k6 run /scripts/ingest.js
+curl -s localhost:4100/stats                    # delivery rate + end-to-end latency
+```
+
+`MODE=closed VUS=100` finds the maximum instead.
+
+## What wasn't tested
+
+- Several endpoints per event: fan-out multiplies worker load by the number of
+  subscribers.
+- Slow or failing receivers under load: retries add work, and a receiver that
+  answers in 2 s holds a worker slot for 2 s.
+- Postgres on separate hardware, connection pooling (PgBouncer), or running for
+  hours.

@@ -84,9 +84,22 @@
     empty reason (AggregateError)
   - Checked in a real browser against live data (screenshots in the PR history)
 
-## Next
-- **Phase 6 — Load test and docs:** k6 load test (throughput, p95), final
-  README with architecture diagram, API examples, ADRs.
+- **Phase 6 — Load test and docs** (2026-12-07)
+  - k6 load test (`loadtest/`), report in [`LOAD_TEST.md`](LOAD_TEST.md):
+    sustained 400 events/s with API p95 111 ms, zero errors, end-to-end p95
+    217 ms (4 API processes + 2 workers); one API process maxes at ~237 req/s
+  - Found and fixed a hot-row lock (every successful delivery updated the same
+    endpoint row): delivery with 2 workers went from 178/s to 387–520/s.
+    Regression test added and shown to fail on the old code
+  - Final README: architecture diagram, quick start, curl examples, guarantees,
+    retry schedule, receiver verification (snippet tested), Telegram, dashboard,
+    limitations
+  - 7 ADRs in [`adr/`](adr/)
+
+## Status
+**All six phases are done.** Possible next steps, none started: encrypt
+secrets at rest, pin connections to the checked IP (DNS rebinding), a
+per-application ingestion rate limit, a dashboard login.
 
 ## Concepts to be able to explain
 
@@ -134,6 +147,19 @@
    `{orderId, amount}`. Semantically equal, but receivers (and tests) must not
    depend on key order. Signatures are fine, because we sign the exact bytes we
    send.
+
+**Phase 6**
+1. **Open vs closed load models.** Closed (N users back-to-back) finds the
+   maximum, but hides latency, because users wait. Open (fixed arrival rate)
+   matches real traffic, which keeps coming when you slow down. Report p95 from
+   an open run at a sustainable rate.
+2. **Measure, then fix.** CPU per process showed the API was CPU-bound (scale
+   out), not the database. `pg_stat_activity` showed workers waiting on one row
+   lock, so the fix was a conditional UPDATE, not more workers. More workers
+   made it *worse*, which is the tell-tale sign of contention.
+3. **Hot rows.** Any row that every request updates (counters, "last seen",
+   streaks) serialises all of them. Avoid unconditional writes on shared rows;
+   write only when the value changes, or move counters out of the hot path.
 
 ## Open questions
 - None blocking. See "Notes for review" below.

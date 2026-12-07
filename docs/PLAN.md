@@ -555,6 +555,14 @@ Changes made during Phase 5:
 23. **`GET /v1/events` returns `deliveryCounts`,** so the dashboard shows failures
     at a glance without one request per event.
 
+Changes made during Phase 6:
+
+24. **k6 runs from its container image,** not a local install.
+    `loadtest/cluster.ts` (node:cluster) runs N API processes on one port, only
+    to measure scaling on one machine; production scales with containers.
+25. **Fixed during load testing:** the endpoint failure-streak reset is now
+    conditional (see LOAD_TEST.md).
+
 ## 9. Known limitations (to go in the README)
 
 - Signing secrets aren't encrypted at rest.
