@@ -1,0 +1,91 @@
+import Link from 'next/link';
+import { setEndpointEnabled } from '@/app/actions';
+import { Badge } from '@/components/Badge';
+import { SubmitButton } from '@/components/SubmitButton';
+import { api } from '@/lib/api';
+import { destination } from '@/lib/format';
+
+export const dynamic = 'force-dynamic';
+
+export default async function EndpointsPage() {
+  const endpoints = await api.listEndpoints();
+
+  return (
+    <>
+      <div className="page-header">
+        <h1>Endpoints</h1>
+      </div>
+      {endpoints.data.length === 0 ? (
+        <p className="empty">
+          No endpoints yet. Create one with POST /v1/endpoints.
+        </p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Destination</th>
+              <th>Event types</th>
+              <th>Status</th>
+              <th>Failure streak</th>
+              <th>Rate limit</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {endpoints.data.map((endpoint) => (
+              <tr key={endpoint.id}>
+                <td>
+                  <Link href={`/endpoints/${endpoint.id}`} className="strong">
+                    {destination(endpoint)}
+                  </Link>
+                  {endpoint.type === 'TELEGRAM' && (
+                    <span className="tag">telegram</span>
+                  )}
+                  {endpoint.description && (
+                    <div className="muted">{endpoint.description}</div>
+                  )}
+                </td>
+                <td>
+                  {endpoint.eventTypes.length ? (
+                    endpoint.eventTypes.join(', ')
+                  ) : (
+                    <span className="muted">all</span>
+                  )}
+                </td>
+                <td>
+                  <Badge value={endpoint.enabled ? 'enabled' : 'disabled'} />
+                  {endpoint.disabledReason && (
+                    <div className="error-text small">
+                      {endpoint.disabledReason}
+                    </div>
+                  )}
+                </td>
+                <td>{endpoint.consecutiveFailures}</td>
+                <td>
+                  {endpoint.rateLimitPerSecond
+                    ? `${endpoint.rateLimitPerSecond}/s`
+                    : '—'}
+                </td>
+                <td>
+                  <form
+                    action={setEndpointEnabled.bind(
+                      null,
+                      endpoint.id,
+                      !endpoint.enabled,
+                    )}
+                  >
+                    <SubmitButton
+                      variant={endpoint.enabled ? 'danger' : 'primary'}
+                    >
+                      {endpoint.enabled ? 'Disable' : 'Enable'}
+                    </SubmitButton>
+                  </form>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </>
+  );
+}

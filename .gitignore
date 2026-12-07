@@ -6,3 +6,5 @@ coverage/
 .env.*
 !.env.example
 src/generated/
+.next/
+next-env.d.ts

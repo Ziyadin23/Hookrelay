@@ -1,0 +1,148 @@
+import Link from 'next/link';
+import { replayToEndpoint, setEndpointEnabled } from '@/app/actions';
+import { Badge } from '@/components/Badge';
+import { SubmitButton } from '@/components/SubmitButton';
+import { api } from '@/lib/api';
+import { destination, relativeTime } from '@/lib/format';
+import { orNotFound } from '@/lib/load';
+import type { DeliveryStatus } from '@/lib/types';
+
+export const dynamic = 'force-dynamic';
+
+const FILTERS: { label: string; status?: DeliveryStatus }[] = [
+  { label: 'All' },
+  { label: 'Failed (dead-letter)', status: 'FAILED' },
+  { label: 'Pending', status: 'PENDING' },
+  { label: 'Succeeded', status: 'SUCCEEDED' },
+];
+
+export default async function EndpointPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ status?: string; cursor?: string }>;
+}) {
+  const { id } = await params;
+  const { status: rawStatus, cursor } = await searchParams;
+  const status = FILTERS.find((f) => f.status === rawStatus)?.status;
+  const [endpoint, deliveries] = await Promise.all([
+    orNotFound(api.getEndpoint(id)),
+    orNotFound(api.listEndpointDeliveries(id, { status, cursor })),
+  ]);
+
+  return (
+    <>
+      <p className="crumbs">
+        <Link href="/endpoints">Endpoints</Link> /{' '}
+        <span className="mono">{endpoint.id}</span>
+      </p>
+      <div className="page-header">
+        <div>
+          <h1 className="break">{destination(endpoint)}</h1>
+          <p className="muted">
+            {endpoint.type === 'TELEGRAM' ? 'Telegram' : 'HTTP'} ·{' '}
+            {endpoint.eventTypes.length
+              ? endpoint.eventTypes.join(', ')
+              : 'all event types'}
+            {endpoint.rateLimitPerSecond
+              ? ` · max ${endpoint.rateLimitPerSecond}/s`
+              : ''}
+          </p>
+          <p>
+            <Badge value={endpoint.enabled ? 'enabled' : 'disabled'} />{' '}
+            {endpoint.disabledReason && (
+              <span className="error-text">{endpoint.disabledReason}</span>
+            )}
+          </p>
+        </div>
+        <form
+          action={setEndpointEnabled.bind(null, endpoint.id, !endpoint.enabled)}
+        >
+          <SubmitButton variant={endpoint.enabled ? 'danger' : 'primary'}>
+            {endpoint.enabled ? 'Disable' : 'Enable'}
+          </SubmitButton>
+        </form>
+      </div>
+
+      <nav className="tabs">
+        {FILTERS.map((filter) => (
+          <Link
+            key={filter.label}
+            href={
+              filter.status
+                ? `/endpoints/${id}?status=${filter.status}`
+                : `/endpoints/${id}`
+            }
+            className={filter.status === status ? 'active' : undefined}
+          >
+            {filter.label}
+          </Link>
+        ))}
+      </nav>
+
+      {deliveries.data.length === 0 ? (
+        <p className="empty">Nothing here.</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Event</th>
+              <th>Status</th>
+              <th>Attempts</th>
+              <th>Last error</th>
+              <th>Created</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {deliveries.data.map((delivery) => (
+              <tr key={delivery.id}>
+                <td>
+                  <Link href={`/events/${delivery.eventId}`} className="strong">
+                    {delivery.eventType}
+                  </Link>
+                  {delivery.isReplay && <span className="tag">replay</span>}
+                  <div className="mono muted small">{delivery.eventId}</div>
+                </td>
+                <td>
+                  <Badge value={delivery.status} />
+                </td>
+                <td>{delivery.attemptCount}</td>
+                <td className="error-text">{delivery.lastError ?? ''}</td>
+                <td title={delivery.createdAt}>
+                  {relativeTime(delivery.createdAt)}
+                </td>
+                <td>
+                  {delivery.status === 'FAILED' && (
+                    <form
+                      action={replayToEndpoint.bind(
+                        null,
+                        delivery.eventId,
+                        endpoint.id,
+                      )}
+                    >
+                      <SubmitButton disabled={!endpoint.enabled}>
+                        Replay
+                      </SubmitButton>
+                    </form>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      {deliveries.nextCursor && (
+        <p className="pager">
+          <Link
+            href={`/endpoints/${id}?${new URLSearchParams({ ...(status ? { status } : {}), cursor: deliveries.nextCursor })}`}
+          >
+            Older →
+          </Link>
+        </p>
+      )}
+    </>
+  );
+}
