@@ -65,6 +65,11 @@ SWE student who must be able to explain every design decision in interviews.
   become `Object` when compiling one file at a time.
 - Errors from Node built-ins (e.g. `fetch`) aren't `instanceof Error` inside
   Jest's sandbox. Read their properties instead.
+- In suites with a worker, reset with `resetDatabase(prisma, worker)`. It
+  pauses the worker, drains the queue, then truncates; a plain TRUNCATE can
+  deadlock with an in-flight job.
+- `testTimeout` lives at the top level of `jest.config.js`; Jest ignores it per
+  project.
 - Integration tests that need delivery boot the real worker in-process
   (`createTestWorker()`), point endpoints at `MockReceiver`, and poll with
   `waitFor()`. Never use a fixed sleep.

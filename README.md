@@ -4,7 +4,7 @@ An open-source webhook delivery service. Your app sends events to Hookrelay's AP
 Hookrelay stores each one, responds right away, and delivers it to every subscribed
 endpoint: signed, retried with backoff, and dead-lettered after the final attempt.
 
-> **Status:** under construction. Phases 1–2 (foundation, ingestion and delivery) are done; see
+> **Status:** under construction. Phases 1–3 (foundation, delivery, reliability) are done; see
 > [`docs/PROGRESS.md`](docs/PROGRESS.md). The design is in [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Quick start
@@ -75,6 +75,20 @@ minutes off. The official `standardwebhooks` libraries work as-is; see
 
 Delivery is **at-least-once**: a crash at the wrong moment can mean the same event
 arrives twice, so receivers must be idempotent (dedupe on `webhook-id`).
+
+## Retries and failures
+
+| Receiver answers | What Hookrelay does |
+|---|---|
+| 2xx | Done (`SUCCEEDED`) |
+| 5xx, 408, 429, timeout (10s), connection error | Retries after 5s, 5m, 30m, 2h, 5h, 10h, each with full jitter (a random delay up to that long) |
+| Other 4xx, 3xx (redirects aren't followed) | Stops: `FAILED` (dead-letter) |
+
+After the last attempt the delivery is `FAILED`. An endpoint is disabled after 5
+dead-lettered deliveries in a row, with the reason recorded; re-enable it with
+`PATCH /v1/endpoints/:id {"enabled":true}`. Replay a dead-lettered event with
+`POST /v1/events/:id/replay`, or to a single endpoint with
+`POST /v1/events/:id/endpoints/:endpointId/replay`.
 
 ## Development
 

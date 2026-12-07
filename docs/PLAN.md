@@ -523,10 +523,29 @@ Changes made during Phase 2:
 14. **Node's `fetch` refuses "bad ports"** (1, 25, ...) by itself: a small extra SSRF
     protection that comes free.
 
+Changes made during Phase 3:
+
+15. **Single-endpoint replay** works for any enabled endpoint of the application,
+    including one created after the event (backfill). It is refused with 409 while
+    a delivery of that event to that endpoint is still PENDING, or when the
+    endpoint is disabled. `POST /events/:id/replay` lists any disabled endpoints
+    it skipped.
+16. **Blocked URLs:** an attempt the SSRF guard blocks at send time is recorded as
+    `PERMANENT_FAILURE` with `error: "Blocked: ..."`. No request is sent.
+17. **The rate-limit wait** uses BullMQ's `moveToDelayed` + `DelayedError` on the
+    same job, so it doesn't count as an attempt or as a BullMQ retry.
+18. **`endpoints.event_types` now defaults to `'{}'`.** Prisma leaves list columns
+    without a default, and a NULL row silently matched no events.
+
 ## 9. Known limitations (to go in the README)
 
 - Signing secrets aren't encrypted at rest.
 - No per-application rate limit on ingestion.
+- SSRF: the guard checks DNS on save and before each send, but `fetch` resolves
+  the name again when it connects, so DNS rebinding could get past it. Closing
+  this needs pinning the connection to the checked IP.
+- Two replay requests for the same event at the same moment can both create a
+  delivery (one extra, deduplicated by receivers via `webhook-id`).
 - Ordering isn't guaranteed: retries mean event 2 can arrive before event 1. That's
   normal for webhook systems, and receivers should use the payload timestamp.
 

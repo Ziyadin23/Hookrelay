@@ -33,12 +33,49 @@
   - `scripts/demo-receiver.ts`
   - 177 tests: 74 unit, 103 integration
 
+- **Phase 3 — Reliability** (2026-12-07)
+  - Retries on the configurable `RETRY_SCHEDULE` with full jitter; 5xx, 408, 429,
+    timeouts and network errors retry, while other 4xx and 3xx dead-letter
+    immediately
+  - Dead-letter state (`FAILED`) after the last attempt; auto-disable after
+    `ENDPOINT_DISABLE_THRESHOLD` dead-lettered deliveries in a row (reason
+    recorded); a success resets the streak
+  - Replay: `POST /v1/events/:id/replay` (endpoints whose latest delivery failed)
+    and `POST /v1/events/:id/endpoints/:endpointId/replay` (one endpoint, also
+    for backfilling)
+  - Per-endpoint token bucket in Redis (atomic Lua, Redis clock); rate-limited
+    jobs are delayed without using an attempt
+  - Additions: secret rotation with a 24h dual-signing overlap,
+    `GET /v1/endpoints/:id/deliveries?status=FAILED`, SSRF guard (on save and
+    at send time)
+  - Fix: `endpoints.event_types` had no default, so a NULL row silently matched
+    no events (migration adds the default and backfills)
+  - 261 tests: 124 unit, 137 integration (receiver down, slow, and every status
+    class)
+
 ## Next
-- **Phase 3 — Reliability:** retry schedule with full jitter, retryable vs
-  permanent rules applied, dead-letter state, replay (all failed + single
-  endpoint), endpoint auto-disable, per-endpoint token-bucket rate limiting, plus
-  the Phase 3 additions in PLAN §10 (secret rotation, per-endpoint deliveries view,
-  SSRF guard).
+- **Phase 4 — Production readiness:** JSON logging with request/event IDs,
+  graceful shutdown, Dockerfiles, GitHub Actions CI, OpenAPI at `/docs`.
+
+## Concepts to be able to explain
+
+**Phase 3**
+1. **Full jitter.** After an outage, every failed delivery would retry at the
+   same moment and knock the receiver over again (the thundering herd). Taking a
+   random delay between 0 and the scheduled one spreads them out. The price: the
+   average wait halves (~8.7h instead of 17.5h across 7 attempts).
+2. **Which failures to retry.** Retry when trying again could work: 5xx (broken
+   for now), 408/429 (overloaded), and no response at all. Don't retry 4xx: the
+   receiver understood the request and refused it, so the same request will get
+   the same answer. A redirect is permanent too: we never follow redirects,
+   because one could bounce us to an address the SSRF guard never checked.
+3. **Token bucket in Lua.** Holds up to `rate` tokens and refills continuously.
+   It runs as one Lua script, so the read-modify-write is atomic across workers,
+   and it uses Redis's clock, so workers whose clocks disagree still share one
+   timeline. Waiting for a token isn't an attempt: the job goes back into the
+   queue.
+4. **Replay creates new deliveries.** It never resets old ones: history is
+   immutable, and each replay gets a fresh retry schedule.
 
 ## Open questions
 - None blocking. See "Notes for review" below.
