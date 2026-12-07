@@ -50,7 +50,7 @@ jobs:
         run: npm ci
 
       - name: Format
-        run: npx prettier --check "src/**/*.ts" "test/**/*.ts" "scripts/**/*.ts"
+        run: npx prettier --check "src/**/*.ts" "test/**/*.ts" "scripts/**/*.ts" "dashboard/{app,lib,components}/**/*.{ts,tsx}"
 
       - name: Lint
         run: npm run lint
@@ -63,6 +63,29 @@ jobs:
 
       - name: Test (unit + integration)
         run: npm test
+
+  dashboard:
+    name: Dashboard (lint, test, build, typecheck)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: dashboard
+    env:
+      NEXT_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      # build generates next-env.d.ts and route types, which typecheck needs
+      - run: npm run build
+      - run: npm run typecheck
 
   docker:
     name: Docker images build

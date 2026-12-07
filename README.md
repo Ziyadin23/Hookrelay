@@ -4,7 +4,7 @@ An open-source webhook delivery service. Your app sends events to Hookrelay's AP
 Hookrelay stores each one, responds right away, and delivers it to every subscribed
 endpoint: signed, retried with backoff, and dead-lettered after the final attempt.
 
-> **Status:** under construction. Phases 1–4 (foundation, delivery, reliability, production readiness) are done; see
+> **Status:** under construction. Phases 1–5 (foundation, delivery, reliability, production readiness, dashboard + Telegram) are done; see
 > [`docs/PROGRESS.md`](docs/PROGRESS.md). The design is in [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Quick start
@@ -89,6 +89,34 @@ dead-lettered deliveries in a row, with the reason recorded; re-enable it with
 `PATCH /v1/endpoints/:id {"enabled":true}`. Replay a dead-lettered event with
 `POST /v1/events/:id/replay`, or to a single endpoint with
 `POST /v1/events/:id/endpoints/:endpointId/replay`.
+
+## Telegram destination
+
+Route events to a Telegram chat instead of a URL. Create a bot with
+[@BotFather](https://t.me/BotFather), add it to your chat, and get the chat ID
+(for example from `https://api.telegram.org/bot<token>/getUpdates` after sending
+the bot a message):
+
+```bash
+curl -s -X POST localhost:3000/v1/endpoints \
+  -H "Authorization: Bearer hr_..." -H 'content-type: application/json' \
+  -d '{"type":"TELEGRAM","telegram":{"botToken":"123456789:AAH...","chatId":"-1001234567890"},"eventTypes":["order.refunded"]}'
+```
+
+Each event arrives as a readable message (type, ID, time, pretty-printed
+payload). Retries, dead-lettering and replay work exactly as for HTTP endpoints.
+Telegram endpoints default to 1 message per second, Telegram's per-chat limit.
+
+## Dashboard
+
+```bash
+cd dashboard && cp .env.example .env.local   # API URL + an application's API key
+npm install && npm run dev                   # http://localhost:3001
+```
+
+Events with delivery status, attempt history per event, endpoints with
+enable/disable and their dead-letter queue, and replay buttons. See
+[`dashboard/README.md`](dashboard/README.md).
 
 ## Running in containers
 

@@ -545,10 +545,23 @@ Changes made during Phase 4:
     shutdown, but the API doesn't wait N seconds before closing. Behind
     Kubernetes you'd add a preStop sleep so the load balancer notices first.
 
+Changes made during Phase 5:
+
+21. **Endpoint `type`** (HTTP | TELEGRAM), immutable after creation; `url` is now
+    nullable (HTTP only); `telegramBotToken`/`telegramChatId` (TELEGRAM only).
+    Telegram requests aren't signed: Telegram authenticates us by the token.
+22. **Dashboard = one application's view.** Configured with that application's
+    API key on the server side, not a login system.
+23. **`GET /v1/events` returns `deliveryCounts`,** so the dashboard shows failures
+    at a glance without one request per event.
+
 ## 9. Known limitations (to go in the README)
 
 - Signing secrets aren't encrypted at rest.
 - No per-application rate limit on ingestion.
+- Telegram bot tokens are stored unencrypted, like endpoint secrets.
+- The dashboard has no login: anyone who can reach it acts as its application.
+  Run it on a private network or behind your own auth proxy.
 - SSRF: the guard checks DNS on save and before each send, but `fetch` resolves
   the name again when it connects, so DNS rebinding could get past it. Closing
   this needs pinning the connection to the checked IP.

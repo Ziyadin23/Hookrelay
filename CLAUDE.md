@@ -53,6 +53,14 @@ SWE student who must be able to explain every design decision in interviews.
 - `podman compose --profile app up -d --build` runs the whole stack in containers.
   `compose down` also stops postgres/redis (data stays in the volume).
 
+- `dashboard/` is a separate Next.js 16 package (own package.json and
+  lockfile): `npm run lint|test|build|typecheck` inside it. Route params are
+  Promises. Mutations are Server Actions in `app/actions.ts`. The API key is
+  only read in `lib/api.ts` (`server-only`).
+- Screenshots: Orca's embedded browser may not paint when its window is hidden,
+  so use `google-chrome --headless=new --screenshot=...` instead of bringing the
+  window forward.
+
 ## Toolchain gotchas
 - **ESM everywhere** (NestJS 12 is ESM-only). Relative imports must end in `.js`,
   even from `.ts` files.

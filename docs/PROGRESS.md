@@ -70,9 +70,23 @@
     broke installs in CI and Docker; the migrate image needed Prisma's engine
     baked in
 
+- **Phase 5 — Dashboard and destinations** (2026-12-07)
+  - TELEGRAM endpoint type (bot token + chat ID): events become readable
+    `sendMessage` calls through the same pipeline (retries, dead-letter, replay,
+    rate limiting, attempt log); defaults to 1 msg/s; the token is never returned
+  - Next.js 16 dashboard (`dashboard/`): events with per-status delivery counts,
+    event detail (payload, deliveries, attempt history, replay buttons),
+    endpoints (enable/disable, failure streak, disabled reason), per-endpoint
+    dead-letter view. The API key stays server-side (`server-only`)
+  - `GET /v1/events` now includes `deliveryCounts` per status
+  - Fixes: a TELEGRAM endpoint without a telegram config was accepted (a missing
+    object passes `@ValidateNested`); connection errors to `localhost` showed an
+    empty reason (AggregateError)
+  - Checked in a real browser against live data (screenshots in the PR history)
+
 ## Next
-- **Phase 5 — Dashboard and destinations:** Next.js dashboard; Telegram as a
-  destination type.
+- **Phase 6 — Load test and docs:** k6 load test (throughput, p95), final
+  README with architecture diagram, API examples, ADRs.
 
 ## Concepts to be able to explain
 
@@ -105,6 +119,21 @@
 3. **Correlation IDs.** One ID per request, on every log line, echoed to the
    caller, and accepted from upstream. "Why did request X fail?" becomes a single
    log search.
+
+**Phase 5**
+1. **Keep secrets on the server.** The dashboard calls the API from server
+   components and Server Actions, so the API key never reaches the browser. A
+   leaked key in client JS is a classic mistake; `import 'server-only'` turns it
+   into a build error.
+2. **Adding a destination without new reliability code.** Telegram is just a
+   different request builder. Classification (429 retry, 400/401/403 permanent),
+   retries, dead-letter and replay are shared, because delivery state lives in
+   one place.
+3. **`jsonb` doesn't preserve key order.** Postgres normalises object keys, so
+   the payload comes back as `{amount, orderId}` even if it was sent as
+   `{orderId, amount}`. Semantically equal, but receivers (and tests) must not
+   depend on key order. Signatures are fine, because we sign the exact bytes we
+   send.
 
 ## Open questions
 - None blocking. See "Notes for review" below.
