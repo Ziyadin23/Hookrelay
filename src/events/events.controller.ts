@@ -1,0 +1,81 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Headers,
+  Param,
+  Post,
+  Query,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import type { Response } from 'express';
+import { ApiKeyGuard } from '../auth/api-key.guard.js';
+import type { AuthenticatedApplication } from '../auth/authenticated-request.js';
+import { CurrentApplication } from '../auth/current-application.decorator.js';
+import { CreateEventDto, ListEventsQueryDto } from './dto/event.dto.js';
+import { EventsService } from './events.service.js';
+
+const MAX_IDEMPOTENCY_KEY_LENGTH = 255;
+
+@Controller('v1/events')
+@UseGuards(ApiKeyGuard)
+export class EventsController {
+  constructor(private readonly events: EventsService) {}
+
+  /**
+   * 202 Accepted: the event is stored, delivery happens asynchronously.
+   * 200 + `Idempotent-Replayed: true`: this Idempotency-Key was used in the
+   * last 24h, and the original event is returned instead of a new one.
+   */
+  @Post()
+  async create(
+    @CurrentApplication() app: AuthenticatedApplication,
+    @Body() dto: CreateEventDto,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    if (
+      idempotencyKey !== undefined &&
+      (idempotencyKey.length === 0 ||
+        idempotencyKey.length > MAX_IDEMPOTENCY_KEY_LENGTH)
+    ) {
+      throw new BadRequestException(
+        `Idempotency-Key must be 1-${MAX_IDEMPOTENCY_KEY_LENGTH} characters`,
+      );
+    }
+    const { event, replayed } = await this.events.create(
+      app.id,
+      dto,
+      idempotencyKey,
+    );
+    res.status(replayed ? 200 : 202);
+    if (replayed) res.setHeader('Idempotent-Replayed', 'true');
+    return event;
+  }
+
+  @Get()
+  list(
+    @CurrentApplication() app: AuthenticatedApplication,
+    @Query() query: ListEventsQueryDto,
+  ) {
+    return this.events.list(app.id, query);
+  }
+
+  @Get(':id')
+  get(
+    @CurrentApplication() app: AuthenticatedApplication,
+    @Param('id') id: string,
+  ) {
+    return this.events.get(app.id, id);
+  }
+
+  @Get(':id/attempts')
+  listAttempts(
+    @CurrentApplication() app: AuthenticatedApplication,
+    @Param('id') id: string,
+  ) {
+    return this.events.listAttempts(app.id, id);
+  }
+}

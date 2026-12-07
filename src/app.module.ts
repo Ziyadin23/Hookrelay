@@ -3,6 +3,7 @@ import { ApplicationsModule } from './applications/applications.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { ConfigModule } from './config/config.module.js';
 import { EndpointsModule } from './endpoints/endpoints.module.js';
+import { EventsModule } from './events/events.module.js';
 import { HealthModule } from './health/health.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { RedisModule } from './redis/redis.module.js';
@@ -17,6 +18,7 @@ import { RedisModule } from './redis/redis.module.js';
     HealthModule,
     ApplicationsModule,
     EndpointsModule,
+    EventsModule,
   ],
 })
 export class AppModule {}

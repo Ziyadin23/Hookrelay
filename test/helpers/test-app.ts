@@ -1,9 +1,8 @@
-import { INestApplication } from '@nestjs/common';
 import { Test, TestingModuleBuilder } from '@nestjs/testing';
 import { Redis } from 'ioredis';
 import { once } from 'node:events';
 import request from 'supertest';
-import type { App } from 'supertest/types.js';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from '../../src/app.module.js';
 import { configureApp } from '../../src/app.setup.js';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
@@ -11,7 +10,7 @@ import { REDIS } from '../../src/redis/redis.module.js';
 import { TEST_ENV } from '../test-env.js';
 
 export interface TestContext {
-  app: INestApplication<App>;
+  app: NestExpressApplication;
   prisma: PrismaService;
   http: () => ReturnType<typeof request>;
 }
@@ -26,7 +25,7 @@ export async function createTestApp(
   const moduleRef = await customize(
     Test.createTestingModule({ imports: [AppModule] }),
   ).compile();
-  const app = moduleRef.createNestApplication<INestApplication<App>>();
+  const app = moduleRef.createNestApplication<NestExpressApplication>();
   configureApp(app);
   await app.init();
   await redisSettled(app.get<Redis>(REDIS));
