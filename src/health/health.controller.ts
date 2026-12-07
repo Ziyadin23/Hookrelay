@@ -3,8 +3,10 @@ import {
   Get,
   HttpCode,
   Inject,
+  OnModuleDestroy,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
 import { Redis } from 'ioredis';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { REDIS } from '../redis/redis.module.js';
@@ -35,8 +37,11 @@ async function check(fn: () => Promise<unknown>): Promise<CheckStatus> {
   }
 }
 
+@ApiTags('health')
 @Controller('health')
-export class HealthController {
+export class HealthController implements OnModuleDestroy {
+  private shuttingDown = false;
+
   constructor(
     private readonly prisma: PrismaService,
     @Inject(REDIS) private readonly redis: Redis,
@@ -49,9 +54,17 @@ export class HealthController {
     return { status: 'ok' };
   }
 
+  /** First shutdown phase: tell the load balancer to stop sending us traffic. */
+  onModuleDestroy(): void {
+    this.shuttingDown = true;
+  }
+
   /** Readiness: dependencies are reachable. Stop sending traffic if this fails. */
   @Get('ready')
   async ready() {
+    if (this.shuttingDown) {
+      throw new ServiceUnavailableException({ status: 'shutting_down' });
+    }
     const [database, redis] = await Promise.all([
       check(() => this.prisma.$queryRaw`SELECT 1`),
       check(() => this.redis.ping()),
