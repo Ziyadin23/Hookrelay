@@ -17,4 +17,5 @@ export const TEST_ENV = {
   ENDPOINT_DISABLE_THRESHOLD: '3',
   // The mock receiver listens on 127.0.0.1.
   ALLOW_PRIVATE_URLS: 'true',
+  LOG_LEVEL: 'silent',
 };

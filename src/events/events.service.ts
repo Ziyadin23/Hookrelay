@@ -86,6 +86,14 @@ export class EventsService {
     // Only after the transaction committed: a job must never point at a row
     // that might still roll back.
     await this.enqueueFirstAttempts(created.deliveryIds);
+    this.logger.log(
+      {
+        eventId: created.event.id,
+        eventType: created.event.eventType,
+        deliveries: created.deliveryIds.length,
+      },
+      'event accepted',
+    );
     return { event: created.event, replayed: false };
   }
 
@@ -144,7 +152,8 @@ export class EventsService {
       );
     } catch (error) {
       this.logger.warn(
-        `Enqueue failed for ${deliveryIds.length} deliveries; the reconciler will retry: ${String(error)}`,
+        { deliveryIds, error: String(error) },
+        'enqueue failed; the reconciler will pick these up',
       );
     }
   }

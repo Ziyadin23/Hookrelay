@@ -130,8 +130,18 @@ export class DeliveryAttemptService {
       outcome,
     );
     this.logger.log(
-      `delivery=${deliveryId} event=${delivery.eventId} attempt=${attemptNumber} ` +
-        `status=${result.statusCode ?? '-'} outcome=${outcome} ${result.responseTimeMs}ms -> ${recorded}`,
+      {
+        deliveryId,
+        eventId: delivery.eventId,
+        endpointId: delivery.endpointId,
+        attempt: attemptNumber,
+        statusCode: result.statusCode,
+        outcome,
+        responseTimeMs: result.responseTimeMs,
+        result: recorded,
+        ...(result.error ? { error: result.error } : {}),
+      },
+      'delivery attempt',
     );
     return recorded;
   }
@@ -275,7 +285,8 @@ export class DeliveryAttemptService {
       });
       if (count > 0) {
         this.logger.warn(
-          `endpoint=${endpointId} auto-disabled after ${consecutiveFailures} failed deliveries`,
+          { endpointId, consecutiveFailures },
+          'endpoint auto-disabled',
         );
       }
     }

@@ -42,7 +42,7 @@ export class Reconciler {
       })),
     );
     if (stuck.length > 0) {
-      this.logger.warn(`Re-enqueued ${stuck.length} stuck deliveries`);
+      this.logger.warn({ count: stuck.length }, 're-enqueued stuck deliveries');
     }
     return stuck.length;
   }

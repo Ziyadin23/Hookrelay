@@ -2,6 +2,7 @@ import { plainToInstance, Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsString,
   Matches,
@@ -16,6 +17,16 @@ export enum NodeEnv {
   Test = 'test',
   Production = 'production',
 }
+
+export const LOG_LEVELS = [
+  'fatal',
+  'error',
+  'warn',
+  'info',
+  'debug',
+  'trace',
+  'silent',
+] as const;
 
 /**
  * Every environment variable the app reads, with its rules.
@@ -83,6 +94,9 @@ export class EnvironmentVariables {
   @Transform(({ value }) => value === true || value === 'true')
   @IsBoolean()
   ALLOW_PRIVATE_URLS: boolean = false;
+
+  @IsIn(LOG_LEVELS)
+  LOG_LEVEL: (typeof LOG_LEVELS)[number] = 'info';
 }
 
 export function validateEnv(
