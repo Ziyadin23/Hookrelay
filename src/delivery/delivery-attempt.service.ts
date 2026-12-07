@@ -3,7 +3,11 @@ import { ConfigService } from '@nestjs/config';
 import { isUniqueViolation } from '../common/prisma-errors.js';
 import { EnvironmentVariables } from '../config/env.validation.js';
 import { Prisma } from '../generated/prisma/client.js';
-import { AttemptOutcome, DeliveryStatus } from '../generated/prisma/enums.js';
+import {
+  AttemptOutcome,
+  DeliveryStatus,
+  EndpointType,
+} from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { DeliveryQueue } from '../queue/delivery-queue.js';
 import { TokenBucket } from '../rate-limit/token-bucket.js';
@@ -13,6 +17,7 @@ import { classify } from './classify.js';
 import { buildRequestBody } from './envelope.js';
 import { SendResult, sendWebhook } from './http-sender.js';
 import { nextRetryDelayMs, parseRetrySchedule } from './retry-policy.js';
+import { telegramSendMessage } from './telegram.js';
 
 export const USER_AGENT =
   'Hookrelay/0.1 (+https://github.com/Ziyadin23/Hookrelay)';
@@ -75,6 +80,7 @@ export class DeliveryAttemptService {
   private readonly timeoutMs: number;
   private readonly retrySchedule: number[];
   private readonly disableThreshold: number;
+  private readonly telegramApiUrl: string;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -90,6 +96,7 @@ export class DeliveryAttemptService {
     this.disableThreshold = config.get('ENDPOINT_DISABLE_THRESHOLD', {
       infer: true,
     });
+    this.telegramApiUrl = config.get('TELEGRAM_API_URL', { infer: true });
   }
 
   async attempt(
@@ -148,8 +155,26 @@ export class DeliveryAttemptService {
 
   private async send(delivery: DeliveryWithRelations): Promise<SendResult> {
     const { event, endpoint } = delivery;
+    if (endpoint.type === EndpointType.TELEGRAM) {
+      // Same pipeline (retries, dead-letter, attempt log); different request.
+      // No signature: Telegram authenticates us by the bot token in the URL.
+      const { url, body } = telegramSendMessage(
+        this.telegramApiUrl,
+        endpoint.telegramBotToken ?? '',
+        endpoint.telegramChatId ?? '',
+        event,
+      );
+      return sendWebhook({
+        url,
+        body,
+        timeoutMs: this.timeoutMs,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+
+    const url = endpoint.url ?? '';
     try {
-      await this.urlPolicy.assertAllowed(endpoint.url);
+      await this.urlPolicy.assertAllowed(url);
     } catch (error) {
       if (!(error instanceof BlockedUrlError)) throw error;
       return {
@@ -162,7 +187,7 @@ export class DeliveryAttemptService {
 
     const body = buildRequestBody(event);
     return sendWebhook({
-      url: endpoint.url,
+      url,
       body,
       timeoutMs: this.timeoutMs,
       headers: {

@@ -10,6 +10,7 @@ import {
   toPage,
 } from '../common/pagination.js';
 import { Prisma } from '../generated/prisma/client.js';
+import { EndpointType } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { BlockedUrlError, UrlPolicy } from '../security/url-policy.js';
 import { generateEndpointSecret } from '../signing/secret.js';
@@ -38,7 +39,9 @@ const deliverySelect = {
 /** Everything except the signing secret, which has its own route. */
 const endpointSelect = {
   id: true,
+  type: true,
   url: true,
+  telegramChatId: true,
   description: true,
   eventTypes: true,
   enabled: true,
@@ -70,14 +73,28 @@ export class EndpointsService {
     applicationId: string,
     dto: CreateEndpointDto,
   ): Promise<EndpointView & { secret: string }> {
-    await this.assertUrlAllowed(dto.url);
+    const type = dto.type ?? EndpointType.HTTP;
+    const telegram = type === EndpointType.TELEGRAM;
+    if (telegram && dto.url !== undefined) {
+      throw new BadRequestException('url is not used by TELEGRAM endpoints');
+    }
+    if (!telegram && dto.telegram !== undefined) {
+      throw new BadRequestException('telegram is only for TELEGRAM endpoints');
+    }
+    if (dto.url !== undefined) await this.assertUrlAllowed(dto.url);
+
     return this.prisma.endpoint.create({
       data: {
         applicationId,
+        type,
         url: dto.url,
+        telegramBotToken: dto.telegram?.botToken,
+        telegramChatId: dto.telegram?.chatId,
         description: dto.description,
         eventTypes: unique(dto.eventTypes ?? []),
-        rateLimitPerSecond: dto.rateLimitPerSecond,
+        // Telegram allows a bot about one message per second per chat.
+        rateLimitPerSecond:
+          dto.rateLimitPerSecond ?? (telegram ? 1 : undefined),
         secret: generateEndpointSecret(),
       },
       select: { ...endpointSelect, secret: true },
@@ -123,10 +140,19 @@ export class EndpointsService {
     dto: UpdateEndpointDto,
   ): Promise<EndpointView> {
     const current = await this.get(applicationId, id);
+    const telegram = current.type === EndpointType.TELEGRAM;
+    if (telegram && dto.url !== undefined) {
+      throw new BadRequestException('url is not used by TELEGRAM endpoints');
+    }
+    if (!telegram && dto.telegram !== undefined) {
+      throw new BadRequestException('telegram is only for TELEGRAM endpoints');
+    }
     if (dto.url !== undefined) await this.assertUrlAllowed(dto.url);
 
     const data: Prisma.EndpointUpdateInput = {
       url: dto.url,
+      telegramBotToken: dto.telegram?.botToken,
+      telegramChatId: dto.telegram?.chatId,
       description: dto.description,
       eventTypes: dto.eventTypes && unique(dto.eventTypes),
       rateLimitPerSecond: dto.rateLimitPerSecond,

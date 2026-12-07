@@ -1,9 +1,11 @@
+import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsEnum,
   IsArray,
   IsBoolean,
   IsInt,
+  IsObject,
   IsOptional,
   IsString,
   IsUrl,
@@ -11,13 +13,15 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
+  ValidateNested,
 } from 'class-validator';
 import { PaginationQueryDto } from '../../common/pagination.js';
 import {
   EVENT_TYPE_PATTERN,
   OptionalNotNull,
 } from '../../common/validation.js';
-import { DeliveryStatus } from '../../generated/prisma/enums.js';
+import { DeliveryStatus, EndpointType } from '../../generated/prisma/enums.js';
 
 const URL_OPTIONS = {
   protocols: ['http', 'https'],
@@ -27,10 +31,42 @@ const URL_OPTIONS = {
   require_tld: false,
 };
 
+/** Where a TELEGRAM endpoint posts. Get the token from @BotFather. */
+export class TelegramConfigDto {
+  /** Bot token from @BotFather, e.g. 123456789:AAHk... Never returned by the API. */
+  @Matches(/^\d+:[A-Za-z0-9_-]{20,}$/, {
+    message: 'botToken must look like 123456789:AAH... (from @BotFather)',
+  })
+  botToken: string;
+
+  /** Numeric chat ID (negative for groups) or @channelusername. */
+  @Matches(/^(-?\d+|@[A-Za-z][A-Za-z0-9_]{4,31})$/, {
+    message: 'chatId must be a numeric chat ID or @channelusername',
+  })
+  chatId: string;
+}
+
+const isTelegram = (dto: { type?: EndpointType }) =>
+  dto.type === EndpointType.TELEGRAM;
+
 export class CreateEndpointDto {
+  /** HTTP (default) or TELEGRAM. Can't be changed later. */
+  @IsOptional()
+  @IsEnum(EndpointType)
+  type?: EndpointType;
+
+  /** Required for HTTP endpoints. */
+  @ValidateIf((dto: CreateEndpointDto) => !isTelegram(dto))
   @IsUrl(URL_OPTIONS)
   @MaxLength(2048)
-  url: string;
+  url?: string;
+
+  /** Required for TELEGRAM endpoints. */
+  @ValidateIf((dto: CreateEndpointDto) => isTelegram(dto))
+  @IsObject() // @ValidateNested alone silently accepts a missing object
+  @ValidateNested()
+  @Type(() => TelegramConfigDto)
+  telegram?: TelegramConfigDto;
 
   @IsOptional()
   @IsString()
@@ -47,7 +83,7 @@ export class CreateEndpointDto {
   })
   eventTypes?: string[];
 
-  /** Omit for no limit. */
+  /** Omit for no limit (TELEGRAM endpoints default to 1/s, Telegram's own per-chat limit). */
   @IsOptional()
   @IsInt()
   @Min(1)
@@ -56,10 +92,17 @@ export class CreateEndpointDto {
 }
 
 export class UpdateEndpointDto {
+  /** HTTP endpoints only. */
   @OptionalNotNull()
   @IsUrl(URL_OPTIONS)
   @MaxLength(2048)
   url?: string;
+
+  /** TELEGRAM endpoints only: replaces token and chat ID together. */
+  @OptionalNotNull()
+  @ValidateNested()
+  @Type(() => TelegramConfigDto)
+  telegram?: TelegramConfigDto;
 
   /** null clears it. */
   @IsOptional()

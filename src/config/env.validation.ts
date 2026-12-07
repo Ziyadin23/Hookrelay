@@ -4,6 +4,7 @@ import {
   IsEnum,
   IsIn,
   IsInt,
+  IsUrl,
   IsString,
   Matches,
   Max,
@@ -94,6 +95,10 @@ export class EnvironmentVariables {
   @Transform(({ value }) => value === true || value === 'true')
   @IsBoolean()
   ALLOW_PRIVATE_URLS: boolean = false;
+
+  /** Telegram Bot API base URL. Overridable so tests can use a local fake. */
+  @IsUrl({ require_tld: false, require_protocol: true })
+  TELEGRAM_API_URL: string = 'https://api.telegram.org';
 
   @IsIn(LOG_LEVELS)
   LOG_LEVEL: (typeof LOG_LEVELS)[number] = 'info';

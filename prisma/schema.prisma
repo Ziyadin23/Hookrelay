@@ -26,28 +26,41 @@ model Application {
   @@map("applications")
 }
 
-/// A destination URL owned by an application.
+enum EndpointType {
+  /// Signed HTTP POST to `url`.
+  HTTP
+  /// A message to a Telegram chat through the Bot API.
+  TELEGRAM
+}
+
+/// A destination owned by an application: an HTTP URL or a Telegram chat.
 model Endpoint {
-  id                      String    @id @default(cuid())
-  applicationId           String    @map("application_id")
-  url                     String
+  id                      String       @id @default(cuid())
+  applicationId           String       @map("application_id")
+  type                    EndpointType @default(HTTP)
+  /// HTTP endpoints only.
+  url                     String?
+  /// TELEGRAM endpoints only. Never returned by the API.
+  telegramBotToken        String?      @map("telegram_bot_token")
+  /// TELEGRAM endpoints only: numeric chat ID or @channelusername.
+  telegramChatId          String?      @map("telegram_chat_id")
   description             String?
   /// "whsec_<base64>". Stored readable because we need it to compute signatures.
   secret                  String
   /// After a rotation the old secret keeps signing (alongside the new one) until
   /// previousSecretExpiresAt, so receivers can switch without dropping webhooks.
-  previousSecret          String?   @map("previous_secret")
-  previousSecretExpiresAt DateTime? @map("previous_secret_expires_at")
+  previousSecret          String?      @map("previous_secret")
+  previousSecretExpiresAt DateTime?    @map("previous_secret_expires_at")
   /// Empty array = subscribed to all event types.
-  eventTypes              String[]  @default([]) @map("event_types")
-  enabled                 Boolean   @default(true)
-  disabledReason          String?   @map("disabled_reason")
-  disabledAt              DateTime? @map("disabled_at")
-  consecutiveFailures     Int       @default(0) @map("consecutive_failures")
+  eventTypes              String[]     @default([]) @map("event_types")
+  enabled                 Boolean      @default(true)
+  disabledReason          String?      @map("disabled_reason")
+  disabledAt              DateTime?    @map("disabled_at")
+  consecutiveFailures     Int          @default(0) @map("consecutive_failures")
   /// null = unlimited
-  rateLimitPerSecond      Int?      @map("rate_limit_per_second")
-  createdAt               DateTime  @default(now()) @map("created_at")
-  updatedAt               DateTime  @updatedAt @map("updated_at")
+  rateLimitPerSecond      Int?         @map("rate_limit_per_second")
+  createdAt               DateTime     @default(now()) @map("created_at")
+  updatedAt               DateTime     @updatedAt @map("updated_at")
 
   application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
   deliveries  Delivery[]

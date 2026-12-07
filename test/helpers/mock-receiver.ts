@@ -30,7 +30,8 @@ export class MockReceiver {
 
   private constructor(private readonly server: Server) {}
 
-  static async start(): Promise<MockReceiver> {
+  /** Port 0 = any free port. */
+  static async start(port = 0): Promise<MockReceiver> {
     const server = createServer();
     const receiver = new MockReceiver(server);
     server.on('request', (req, res) => {
@@ -39,7 +40,7 @@ export class MockReceiver {
       });
     });
     await new Promise<void>((resolve) =>
-      server.listen(0, '127.0.0.1', resolve),
+      server.listen(port, '127.0.0.1', resolve),
     );
     return receiver;
   }

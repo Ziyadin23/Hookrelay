@@ -18,4 +18,8 @@ export const TEST_ENV = {
   // The mock receiver listens on 127.0.0.1.
   ALLOW_PRIVATE_URLS: 'true',
   LOG_LEVEL: 'silent',
+  // A fake Telegram Bot API (a MockReceiver) listens here in telegram tests.
+  TELEGRAM_API_URL: 'http://127.0.0.1:47555',
 };
+
+export const FAKE_TELEGRAM_PORT = 47555;

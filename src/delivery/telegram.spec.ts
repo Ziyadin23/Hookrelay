@@ -1,0 +1,55 @@
+import {
+  formatTelegramMessage,
+  TELEGRAM_MAX_MESSAGE_LENGTH,
+  telegramSendMessage,
+} from './telegram.js';
+
+const event = {
+  id: 'evt_1',
+  eventType: 'order.paid',
+  payload: { orderId: 1001, amount: 4999 },
+  createdAt: new Date('2026-12-07T12:00:00.000Z'),
+};
+
+describe('formatTelegramMessage', () => {
+  it('shows type, id, time and the pretty-printed payload', () => {
+    expect(formatTelegramMessage(event)).toBe(
+      [
+        '🔔 order.paid',
+        'id: evt_1',
+        'at: 2026-12-07T12:00:00.000Z',
+        '',
+        '{',
+        '  "orderId": 1001,',
+        '  "amount": 4999',
+        '}',
+      ].join('\n'),
+    );
+  });
+
+  it("truncates to Telegram's 4096-character limit and says so", () => {
+    const text = formatTelegramMessage({
+      ...event,
+      payload: { blob: 'x'.repeat(10_000) },
+    });
+    expect(text).toHaveLength(TELEGRAM_MAX_MESSAGE_LENGTH);
+    expect(text.endsWith('… (truncated)')).toBe(true);
+  });
+});
+
+describe('telegramSendMessage', () => {
+  it('builds the Bot API sendMessage call', () => {
+    const call = telegramSendMessage(
+      'https://api.telegram.org/',
+      '123:ABC',
+      '-100200',
+      event,
+    );
+    expect(call.url).toBe('https://api.telegram.org/bot123:ABC/sendMessage');
+    expect(JSON.parse(call.body)).toEqual({
+      chat_id: '-100200',
+      text: formatTelegramMessage(event),
+      disable_web_page_preview: true,
+    });
+  });
+});
