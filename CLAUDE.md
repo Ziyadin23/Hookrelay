@@ -50,6 +50,9 @@ SWE student who must be able to explain every design decision in interviews.
   then `npm run db:generate`. Prisma 7's `migrate dev` does **not** regenerate the
   client.
 
+- `podman compose --profile app up -d --build` runs the whole stack in containers.
+  `compose down` also stops postgres/redis (data stays in the volume).
+
 ## Toolchain gotchas
 - **ESM everywhere** (NestJS 12 is ESM-only). Relative imports must end in `.js`,
   even from `.ts` files.
@@ -73,6 +76,13 @@ SWE student who must be able to explain every design decision in interviews.
 - Integration tests that need delivery boot the real worker in-process
   (`createTestWorker()`), point endpoints at `MockReceiver`, and poll with
   `waitFor()`. Never use a fixed sleep.
+- Prisma, Postgres and BullMQ live until `onApplicationShutdown`. Anything that
+  must finish on shutdown runs earlier (BullMQ workers close in
+  `onModuleDestroy`).
+- The runtime Docker images install with `--omit=dev --omit=optional --omit=peer`.
+  The prisma CLI is also an optional peer of @prisma/client, so `--omit=dev`
+  alone keeps it.
+- Use structured logs: `this.logger.log({ deliveryId, ... }, 'message')`.
 - Lint is oxlint (`.oxlintrc.json`), with `no-floating-promises` and
   `no-explicit-any` as errors.
 

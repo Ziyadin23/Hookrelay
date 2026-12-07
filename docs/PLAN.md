@@ -537,6 +537,14 @@ Changes made during Phase 3:
 18. **`endpoints.event_types` now defaults to `'{}'`.** Prisma leaves list columns
     without a default, and a NULL row silently matched no events.
 
+Changes made during Phase 4:
+
+19. **One Dockerfile with three targets** (`api`, `worker`, `migrate`) instead of
+    separate Dockerfiles: they share every build step, so one file can't drift.
+20. **No artificial shutdown delay:** readiness flips to 503 at the start of
+    shutdown, but the API doesn't wait N seconds before closing. Behind
+    Kubernetes you'd add a preStop sleep so the load balancer notices first.
+
 ## 9. Known limitations (to go in the README)
 
 - Signing secrets aren't encrypted at rest.

@@ -53,9 +53,26 @@
   - 261 tests: 124 unit, 137 integration (receiver down, slow, and every status
     class)
 
+- **Phase 4 — Production readiness** (2026-12-07)
+  - pino JSON logs: request ID on every line of a request (`X-Request-Id` reused
+    or generated, echoed back); worker lines carry deliveryId/eventId/endpointId/
+    attempt; headers never logged; pretty output in development
+  - Graceful shutdown: workers finish in-flight jobs before Prisma disconnects
+    (it now disconnects in the last phase); readiness answers 503 from the first
+    shutdown phase. Verified with `docker stop` (exit 0)
+  - `Dockerfile` with `api`, `worker` and `migrate` targets: non-root, no CLI
+    tooling in the runtime images (332 MB, down from 564 MB); compose profile
+    `app` runs the whole stack
+  - GitHub Actions: format, lint, typecheck, build, tests with Postgres and Redis
+    service containers, plus a Docker build job
+  - OpenAPI at `/docs` (spec at `/docs-json`)
+  - Fixes found along the way: `prisma generate` required DATABASE_URL, which
+    broke installs in CI and Docker; the migrate image needed Prisma's engine
+    baked in
+
 ## Next
-- **Phase 4 — Production readiness:** JSON logging with request/event IDs,
-  graceful shutdown, Dockerfiles, GitHub Actions CI, OpenAPI at `/docs`.
+- **Phase 5 — Dashboard and destinations:** Next.js dashboard; Telegram as a
+  destination type.
 
 ## Concepts to be able to explain
 
@@ -76,6 +93,18 @@
    queue.
 4. **Replay creates new deliveries.** It never resets old ones: history is
    immutable, and each replay gets a fresh retry schedule.
+
+**Phase 4**
+1. **Why shutdown order matters.** SIGTERM -> stop taking work -> finish what's
+   in flight -> close connections. If the database closed first, a job finishing
+   during shutdown couldn't record its attempt. It would then be sent again on
+   restart (still at-least-once, but avoidable).
+2. **Liveness vs readiness.** Liveness asks "should I be restarted?"; readiness
+   asks "should I get traffic?". During shutdown, or when Postgres is down,
+   readiness fails while liveness passes: restarting wouldn't help.
+3. **Correlation IDs.** One ID per request, on every log line, echoed to the
+   caller, and accepted from upstream. "Why did request X fail?" becomes a single
+   log search.
 
 ## Open questions
 - None blocking. See "Notes for review" below.
