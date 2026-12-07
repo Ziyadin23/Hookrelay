@@ -42,6 +42,20 @@ export class EnvironmentVariables {
   @IsString()
   @MinLength(32, { message: 'ADMIN_API_KEY must be at least 32 characters' })
   ADMIN_API_KEY: string;
+
+  /** How long the worker waits for a receiver before giving up on an attempt. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(100)
+  @Max(60_000)
+  DELIVERY_TIMEOUT_MS: number = 10_000;
+
+  /** How many deliveries one worker process sends at the same time. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(1000)
+  WORKER_CONCURRENCY: number = 10;
 }
 
 export function validateEnv(
