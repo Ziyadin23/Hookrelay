@@ -1,0 +1,136 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  Page,
+  pageArgs,
+  PaginationQueryDto,
+  toPage,
+} from '../common/pagination.js';
+import { Prisma } from '../generated/prisma/client.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { generateEndpointSecret } from '../signing/secret.js';
+import { CreateEndpointDto, UpdateEndpointDto } from './dto/endpoint.dto.js';
+
+/** Everything except the signing secret, which has its own route. */
+const endpointSelect = {
+  id: true,
+  url: true,
+  description: true,
+  eventTypes: true,
+  enabled: true,
+  disabledReason: true,
+  disabledAt: true,
+  consecutiveFailures: true,
+  rateLimitPerSecond: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.EndpointSelect;
+
+export type EndpointView = Prisma.EndpointGetPayload<{
+  select: typeof endpointSelect;
+}>;
+
+/**
+ * Every method takes the caller's applicationId and every query filters by it.
+ * Another tenant's endpoint is reported as "not found" (404, not 403) so callers
+ * can't even learn that it exists.
+ */
+@Injectable()
+export class EndpointsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async create(
+    applicationId: string,
+    dto: CreateEndpointDto,
+  ): Promise<EndpointView & { secret: string }> {
+    return this.prisma.endpoint.create({
+      data: {
+        applicationId,
+        url: dto.url,
+        description: dto.description,
+        eventTypes: unique(dto.eventTypes ?? []),
+        rateLimitPerSecond: dto.rateLimitPerSecond,
+        secret: generateEndpointSecret(),
+      },
+      select: { ...endpointSelect, secret: true },
+    });
+  }
+
+  async list(
+    applicationId: string,
+    query: PaginationQueryDto,
+  ): Promise<Page<EndpointView>> {
+    const rows = await this.prisma.endpoint.findMany({
+      where: { applicationId },
+      select: endpointSelect,
+      ...pageArgs(query),
+    });
+    return toPage(rows, query.limit);
+  }
+
+  async get(applicationId: string, id: string): Promise<EndpointView> {
+    const endpoint = await this.prisma.endpoint.findFirst({
+      where: { id, applicationId },
+      select: endpointSelect,
+    });
+    if (!endpoint) throw new NotFoundException('Endpoint not found');
+    return endpoint;
+  }
+
+  async getSecret(
+    applicationId: string,
+    id: string,
+  ): Promise<{ secret: string }> {
+    const endpoint = await this.prisma.endpoint.findFirst({
+      where: { id, applicationId },
+      select: { secret: true },
+    });
+    if (!endpoint) throw new NotFoundException('Endpoint not found');
+    return endpoint;
+  }
+
+  async update(
+    applicationId: string,
+    id: string,
+    dto: UpdateEndpointDto,
+  ): Promise<EndpointView> {
+    const current = await this.get(applicationId, id);
+
+    const data: Prisma.EndpointUpdateInput = {
+      url: dto.url,
+      description: dto.description,
+      eventTypes: dto.eventTypes && unique(dto.eventTypes),
+      rateLimitPerSecond: dto.rateLimitPerSecond,
+    };
+
+    if (dto.enabled === true && !current.enabled) {
+      // Re-enabling gives the endpoint a clean slate.
+      Object.assign(data, {
+        enabled: true,
+        disabledReason: null,
+        disabledAt: null,
+        consecutiveFailures: 0,
+      });
+    } else if (dto.enabled === false && current.enabled) {
+      Object.assign(data, {
+        enabled: false,
+        disabledReason: 'Disabled manually',
+        disabledAt: new Date(),
+      });
+    }
+
+    return this.prisma.endpoint.update({
+      where: { id },
+      data,
+      select: endpointSelect,
+    });
+  }
+
+  async remove(applicationId: string, id: string): Promise<void> {
+    await this.get(applicationId, id);
+    await this.prisma.endpoint.delete({ where: { id } });
+  }
+}
+
+function unique(values: string[]): string[] {
+  return [...new Set(values)];
+}
