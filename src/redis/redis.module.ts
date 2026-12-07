@@ -25,11 +25,11 @@ export class RedisModule implements OnApplicationShutdown {
   constructor(@Inject(REDIS) private readonly redis: Redis) {}
 
   async onApplicationShutdown(): Promise<void> {
-    // quit() waits for pending replies but throws if the connection is already
-    // gone; disconnect() just closes the socket.
-    if (this.redis.status === 'ready') {
+    // quit() lets pending commands finish, then closes. It rejects if the
+    // connection can't be used at all (e.g. Redis is down); then just drop it.
+    try {
       await this.redis.quit();
-    } else {
+    } catch {
       this.redis.disconnect();
     }
   }
