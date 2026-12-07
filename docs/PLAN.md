@@ -505,6 +505,24 @@ Changes made during Phase 1, for tooling reasons:
 9. **Added `src/redis/`**, a shared ioredis client, used for readiness now and for
    rate limiting in Phase 3.
 
+Changes made during Phase 2:
+
+10. **The queue producer lives in `src/queue/`**, not `src/delivery/`. The API needs
+    to enqueue but must not load the worker's consumers. `DeliveryWorkerModule` is
+    imported only by `WorkerModule`.
+11. **Two kinds of failure.** If a *receiver* fails, the attempt is recorded and the
+    job completes. If *our own* processing fails (e.g. Postgres unreachable), the
+    job throws and BullMQ retries it (5 tries, exponential backoff from 1s).
+    Finished and failed jobs are removed from Redis immediately (Postgres keeps the
+    history), so the reconciler can always re-add a missing job under the same ID.
+12. **The reconciler runs on its own `maintenance` queue** with a BullMQ job
+    scheduler, every 30s. It picks up PENDING deliveries more than 60s overdue.
+13. **Phase 2 doesn't retry yet:** the first failed attempt ends the delivery as
+    FAILED. Outcomes are already classified as RETRYABLE or PERMANENT, so Phase 3
+    only has to act on them.
+14. **Node's `fetch` refuses "bad ports"** (1, 25, ...) by itself: a small extra SSRF
+    protection that comes free.
+
 ## 9. Known limitations (to go in the README)
 
 - Signing secrets aren't encrypted at rest.

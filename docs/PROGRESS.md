@@ -16,11 +16,29 @@
     pagination, and enable/disable bookkeeping
   - 83 tests: 26 unit, 57 integration against real Postgres and Redis
 
+- **Phase 2 — Event ingestion and delivery** (2026-12-07, awaiting review)
+  - `POST /v1/events`: 202 Accepted; `Idempotency-Key` honoured for 24h (200 +
+    `Idempotent-Replayed: true`); 256 KB body limit; race-safe through the unique
+    constraint
+  - Fan-out to enabled, subscribed endpoints in the same transaction as the event;
+    jobs enqueued after commit; Redis outages don't lose events
+  - `GET /v1/events` (filter + pagination), `GET /v1/events/:id` (per-endpoint
+    delivery status), `GET /v1/events/:id/attempts`
+  - Worker process (`src/worker.ts`): signed delivery, 10s timeout, no redirects,
+    first 1 KB of the response stored; attempts recorded once even with duplicate
+    or concurrent jobs
+  - Standard Webhooks `sign()` / `verifyWebhook()` with replay protection,
+    checked against the official library
+  - Reconciler (every 30s) re-enqueues deliveries whose job was lost
+  - `scripts/demo-receiver.ts`
+  - 177 tests: 74 unit, 103 integration
+
 ## Next
-- **Phase 2 — Event ingestion and delivery:** `POST /v1/events` with idempotency
-  keys, fan-out in the same transaction, BullMQ worker process, Standard Webhooks
-  signing + `verifyWebhook()`, attempt recording, reconciler, mock-receiver
-  integration tests, `scripts/demo-receiver.ts`.
+- **Phase 3 — Reliability:** retry schedule with full jitter, retryable vs
+  permanent rules applied, dead-letter state, replay (all failed + single
+  endpoint), endpoint auto-disable, per-endpoint token-bucket rate limiting, plus
+  the Phase 3 additions in PLAN §10 (secret rotation, per-endpoint deliveries view,
+  SSRF guard).
 
 ## Open questions
 - None blocking. See "Notes for review" below.
@@ -33,5 +51,6 @@
   and Nest release them.
 
 ## Environment notes
+- GitHub: https://github.com/Ziyadin23/Hookrelay (public).
 - Local containers run on Podman via `podman-compose` (installed with
   `uv tool install podman-compose`). `docker compose` works with the same file.

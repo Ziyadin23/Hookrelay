@@ -18,6 +18,8 @@ SWE student who must be able to explain every design decision in interviews.
 ## Commits
 - Small, focused, one logical change each, with a clear imperative message.
 - Never commit secrets. Config goes in `.env.example`.
+- No AI attribution in commits or PRs: no `Co-Authored-By: Claude` trailer, no
+  "Generated with Claude Code" line.
 - Run lint, typecheck, and tests before calling a phase done, and show the output.
 
 ## Architecture rules (see docs/PLAN.md for the why)
@@ -37,6 +39,9 @@ SWE student who must be able to explain every design decision in interviews.
 ## Commands
 - `podman compose up -d` (or `docker compose`): Postgres 17 + Redis 7. Creates
   `hookrelay` (dev) and `hookrelay_test` (tests) databases.
+- `npm run start:dev` (API) and `npm run start:worker:dev` (worker) are two
+  separate processes. `npm run demo:receiver` (with `WEBHOOK_SECRET`) is a local
+  receiver.
 - `npm test` runs all tests (Jest, ESM mode, `--runInBand`); also `npm run test:unit`
   and `npm run test:e2e`. Integration tests need the compose stack.
 - `npm run lint`, `npm run typecheck`, and `npm run build` must all pass before
@@ -58,6 +63,11 @@ SWE student who must be able to explain every design decision in interviews.
 - Inject config as `ConfigService<EnvironmentVariables, true>` in constructors,
   not as a type alias. DI reads the runtime type, and aliases from other files
   become `Object` when compiling one file at a time.
+- Errors from Node built-ins (e.g. `fetch`) aren't `instanceof Error` inside
+  Jest's sandbox. Read their properties instead.
+- Integration tests that need delivery boot the real worker in-process
+  (`createTestWorker()`), point endpoints at `MockReceiver`, and poll with
+  `waitFor()`. Never use a fixed sleep.
 - Lint is oxlint (`.oxlintrc.json`), with `no-floating-promises` and
   `no-explicit-any` as errors.
 
