@@ -3,7 +3,7 @@ import { Webhook } from 'standardwebhooks';
 import { DeliveryAttemptService } from '../src/delivery/delivery-attempt.service.js';
 import { Reconciler, STUCK_AFTER_MS } from '../src/delivery/reconciler.js';
 import { verifyWebhook } from '../src/signing/signature.js';
-import { MockReceiver, unusedPortUrl } from './helpers/mock-receiver.js';
+import { MockReceiver } from './helpers/mock-receiver.js';
 import {
   appAuth,
   createApplication,
@@ -29,7 +29,7 @@ describe('Delivery (API + worker + receiver)', () => {
     worker = await createTestWorker();
   });
   beforeEach(async () => {
-    await resetDatabase(api.prisma);
+    await resetDatabase(api.prisma, worker);
     receiver.reset();
     auth = appAuth((await createApplication(api)).apiKey);
   });
@@ -175,74 +175,8 @@ describe('Delivery (API + worker + receiver)', () => {
     });
   });
 
-  // Phase 2: any failed attempt ends the delivery. Phase 3 adds retries for the
-  // RETRYABLE ones; the recorded outcome below is what it will act on.
-  describe('a failing receiver', () => {
-    it.each([
-      [500, 'RETRYABLE_FAILURE'],
-      [503, 'RETRYABLE_FAILURE'],
-      [429, 'RETRYABLE_FAILURE'],
-      [408, 'RETRYABLE_FAILURE'],
-      [400, 'PERMANENT_FAILURE'],
-      [404, 'PERMANENT_FAILURE'],
-      [410, 'PERMANENT_FAILURE'],
-      [301, 'PERMANENT_FAILURE'],
-    ])('HTTP %i is recorded as %s', async (status, outcome) => {
-      await createEndpoint();
-      receiver.respondWith({ status, body: `status ${status}` });
-      const event = await sendEvent();
-
-      const delivery = await finishedDelivery(event.id);
-      expect(delivery).toMatchObject({
-        status: 'FAILED',
-        lastError: `HTTP ${status}`,
-      });
-      expect(delivery.attempts).toEqual([
-        expect.objectContaining({
-          attemptNumber: 1,
-          outcome,
-          statusCode: status,
-          responseBody: `status ${status}`,
-          error: null,
-        }),
-      ]);
-    });
-
-    it('a receiver slower than the timeout is recorded as a retryable timeout', async () => {
-      await createEndpoint();
-      receiver.respondWith({ status: 200, delayMs: 1500 }); // timeout is 1000ms in tests
-      const event = await sendEvent();
-
-      const delivery = await finishedDelivery(event.id);
-      expect(delivery.lastError).toBe('Timeout after 1000ms');
-      expect(delivery.attempts[0]).toMatchObject({
-        outcome: 'RETRYABLE_FAILURE',
-        statusCode: null,
-        error: 'Timeout after 1000ms',
-      });
-      expect(delivery.attempts[0].responseTimeMs).toBeGreaterThanOrEqual(990);
-    });
-
-    it('a receiver that is down is recorded as a retryable connection error', async () => {
-      await createEndpoint({ url: await unusedPortUrl() });
-      const event = await sendEvent();
-
-      const delivery = await finishedDelivery(event.id);
-      expect(delivery.lastError).toMatch(/^ECONNREFUSED/);
-      expect(delivery.attempts[0]).toMatchObject({
-        outcome: 'RETRYABLE_FAILURE',
-        statusCode: null,
-      });
-    });
-
-    it('stores only the first 1 KB of a large error page', async () => {
-      await createEndpoint();
-      receiver.respondWith({ status: 500, body: 'e'.repeat(50_000) });
-      const event = await sendEvent();
-      const delivery = await finishedDelivery(event.id);
-      expect(delivery.attempts[0].responseBody).toHaveLength(1024);
-    });
-  });
+  // Failing receivers (retries, dead-letter, auto-disable) are covered in
+  // reliability.e2e-spec.ts.
 
   describe('crash safety', () => {
     /** A delivery with no job behind it, as if the process died before enqueuing. */

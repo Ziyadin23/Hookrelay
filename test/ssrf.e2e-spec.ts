@@ -1,0 +1,124 @@
+import { TestingModule } from '@nestjs/testing';
+import { UrlPolicy } from '../src/security/url-policy.js';
+import { MockReceiver } from './helpers/mock-receiver.js';
+import { strictUrlPolicy } from './helpers/strict-url-policy.js';
+import {
+  appAuth,
+  createApplication,
+  createTestApp,
+  resetDatabase,
+  TestContext,
+} from './helpers/test-app.js';
+import { flushTestRedis } from './helpers/test-redis.js';
+import { createTestWorker } from './helpers/test-worker.js';
+import { waitFor } from './helpers/wait-for.js';
+
+/** Runs API and worker with the production setting ALLOW_PRIVATE_URLS=false. */
+describe('SSRF guard', () => {
+  let api: TestContext;
+  let worker: TestingModule;
+  let receiver: MockReceiver;
+  let auth: { Authorization: string };
+
+  beforeAll(async () => {
+    await flushTestRedis();
+    receiver = await MockReceiver.start();
+    api = await createTestApp((b) =>
+      b.overrideProvider(UrlPolicy).useValue(strictUrlPolicy()),
+    );
+    worker = await createTestWorker((b) =>
+      b.overrideProvider(UrlPolicy).useValue(strictUrlPolicy()),
+    );
+  });
+  beforeEach(async () => {
+    await resetDatabase(api.prisma, worker);
+    receiver.reset();
+    auth = appAuth((await createApplication(api)).apiKey);
+  });
+  afterAll(async () => {
+    await worker.close();
+    await api.app.close();
+    await receiver.close();
+    await flushTestRedis();
+  });
+
+  it.each([
+    'http://127.0.0.1:8080/hook',
+    'http://localhost/hook',
+    'http://[::1]/hook',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://10.0.0.5/internal',
+    'http://192.168.1.1/',
+    'http://[::ffff:127.0.0.1]/',
+    'http://0.0.0.0/',
+  ])('refuses to create an endpoint for %s', async (url) => {
+    const res = await api
+      .http()
+      .post('/v1/endpoints')
+      .set(auth)
+      .send({ url })
+      .expect(400);
+    expect(res.body.message).toMatch(/private or reserved address/);
+  });
+
+  it('accepts a public address', async () => {
+    await api
+      .http()
+      .post('/v1/endpoints')
+      .set(auth)
+      .send({ url: 'https://93.184.215.14/hook' })
+      .expect(201);
+  });
+
+  it('refuses to change an endpoint to a private address', async () => {
+    const { body } = await api
+      .http()
+      .post('/v1/endpoints')
+      .set(auth)
+      .send({ url: 'https://93.184.215.14/hook' })
+      .expect(201);
+    await api
+      .http()
+      .patch(`/v1/endpoints/${body.id}`)
+      .set(auth)
+      .send({ url: 'http://127.0.0.1/hook' })
+      .expect(400);
+  });
+
+  it('checks again at send time and never contacts a private address', async () => {
+    // As if the endpoint was saved before its DNS started pointing inside.
+    const app = await api.prisma.application.findFirstOrThrow();
+    const endpoint = await api.prisma.endpoint.create({
+      data: {
+        applicationId: app.id,
+        url: `${receiver.url}/hook`,
+        secret: 'whsec_dGVzdA==',
+      },
+    });
+
+    await api
+      .http()
+      .post('/v1/events')
+      .set(auth)
+      .send({ eventType: 'a.b', payload: {} })
+      .expect(202);
+
+    const delivery = await waitFor(async () => {
+      const d = await api.prisma.delivery.findFirst({
+        where: { endpointId: endpoint.id, status: 'FAILED' },
+        include: { attempts: true },
+      });
+      return d ?? undefined;
+    });
+    expect(delivery.attempts).toEqual([
+      expect.objectContaining({
+        outcome: 'PERMANENT_FAILURE', // retrying won't make it allowed
+        statusCode: null,
+        error: expect.stringMatching(
+          /^Blocked: URL resolves to a private or reserved address/,
+        ),
+      }),
+    ]);
+    expect(receiver.requests).toHaveLength(0);
+  });
+});

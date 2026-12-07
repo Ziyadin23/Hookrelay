@@ -1,11 +1,15 @@
-import { Test, TestingModuleBuilder } from '@nestjs/testing';
+import { getQueueToken } from '@nestjs/bullmq';
+import { Test, TestingModule, TestingModuleBuilder } from '@nestjs/testing';
+import type { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 import { once } from 'node:events';
 import request from 'supertest';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from '../../src/app.module.js';
 import { configureApp } from '../../src/app.setup.js';
+import { DeliveryProcessor } from '../../src/delivery/delivery.processor.js';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
+import { DELIVERY_QUEUE } from '../../src/queue/queue.constants.js';
 import { REDIS } from '../../src/redis/redis.module.js';
 import { TEST_ENV } from '../test-env.js';
 
@@ -47,9 +51,28 @@ async function redisSettled(redis: Redis): Promise<void> {
   }
 }
 
-/** Empties every table. Cascades from applications cover everything else. */
-export async function resetDatabase(prisma: PrismaService): Promise<void> {
-  await prisma.$executeRawUnsafe('TRUNCATE applications CASCADE');
+/**
+ * Empties every table (cascading from applications). With a worker running,
+ * first let its in-flight jobs finish and drop queued ones (e.g. a pending
+ * retry from the previous test); otherwise a job could still be writing while
+ * TRUNCATE runs, and the two deadlock.
+ */
+export async function resetDatabase(
+  prisma: PrismaService,
+  worker?: TestingModule,
+): Promise<void> {
+  if (!worker) {
+    await prisma.$executeRawUnsafe('TRUNCATE applications CASCADE');
+    return;
+  }
+  const consumer = worker.get(DeliveryProcessor).worker;
+  await consumer.pause(); // resolves once active jobs are done
+  try {
+    await worker.get<Queue>(getQueueToken(DELIVERY_QUEUE)).drain(true);
+    await prisma.$executeRawUnsafe('TRUNCATE applications CASCADE');
+  } finally {
+    await consumer.resume();
+  }
 }
 
 export const adminAuth = { Authorization: `Bearer ${TEST_ENV.ADMIN_API_KEY}` };
