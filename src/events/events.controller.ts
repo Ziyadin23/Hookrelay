@@ -4,6 +4,7 @@ import {
   Controller,
   Get,
   Headers,
+  HttpCode,
   Param,
   Post,
   Query,
@@ -69,6 +70,26 @@ export class EventsController {
     @Param('id') id: string,
   ) {
     return this.events.get(app.id, id);
+  }
+
+  /** 202: new deliveries are queued. */
+  @Post(':id/replay')
+  @HttpCode(202)
+  replayFailed(
+    @CurrentApplication() app: AuthenticatedApplication,
+    @Param('id') id: string,
+  ) {
+    return this.events.replayFailed(app.id, id);
+  }
+
+  @Post(':id/endpoints/:endpointId/replay')
+  @HttpCode(202)
+  replayToEndpoint(
+    @CurrentApplication() app: AuthenticatedApplication,
+    @Param('id') id: string,
+    @Param('endpointId') endpointId: string,
+  ) {
+    return this.events.replayToEndpoint(app.id, id, endpointId);
   }
 
   @Get(':id/attempts')

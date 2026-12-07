@@ -1,7 +1,13 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { Page, pageArgs, toPage } from '../common/pagination.js';
 import { isUniqueViolation } from '../common/prisma-errors.js';
 import { Prisma } from '../generated/prisma/client.js';
+import { DeliveryStatus } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { DeliveryQueue } from '../queue/delivery-queue.js';
 import { CreateEventDto, ListEventsQueryDto } from './dto/event.dto.js';
@@ -16,6 +22,18 @@ const eventSelect = {
 } satisfies Prisma.EventSelect;
 
 export type EventView = Prisma.EventGetPayload<{ select: typeof eventSelect }>;
+
+const deliverySummarySelect = {
+  id: true,
+  endpointId: true,
+  status: true,
+  attemptCount: true,
+  nextAttemptAt: true,
+  lastError: true,
+  isReplay: true,
+  completedAt: true,
+  createdAt: true,
+} satisfies Prisma.DeliverySelect;
 
 export interface CreateEventResult {
   event: EventView;
@@ -174,23 +192,93 @@ export class EventsService {
       select: {
         ...eventSelect,
         deliveries: {
-          select: {
-            id: true,
-            endpointId: true,
-            status: true,
-            attemptCount: true,
-            nextAttemptAt: true,
-            lastError: true,
-            isReplay: true,
-            completedAt: true,
-            createdAt: true,
-          },
-          orderBy: { createdAt: 'asc' },
+          select: deliverySummarySelect,
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         },
       },
     });
     if (!event) throw new NotFoundException('Event not found');
     return event;
+  }
+
+  /**
+   * Manual replay of a dead-lettered event: a NEW delivery (with a fresh retry
+   * schedule) to every endpoint whose latest delivery of this event FAILED.
+   * The failed delivery and its attempts stay as history. Disabled endpoints
+   * are skipped and listed, since a delivery to them would fail immediately.
+   */
+  async replayFailed(applicationId: string, eventId: string) {
+    const event = await this.get(applicationId, eventId);
+    const latestByEndpoint = new Map<
+      string,
+      (typeof event.deliveries)[number]
+    >();
+    for (const delivery of event.deliveries) {
+      latestByEndpoint.set(delivery.endpointId, delivery); // oldest first: last wins
+    }
+    const failedEndpointIds = [...latestByEndpoint.values()]
+      .filter((d) => d.status === DeliveryStatus.FAILED)
+      .map((d) => d.endpointId);
+
+    const enabled = await this.prisma.endpoint.findMany({
+      where: { id: { in: failedEndpointIds }, applicationId, enabled: true },
+      select: { id: true },
+    });
+    const enabledIds = new Set(enabled.map((e) => e.id));
+    const deliveries = await this.createReplays(eventId, [...enabledIds]);
+    return {
+      data: deliveries,
+      skippedDisabledEndpointIds: failedEndpointIds.filter(
+        (id) => !enabledIds.has(id),
+      ),
+    };
+  }
+
+  /**
+   * Replays this event to one endpoint, whatever happened before (also to an
+   * endpoint added after the event, e.g. to backfill it). Refused while a
+   * delivery to that endpoint is still in progress, or if it is disabled.
+   */
+  async replayToEndpoint(
+    applicationId: string,
+    eventId: string,
+    endpointId: string,
+  ) {
+    await this.get(applicationId, eventId);
+    const endpoint = await this.prisma.endpoint.findFirst({
+      where: { id: endpointId, applicationId },
+      select: { enabled: true },
+    });
+    if (!endpoint) throw new NotFoundException('Endpoint not found');
+    if (!endpoint.enabled) {
+      throw new ConflictException('Endpoint is disabled; re-enable it first');
+    }
+    const inProgress = await this.prisma.delivery.count({
+      where: { eventId, endpointId, status: DeliveryStatus.PENDING },
+    });
+    if (inProgress > 0) {
+      throw new ConflictException(
+        'A delivery of this event to this endpoint is already in progress',
+      );
+    }
+    const [delivery] = await this.createReplays(eventId, [endpointId]);
+    return delivery;
+  }
+
+  private async createReplays(eventId: string, endpointIds: string[]) {
+    if (endpointIds.length === 0) return [];
+    const now = new Date();
+    const deliveries = await this.prisma.delivery.createManyAndReturn({
+      data: endpointIds.map((endpointId) => ({
+        eventId,
+        endpointId,
+        isReplay: true,
+        nextAttemptAt: now,
+      })),
+      select: deliverySummarySelect,
+    });
+    await this.enqueueFirstAttempts(deliveries.map((d) => d.id));
+    return deliveries;
   }
 
   /** Every HTTP attempt made for this event, across all its endpoints, oldest first. */

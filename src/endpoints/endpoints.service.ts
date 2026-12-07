@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   Page,
   pageArgs,
@@ -7,8 +11,29 @@ import {
 } from '../common/pagination.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { BlockedUrlError, UrlPolicy } from '../security/url-policy.js';
 import { generateEndpointSecret } from '../signing/secret.js';
-import { CreateEndpointDto, UpdateEndpointDto } from './dto/endpoint.dto.js';
+import {
+  CreateEndpointDto,
+  ListDeliveriesQueryDto,
+  UpdateEndpointDto,
+} from './dto/endpoint.dto.js';
+
+/** How long the old secret keeps signing after a rotation. */
+export const SECRET_ROTATION_OVERLAP_MS = 24 * 60 * 60 * 1000;
+
+const deliverySelect = {
+  id: true,
+  eventId: true,
+  status: true,
+  attemptCount: true,
+  nextAttemptAt: true,
+  lastError: true,
+  isReplay: true,
+  completedAt: true,
+  createdAt: true,
+  event: { select: { eventType: true } },
+} satisfies Prisma.DeliverySelect;
 
 /** Everything except the signing secret, which has its own route. */
 const endpointSelect = {
@@ -36,12 +61,16 @@ export type EndpointView = Prisma.EndpointGetPayload<{
  */
 @Injectable()
 export class EndpointsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly urlPolicy: UrlPolicy,
+  ) {}
 
   async create(
     applicationId: string,
     dto: CreateEndpointDto,
   ): Promise<EndpointView & { secret: string }> {
+    await this.assertUrlAllowed(dto.url);
     return this.prisma.endpoint.create({
       data: {
         applicationId,
@@ -94,6 +123,7 @@ export class EndpointsService {
     dto: UpdateEndpointDto,
   ): Promise<EndpointView> {
     const current = await this.get(applicationId, id);
+    if (dto.url !== undefined) await this.assertUrlAllowed(dto.url);
 
     const data: Prisma.EndpointUpdateInput = {
       url: dto.url,
@@ -123,6 +153,61 @@ export class EndpointsService {
       data,
       select: endpointSelect,
     });
+  }
+
+  /**
+   * New secret. The old one keeps signing alongside it for 24h, so receivers
+   * can deploy the new secret without rejecting webhooks in the meantime.
+   */
+  async rotateSecret(applicationId: string, id: string) {
+    const { secret: current } = await this.getSecret(applicationId, id);
+    const expiresAt = new Date(Date.now() + SECRET_ROTATION_OVERLAP_MS);
+    const updated = await this.prisma.endpoint.update({
+      where: { id },
+      data: {
+        secret: generateEndpointSecret(),
+        previousSecret: current,
+        previousSecretExpiresAt: expiresAt,
+      },
+      select: { secret: true, previousSecretExpiresAt: true },
+    });
+    return {
+      secret: updated.secret,
+      previousSecretValidUntil: updated.previousSecretExpiresAt,
+    };
+  }
+
+  /** This endpoint's deliveries, newest first. `?status=FAILED` is its dead-letter queue. */
+  async listDeliveries(
+    applicationId: string,
+    id: string,
+    query: ListDeliveriesQueryDto,
+  ) {
+    await this.get(applicationId, id);
+    const rows = await this.prisma.delivery.findMany({
+      where: { endpointId: id, status: query.status },
+      select: deliverySelect,
+      ...pageArgs(query),
+    });
+    const page = toPage(rows, query.limit);
+    return {
+      ...page,
+      data: page.data.map(({ event, ...delivery }) => ({
+        ...delivery,
+        eventType: event.eventType,
+      })),
+    };
+  }
+
+  private async assertUrlAllowed(url: string): Promise<void> {
+    try {
+      await this.urlPolicy.assertAllowed(url);
+    } catch (error) {
+      if (error instanceof BlockedUrlError) {
+        throw new BadRequestException(error.message);
+      }
+      throw error;
+    }
   }
 
   async remove(applicationId: string, id: string): Promise<void> {

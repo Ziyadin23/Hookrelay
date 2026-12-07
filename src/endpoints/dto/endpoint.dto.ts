@@ -1,5 +1,6 @@
 import {
   ArrayMaxSize,
+  IsEnum,
   IsArray,
   IsBoolean,
   IsInt,
@@ -11,10 +12,12 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { PaginationQueryDto } from '../../common/pagination.js';
 import {
   EVENT_TYPE_PATTERN,
   OptionalNotNull,
 } from '../../common/validation.js';
+import { DeliveryStatus } from '../../generated/prisma/enums.js';
 
 const URL_OPTIONS = {
   protocols: ['http', 'https'],
@@ -83,4 +86,10 @@ export class UpdateEndpointDto {
   @Min(1)
   @Max(10_000)
   rateLimitPerSecond?: number | null;
+}
+
+export class ListDeliveriesQueryDto extends PaginationQueryDto {
+  @IsOptional()
+  @IsEnum(DeliveryStatus)
+  status?: DeliveryStatus;
 }

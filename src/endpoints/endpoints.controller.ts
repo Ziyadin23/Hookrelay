@@ -14,7 +14,11 @@ import { ApiKeyGuard } from '../auth/api-key.guard.js';
 import type { AuthenticatedApplication } from '../auth/authenticated-request.js';
 import { CurrentApplication } from '../auth/current-application.decorator.js';
 import { PaginationQueryDto } from '../common/pagination.js';
-import { CreateEndpointDto, UpdateEndpointDto } from './dto/endpoint.dto.js';
+import {
+  CreateEndpointDto,
+  ListDeliveriesQueryDto,
+  UpdateEndpointDto,
+} from './dto/endpoint.dto.js';
 import { EndpointsService } from './endpoints.service.js';
 
 @Controller('v1/endpoints')
@@ -52,6 +56,24 @@ export class EndpointsController {
     @Param('id') id: string,
   ) {
     return this.endpoints.getSecret(app.id, id);
+  }
+
+  @Post(':id/secret/rotate')
+  @HttpCode(200)
+  rotateSecret(
+    @CurrentApplication() app: AuthenticatedApplication,
+    @Param('id') id: string,
+  ) {
+    return this.endpoints.rotateSecret(app.id, id);
+  }
+
+  @Get(':id/deliveries')
+  listDeliveries(
+    @CurrentApplication() app: AuthenticatedApplication,
+    @Param('id') id: string,
+    @Query() query: ListDeliveriesQueryDto,
+  ) {
+    return this.endpoints.listDeliveries(app.id, id, query);
   }
 
   @Patch(':id')
