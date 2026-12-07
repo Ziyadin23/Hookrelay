@@ -1,0 +1,99 @@
+export const MAX_STORED_RESPONSE_BYTES = 1024;
+
+export interface SendRequest {
+  url: string;
+  headers: Record<string, string>;
+  body: string;
+  timeoutMs: number;
+}
+
+/** What happened on the wire. Never throws: every outcome is data to record. */
+export interface SendResult {
+  /** null when no HTTP response arrived (timeout, DNS failure, connection refused). */
+  statusCode: number | null;
+  responseTimeMs: number;
+  /** First 1 KB of the response, for debugging in the dashboard. */
+  responseBody: string | null;
+  error: string | null;
+}
+
+/**
+ * POSTs one webhook with Node's built-in fetch.
+ * - The timeout covers the whole exchange, including reading the response.
+ * - Redirects are not followed (redirect: 'manual'); a 3xx is recorded as is.
+ *   Following redirects would let an endpoint bounce us to an address we
+ *   never validated.
+ */
+export async function sendWebhook(request: SendRequest): Promise<SendResult> {
+  const started = performance.now();
+  const elapsed = () => Math.round(performance.now() - started);
+  try {
+    const response = await fetch(request.url, {
+      method: 'POST',
+      headers: request.headers,
+      body: request.body,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(request.timeoutMs),
+    });
+    const responseBody = await readStart(response, MAX_STORED_RESPONSE_BYTES);
+    return {
+      statusCode: response.status,
+      responseTimeMs: elapsed(),
+      responseBody,
+      error: null,
+    };
+  } catch (error) {
+    return {
+      statusCode: null,
+      responseTimeMs: elapsed(),
+      responseBody: null,
+      error: describeError(error, request.timeoutMs),
+    };
+  }
+}
+
+/** Reads at most `maxBytes` of the body, then stops: a receiver can't make us buffer 1 GB. */
+async function readStart(
+  response: Response,
+  maxBytes: number,
+): Promise<string | null> {
+  if (!response.body) return null;
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (size < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      size += value.byteLength;
+    }
+  } catch {
+    // The status code already arrived; a body cut short doesn't change the outcome.
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  const text = Buffer.concat(chunks).subarray(0, maxBytes).toString('utf8');
+  return text.length > 0 ? text : null;
+}
+
+interface ErrorLike {
+  name?: string;
+  message?: string;
+  code?: string;
+  cause?: ErrorLike;
+}
+
+/**
+ * Turns fetch's errors into a short, readable reason. Reads properties instead
+ * of using `instanceof Error`, which is false for errors from another JS realm
+ * (e.g. Node's fetch seen from inside Jest's sandbox).
+ */
+function describeError(error: unknown, timeoutMs: number): string {
+  if (typeof error !== 'object' || error === null) return String(error);
+  const { name, message, cause } = error as ErrorLike;
+  if (name === 'TimeoutError') return `Timeout after ${timeoutMs}ms`;
+  // fetch wraps network errors: TypeError('fetch failed', { cause: { code, message } }).
+  if (cause?.code) return `${cause.code}: ${cause.message ?? message}`;
+  return cause?.message ?? message ?? String(error);
+}
