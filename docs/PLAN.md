@@ -1,0 +1,521 @@
+# Hookrelay — Phase 0 Plan
+
+Status: **approved 2026-12-07** (all open questions resolved with the proposed
+defaults, plus the additions in §10).
+
+This document proposes the folder structure, data model, API, and queue design.
+Each decision says *why* and *what the alternative was*, so it can be defended in
+an interview.
+
+---
+
+## 1. The big picture
+
+```mermaid
+flowchart LR
+    Producer[Your app] -->|POST /v1/events| API
+    subgraph Hookrelay
+        API[API process<br/>NestJS] -->|1. one transaction:<br/>event + delivery rows| PG[(PostgreSQL<br/>source of truth)]
+        API -->|2. enqueue job per delivery| Redis[(Redis<br/>BullMQ)]
+        Redis --> Worker[Worker process<br/>NestJS, no HTTP server]
+        Worker -->|read state / record attempt| PG
+        Reconciler[Reconciler<br/>repeatable job] -->|re-enqueue stuck deliveries| Redis
+        Reconciler --> PG
+    end
+    Worker -->|signed POST, 10s timeout| Receiver[Customer endpoint]
+```
+
+There are two processes, built from **one codebase** with two entry points:
+
+- **API** (`src/main.ts`): validates, stores, enqueues, and responds right away. It
+  never calls customer URLs.
+- **Worker** (`src/worker.ts`): takes jobs from Redis, sends signed HTTP requests,
+  records attempts, and schedules retries.
+
+**Why split them?** A slow or hanging customer endpoint must never slow down
+ingestion, and you can scale the two independently (e.g. 1 API, 5 workers).
+**Why one codebase rather than a Nest monorepo or two repos?** They share the Prisma
+schema, config, and domain code. A monorepo tool adds structure we don't need.
+
+### The most important idea: Postgres is the truth, Redis is just a timer
+
+Every delivery's state (`PENDING` / `SUCCEEDED` / `FAILED`, attempt count, next
+attempt time) lives in Postgres. A BullMQ job is only a *reminder*: "check delivery
+X, attempt N, at time T". So:
+
+- If Redis loses data or a job goes missing, the **reconciler** finds `PENDING`
+  deliveries whose `nextAttemptAt` is well in the past and enqueues them again.
+  Nothing is lost.
+- If the same job runs twice, the worker sees from Postgres that the attempt was
+  already recorded and stops. Nothing is recorded twice.
+
+The alternative is BullMQ's built-in `attempts` + `backoff`. That's less code, but
+the retry state then lives only in Redis: the dashboard can't show "next attempt
+at", replay gets awkward, and a Redis wipe loses in-flight retries. I'm choosing the
+explicit design because it's easier to reason about and to explain.
+
+---
+
+## 2. Folder structure
+
+```
+.
+├── src/
+│   ├── main.ts                  # API entry point
+│   ├── worker.ts                # Worker entry point (no HTTP server)
+│   ├── app.module.ts            # API root module
+│   ├── worker.module.ts         # Worker root module
+│   ├── config/                  # env schema + validation (fails fast on boot)
+│   ├── prisma/                  # PrismaService (connect/disconnect lifecycle)
+│   ├── common/                  # pagination helpers, exception filter, decorators
+│   ├── auth/                    # ApiKeyGuard, AdminGuard, key generation/hashing
+│   ├── health/                  # /health (liveness), /health/ready (PG + Redis)
+│   ├── applications/            # controller, service, DTOs
+│   ├── endpoints/               # controller, service, DTOs
+│   ├── events/                  # ingestion, idempotency, replay
+│   ├── delivery/
+│   │   ├── delivery.queue.ts        # producer: enqueue attempt jobs
+│   │   ├── delivery.processor.ts    # BullMQ worker: one job = one attempt
+│   │   ├── http-sender.ts           # fetch + timeout + response classification
+│   │   ├── retry-policy.ts          # schedule + full jitter (pure function)
+│   │   └── reconciler.ts            # re-enqueues stuck PENDING deliveries
+│   ├── signing/                 # sign() + verifyWebhook() (pure, no Nest)
+│   └── rate-limit/              # Redis token bucket (Lua script)
+├── prisma/
+│   ├── schema.prisma
+│   └── migrations/
+├── test/                        # integration tests (real Postgres + Redis)
+│   ├── helpers/                 # app factory, DB reset, mock receiver
+│   └── *.e2e-spec.ts
+├── docs/
+│   ├── PLAN.md                  # this file
+│   ├── PROGRESS.md
+│   └── adr/                     # short design records (Phase 6)
+├── docker-compose.yml           # Postgres + Redis for local dev
+├── .env.example
+├── CLAUDE.md
+└── README.md
+```
+
+Later phases add `Dockerfile.api`/`Dockerfile.worker` and `.github/workflows/`
+(Phase 4), `dashboard/` (Phase 5, its own Next.js package), and `loadtest/` (Phase 6).
+
+**Tests:** unit tests sit next to the code (`retry-policy.spec.ts`), which is the
+Nest default. Integration tests in `test/` run against real Postgres and Redis in a
+separate `hookrelay_test` database. Mocking Prisma or BullMQ would test our mocks,
+not our system, and the bugs that matter here (unique constraints, races, delayed
+jobs) only show up against the real thing.
+
+---
+
+## 3. Data model (Prisma)
+
+```prisma
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// A tenant. Authenticates with an API key; we store only its SHA-256 hash.
+model Application {
+  id           String   @id @default(cuid())
+  name         String
+  apiKeyHash   String   @unique @map("api_key_hash")
+  apiKeyPrefix String   @map("api_key_prefix") // e.g. "hr_3fA9k2", shown in UIs
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  endpoints Endpoint[]
+  events    Event[]
+
+  @@map("applications")
+}
+
+/// A destination URL owned by an application.
+model Endpoint {
+  id                  String    @id @default(cuid())
+  applicationId       String    @map("application_id")
+  url                 String
+  description         String?
+  secret              String    // "whsec_<base64>"; must be readable to sign
+  eventTypes          String[]  @map("event_types") // empty array = all types
+  enabled             Boolean   @default(true)
+  disabledReason      String?   @map("disabled_reason")
+  disabledAt          DateTime? @map("disabled_at")
+  consecutiveFailures Int       @default(0) @map("consecutive_failures")
+  rateLimitPerSecond  Int?      @map("rate_limit_per_second") // null = unlimited
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  deliveries  Delivery[]
+
+  @@index([applicationId, createdAt])
+  @@map("endpoints")
+}
+
+/// An event (message) sent in by an application. Immutable once created.
+model Event {
+  id             String   @id @default(cuid())
+  applicationId  String   @map("application_id")
+  eventType      String   @map("event_type")
+  payload        Json
+  idempotencyKey String?  @map("idempotency_key")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  deliveries  Delivery[]
+
+  @@unique([applicationId, idempotencyKey]) // NULLs don't collide in Postgres
+  @@index([applicationId, createdAt])
+  @@map("events")
+}
+
+enum DeliveryStatus {
+  PENDING
+  SUCCEEDED
+  FAILED // dead-letter: retries exhausted or permanent error
+}
+
+/// The lifecycle of ONE event going to ONE endpoint. (Not in the spec; see §3.1.)
+model Delivery {
+  id            String         @id @default(cuid())
+  eventId       String         @map("event_id")
+  endpointId    String         @map("endpoint_id")
+  status        DeliveryStatus @default(PENDING)
+  attemptCount  Int            @default(0) @map("attempt_count")
+  nextAttemptAt DateTime?      @map("next_attempt_at") // null once finished
+  lastError     String?        @map("last_error")
+  isReplay      Boolean        @default(false) @map("is_replay")
+  completedAt   DateTime?      @map("completed_at")
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+
+  event    Event             @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  endpoint Endpoint          @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+  attempts DeliveryAttempt[]
+
+  @@index([status, nextAttemptAt]) // reconciler query
+  @@index([eventId])
+  @@index([endpointId, createdAt])
+  @@map("deliveries")
+}
+
+enum AttemptOutcome {
+  SUCCESS
+  RETRYABLE_FAILURE
+  PERMANENT_FAILURE
+}
+
+/// One row per HTTP attempt. Append-only history.
+model DeliveryAttempt {
+  id             String         @id @default(cuid())
+  deliveryId     String         @map("delivery_id")
+  attemptNumber  Int            @map("attempt_number") // 1-based
+  outcome        AttemptOutcome
+  statusCode     Int?           @map("status_code")     // null on timeout/network error
+  responseTimeMs Int            @map("response_time_ms")
+  responseBody   String?        @map("response_body")   // first 1 KB, for debugging
+  error          String?        // "timeout after 10000ms", "ECONNREFUSED", ...
+  createdAt      DateTime       @default(now()) @map("created_at")
+
+  delivery Delivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+
+  @@unique([deliveryId, attemptNumber]) // the DB enforces "never recorded twice"
+  @@map("delivery_attempts")
+}
+```
+
+### 3.1 Decisions worth explaining
+
+- **The added `Delivery` table.** The spec lists Event and DeliveryAttempt. But one
+  event fans out to N endpoints, and each of those has its *own* state: endpoint A
+  may succeed while endpoint B is on retry 4. "Dead-letter" is a property of an
+  (event, endpoint) pair, not of the event and not of a single attempt.
+  `Delivery` is the current state, `DeliveryAttempt` is the history. Attempts reach
+  their event and endpoint through their delivery, so those aren't stored twice.
+- **API keys hashed with SHA-256, not bcrypt.** bcrypt is slow on purpose because
+  passwords are low-entropy and guessable. Our keys are 32 random bytes, which
+  can't be brute-forced, so a fast hash is safe. A fast hash is also
+  *deterministic*, so we can look up `WHERE api_key_hash = sha256(key)` with a
+  unique index. bcrypt's per-row salt would force a scan.
+- **Signing secrets stored readable.** We need the actual secret to compute the
+  HMAC, so it can't be hashed. Encrypting it at rest with a server key is the
+  production answer. I'm listing it as a known limitation to keep things simple
+  (tell me if you want it).
+- **cuid IDs.** URL-safe, collision-resistant, and they don't leak counts the way
+  auto-increment integers do ("you're customer #12").
+- **Idempotency.** Postgres enforces a unique `(applicationId, idempotencyKey)`.
+  For the 24h window, before inserting we clear the key from any matching event
+  older than 24h, then insert. If two identical requests race, the loser gets a
+  unique-violation error, and we catch it and return the winner's event. *The
+  database prevents duplicates. App code that checks first and inserts second has
+  a race.*
+- **Cascading deletes.** Deleting an endpoint deletes its delivery history. That's
+  simpler than soft-delete, and fine for this project.
+
+---
+
+## 4. API
+
+All routes are under `/v1` (so a breaking change can ship as `/v2` later), use
+JSON, and authenticate with `Authorization: Bearer <key>`.
+
+| Method | Path | Auth | Notes |
+|---|---|---|---|
+| GET | `/health` | none | Liveness: the process is up |
+| GET | `/health/ready` | none | Readiness: Postgres and Redis reachable |
+| POST | `/v1/applications` | admin | Returns the plaintext API key **once** |
+| GET | `/v1/applications` | admin | Paginated |
+| GET | `/v1/applications/:id` | admin | |
+| POST | `/v1/applications/:id/rotate-key` | admin | Issues a new key; the old one stops working *(addition)* |
+| PATCH | `/v1/applications/:id` | admin | Rename |
+| DELETE | `/v1/applications/:id` | admin | Cascades |
+| POST | `/v1/endpoints` | app | Returns the endpoint, including its secret |
+| GET | `/v1/endpoints` | app | Paginated; secret omitted |
+| GET | `/v1/endpoints/:id` | app | Secret omitted |
+| GET | `/v1/endpoints/:id/secret` | app | Get the signing secret |
+| POST | `/v1/endpoints/:id/secret/rotate` | app | New secret; old one valid for 24h *(addition, Phase 3)* |
+| GET | `/v1/endpoints/:id/deliveries` | app | `?status=FAILED` = this endpoint's dead-letter view *(addition, Phase 3)* |
+| PATCH | `/v1/endpoints/:id` | app | url, description, eventTypes, enabled, rateLimitPerSecond. Re-enabling clears `disabledReason` and resets the failure counter |
+| DELETE | `/v1/endpoints/:id` | app | |
+| POST | `/v1/events` | app | `Idempotency-Key` header. `202` new, `200` + `Idempotent-Replayed: true` repeat |
+| GET | `/v1/events` | app | Paginated, `?eventType=` filter |
+| GET | `/v1/events/:id` | app | Event plus per-endpoint delivery status |
+| GET | `/v1/events/:id/attempts` | app | Full attempt history (for the dashboard) |
+| POST | `/v1/events/:id/replay` | app | New delivery to each endpoint whose delivery FAILED |
+| POST | `/v1/events/:id/endpoints/:endpointId/replay` | app | New delivery to one endpoint, any status |
+| GET | `/docs` | none | OpenAPI (Phase 4) |
+
+**Two kinds of key.** The spec doesn't say who creates applications. An app's own
+key can't, because no key exists before the app does. So I'm proposing an
+`ADMIN_API_KEY` env var (compared in constant time) for `/v1/applications`, and app
+keys (`hr_<base64url 32 bytes>`) for everything else. *(Open question 2.)*
+
+**Ownership checks** are built into every query: `where: { id, applicationId }`.
+Another tenant's resource returns **404, not 403**, so callers can't even find out
+that it exists.
+
+**Pagination is cursor-based:** `?limit=50&cursor=<id>` returns
+`{ data, nextCursor }`, ordered by `createdAt desc, id desc`. Offset pagination
+(`?page=3`) gets slower as the table grows, and it skips or repeats rows when new
+events arrive between page loads. Events are an append-heavy table, which is
+exactly where offset pagination breaks.
+
+**Event validation:** `eventType` matches `^[a-zA-Z0-9_.-]{1,100}$`, the payload is
+any JSON object, and the request body is capped at 256 KB.
+
+---
+
+## 5. Queue and delivery design
+
+### 5.1 Ingestion: `POST /v1/events`
+
+1. Auth → validate.
+2. **In one DB transaction:** insert the `Event` and a `Delivery` row for every
+   enabled endpoint of this app that subscribes to the type
+   (`eventTypes` is empty or contains it).
+3. **After commit:** `queue.addBulk` one job per delivery,
+   `{ deliveryId, attemptNumber: 1 }`, no delay.
+4. Respond `202` with the event.
+
+If step 3 fails (Redis down, process crash), the event is still stored safely and
+the reconciler enqueues it within about a minute. This is the
+**"dual write" problem**: you can't update Postgres and Redis atomically. The fix is
+to make Postgres the truth and Redis rebuildable from it, a lightweight version of
+the *transactional outbox* pattern.
+
+Fan-out happens in the API transaction, not in a separate "fan-out job", because
+it's just a few inserts, and doing it atomically with the event means there's never
+an event without its deliveries.
+
+### 5.2 Worker: one BullMQ job = one attempt
+
+Queue `deliveries`, job ID `${deliveryId}_${attemptNumber}`. BullMQ ignores a job
+whose ID already exists, so enqueuing twice is harmless.
+
+```
+process({ deliveryId, attemptNumber }):
+  load delivery + endpoint + event
+  if delivery.status != PENDING or delivery.attemptCount != attemptNumber - 1:
+      return                                    # stale/duplicate job → no-op
+  if endpoint disabled: mark FAILED ("endpoint disabled"); return
+  if rate limiter has no token: move job to delayed (+wait); stop  # not an attempt
+  result = send signed request (10s timeout)
+  outcome = classify(result)
+  ONE TRANSACTION:
+      insert DeliveryAttempt(deliveryId, attemptNumber, ...)   # unique constraint
+      update Delivery WHERE attemptCount = attemptNumber - 1   # optimistic lock
+          SUCCESS                      → SUCCEEDED; endpoint.consecutiveFailures = 0
+          PERMANENT or last attempt    → FAILED;    endpoint.consecutiveFailures += 1
+                                                    (auto-disable at N)
+          RETRYABLE                    → nextAttemptAt = now + jitter(schedule[n])
+  after commit, if retrying: enqueue { deliveryId, attemptNumber + 1 } with that delay
+```
+
+**Crash safety, case by case:**
+
+| Crash point | What happens | Result |
+|---|---|---|
+| Before the HTTP call | BullMQ notices the lock expired ("stalled") and reruns the job | Fine |
+| After the HTTP call, before the DB commit | Job reruns and **sends again** | Receiver may get a duplicate (that's at-least-once). Attempt recorded once |
+| After the DB commit, before enqueuing the retry | No job exists, but the DB says PENDING with `nextAttemptAt` in the past | Reconciler re-enqueues |
+| Two workers somehow run the same attempt | The second commit hits the unique constraint / optimistic lock and rolls back | Recorded once |
+
+This table is also the answer to **"why not exactly-once?"** There's always a gap
+between "receiver processed it" and "we know it did". If we crash in that gap, we
+must either resend (risking a duplicate) or not (risking a loss). We pick the
+duplicate, and receivers deduplicate on `webhook-id`, which is the event ID and
+stays the same across retries.
+
+### 5.3 Response classification
+
+| Result | Outcome |
+|---|---|
+| 2xx | SUCCESS |
+| 408, 429, 5xx, timeout, DNS/connection error | RETRYABLE |
+| other 4xx | PERMANENT (the receiver rejected it, and retrying won't help) |
+| 3xx | PERMANENT, redirects not followed *(open question 4)* |
+
+We use Node 22's built-in `fetch` with `AbortSignal.timeout(10_000)` and
+`redirect: 'manual'`, so no HTTP library is needed.
+
+### 5.4 Retry schedule with full jitter
+
+Configured as `RETRY_SCHEDULE="5s,5m,30m,2h,5h,10h"`: the delays *after* attempts
+1–6, so attempt 1 is immediate and there are 7 attempts in total. Full jitter means
+`actualDelay = random(0, scheduledDelay)`.
+
+**Why jitter at all?** If an endpoint is down for 10 minutes, thousands of
+deliveries fail at nearly the same moment. Without jitter they all retry at the
+same moment too, and knock it over again just as it recovers (the
+*thundering herd*). Jitter spreads them out.
+**Consequence to be aware of:** full jitter makes the *average* delay half the
+scheduled one, so the expected total retry window is about 8.7h instead of 17.5h,
+and any single retry could fire almost immediately. *(Open question 5.)*
+
+### 5.5 Reconciler
+
+This is a BullMQ *job scheduler* (repeatable job) that runs every 30s in the worker.
+BullMQ makes sure only one worker runs each tick, even with 5 workers. It runs:
+`SELECT … WHERE status = 'PENDING' AND next_attempt_at < now() - interval '1 minute'`
+and enqueues each match (the deterministic job ID makes this safe). Redis runs with
+AOF persistence (`appendonly yes`), so the reconciler is a safety net, not the
+normal path.
+
+### 5.6 Per-endpoint rate limiting: Redis token bucket
+
+The key `ratelimit:{endpointId}` stores `{tokens, lastRefill}`. A Lua script refills
+`rate × elapsed`, caps at `rate` (so the burst equals one second's worth), and takes
+a token or returns how many ms to wait. **Why Lua?** It runs atomically inside
+Redis, so two workers can't both read "1 token left" and both take it. When no
+token is available, the job is moved back to delayed (`job.moveToDelayed` +
+`DelayedError`) and **doesn't count as an attempt**.
+
+### 5.7 Signing (Standard Webhooks)
+
+- Headers: `webhook-id` = event ID, `webhook-timestamp` = Unix seconds *of this
+  attempt*, and `webhook-signature` = `v1,<base64 HMAC-SHA256(key, "${id}.${ts}.${body}")>`.
+- The secret format is `whsec_<base64>`, and the HMAC key is the base64-decoded
+  bytes. That's what the Standard Webhooks spec says, so receivers can also use the
+  official `standardwebhooks` libraries. *(It differs slightly from "HMAC(secret, …)"
+  in our spec, where the key would be the literal string.)*
+- Body (what gets signed and sent): `{"id","type","timestamp","data": <payload>}`.
+  The receiver needs to know the type, and an envelope is what Standard Webhooks
+  recommends.
+- `verifyWebhook(secret, headers, rawBody, { toleranceSec: 300 })` uses a
+  constant-time compare, rejects timestamps more than 5 min old **or in the
+  future**, and accepts multiple space-separated signatures (which supports secret
+  rotation).
+
+### 5.8 Auto-disable
+
+When a delivery ends as FAILED, we atomically increment
+`endpoint.consecutiveFailures` and read back the new value. If it's ≥
+`ENDPOINT_DISABLE_THRESHOLD` (default 5), we set `enabled=false`, `disabledAt`, and
+`disabledReason = "Auto-disabled after 5 consecutive failed deliveries"`. Any
+SUCCEEDED delivery resets the counter to 0. This counts failed *events*
+(deliveries), not individual attempts, as the spec says.
+
+---
+
+## 6. Configuration (`.env.example`)
+
+```
+NODE_ENV=development
+PORT=3000
+DATABASE_URL=postgresql://hookrelay:hookrelay@localhost:5432/hookrelay
+REDIS_URL=redis://localhost:6379
+ADMIN_API_KEY=change-me-to-a-long-random-string
+RETRY_SCHEDULE=5s,5m,30m,2h,5h,10h
+DELIVERY_TIMEOUT_MS=10000
+ENDPOINT_DISABLE_THRESHOLD=5
+WORKER_CONCURRENCY=10
+LOG_LEVEL=info
+```
+
+These are validated at boot with `class-validator`, the same library Nest already
+uses for request DTOs, so we have one validation library rather than two. A bad
+value crashes startup with a clear message instead of failing later.
+
+---
+
+## 7. Libraries
+
+| Need | Choice | Why |
+|---|---|---|
+| Framework | NestJS 12 | Per spec (latest stable) |
+| Language | TypeScript 6.0 (strict) | Not 7.0: Nest CLI 12 and ts-jest still require TS < 7 |
+| ORM | Prisma 7.10 + `@prisma/adapter-pg` | Per spec. Not the 8.0 release candidate that npm currently tags `latest` |
+| Queue | BullMQ 6 + `@nestjs/bullmq` | Per spec; delayed jobs, stalled-job recovery, job schedulers |
+| Validation | class-validator / class-transformer | Nest default |
+| Health | `@nestjs/terminus` | Standard Nest health checks |
+| HTTP out | Node built-in `fetch` | No dependency needed |
+| Tests | Jest + Supertest | Per spec |
+| Lint/format | ESLint (flat config) + Prettier | Nest default |
+| Logging | `nestjs-pino` (Phase 4) | Structured JSON, request IDs |
+
+---
+
+## 8. Deviations from the spec
+
+1. **Added a `Delivery` table** (§3.1): needed for dead-letter state and replay.
+2. **Added an admin key** for application management (§4): the spec doesn't say who
+   creates applications.
+3. **Attempts link to a delivery** rather than storing event and endpoint directly
+   (you can still get both through it). Added `outcome` and a truncated
+   `responseBody`.
+4. **Signing key = base64-decoded `whsec_` secret**, per Standard Webhooks (§5.7).
+5. **Delivered body is an envelope** `{id, type, timestamp, data}` (§5.7).
+
+## 9. Known limitations (to go in the README)
+
+- Signing secrets aren't encrypted at rest.
+- No per-application rate limit on ingestion.
+- Ordering isn't guaranteed: retries mean event 2 can arrive before event 1. That's
+  normal for webhook systems, and receivers should use the payload timestamp.
+
+## 10. Resolved questions and additions
+
+Resolved with the proposed defaults: podman-compose for local containers, the admin
+key for applications, replay semantics as in §4, 3xx = permanent, **full jitter**
+(trade-off documented in an ADR), empty `eventTypes` = all events, and the default
+branch renamed to `main`.
+
+Additions beyond the spec, each small and useful in an interview or demo:
+
+| Phase | Addition | Why |
+|---|---|---|
+| 1 | `POST /v1/applications/:id/rotate-key` | Keys are shown once, so a lost or leaked key needs a way out |
+| 2 | `scripts/demo-receiver.ts` | A tiny receiver that verifies signatures and prints events, for live demos |
+| 3 | Endpoint secret rotation with a 24h overlap (we sign with **both** secrets during it) | Shows why the signature header allows several signatures: receivers can switch with no downtime |
+| 3 | `GET /v1/endpoints/:id/deliveries?status=FAILED` | A dead-letter view per endpoint, which the dashboard also needs |
+| 3 | SSRF guard: reject endpoint URLs that resolve to private/loopback/link-local IPs, checked again at send time; `ALLOW_PRIVATE_URLS=true` in dev/test | Without it, anyone with an API key can make our server call `169.254.169.254` (cloud metadata) or internal services |
+| 4 | Retention job: delete events older than `EVENT_RETENTION_DAYS` (default 30) | Otherwise the tables grow forever |
+
+Secret rotation adds two nullable columns to `Endpoint` (`previousSecret`,
+`previousSecretExpiresAt`) in Phase 3's migration.
