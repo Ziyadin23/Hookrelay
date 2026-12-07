@@ -1,0 +1,48 @@
+import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
+import { EnvironmentVariables } from '../config/env.validation.js';
+import { isPrivateAddress } from './private-address.js';
+
+export class BlockedUrlError extends Error {}
+
+/**
+ * SSRF guard. Anyone with an API key chooses where Hookrelay sends requests, so
+ * without this they could point an endpoint at http://169.254.169.254/ (cloud
+ * credentials) or an internal admin service and read the reply in the attempt log.
+ *
+ * Checked twice: when an endpoint is saved, and again right before each send,
+ * because DNS can change after the endpoint was created.
+ *
+ * Known gap: fetch resolves the name again when connecting, so a DNS server
+ * that answers differently the second time ("DNS rebinding") could still slip
+ * through. Closing that needs pinning the connection to the checked IP.
+ */
+@Injectable()
+export class UrlPolicy {
+  readonly allowPrivate: boolean;
+
+  constructor(config: ConfigService<EnvironmentVariables, true>) {
+    this.allowPrivate = config.get('ALLOW_PRIVATE_URLS', { infer: true });
+  }
+
+  /** Throws BlockedUrlError if any address the URL's host resolves to is private. */
+  async assertAllowed(url: string): Promise<void> {
+    if (this.allowPrivate) return;
+    const host = new URL(url).hostname.replace(/^\[|\]$/g, ''); // [::1] -> ::1
+    const addresses = isIP(host)
+      ? [host]
+      : await lookup(host, { all: true })
+          .then((results) => results.map((r) => r.address))
+          .catch(() => {
+            throw new BlockedUrlError(`Could not resolve host "${host}"`);
+          });
+    const bad = addresses.find(isPrivateAddress);
+    if (bad) {
+      throw new BlockedUrlError(
+        `URL resolves to a private or reserved address (${bad})`,
+      );
+    }
+  }
+}
