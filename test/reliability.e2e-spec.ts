@@ -336,6 +336,22 @@ describe('Reliability', () => {
     });
   });
 
+  describe('GET /v1/events delivery counts', () => {
+    it('shows how each event fared, per status', async () => {
+      await createEndpoint({ url: `${receiver.url}/ok` });
+      await createEndpoint({ url: `${receiver.url}/bad` });
+      receiver.respondWith((r) => ({ status: r.path === '/bad' ? 400 : 200 }));
+      const event = await sendEvent();
+      await settled(event.id);
+
+      const res = await api.http().get('/v1/events').set(auth).expect(200);
+      expect(res.body.data[0]).toMatchObject({
+        id: event.id,
+        deliveryCounts: { PENDING: 0, SUCCEEDED: 1, FAILED: 1 },
+      });
+    });
+  });
+
   describe('replay', () => {
     it('POST /v1/events/:id/replay re-delivers a dead-lettered event once the receiver is fixed', async () => {
       await createEndpoint();

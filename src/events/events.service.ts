@@ -182,16 +182,26 @@ export class EventsService {
     });
   }
 
+  /** Newest first, each with a count of its deliveries per status. */
   async list(
     applicationId: string,
     query: ListEventsQueryDto,
-  ): Promise<Page<EventView>> {
+  ): Promise<
+    Page<EventView & { deliveryCounts: Record<DeliveryStatus, number> }>
+  > {
     const rows = await this.prisma.event.findMany({
       where: { applicationId, eventType: query.eventType },
-      select: eventSelect,
+      select: { ...eventSelect, deliveries: { select: { status: true } } },
       ...pageArgs(query),
     });
-    return toPage(rows, query.limit);
+    const page = toPage(rows, query.limit);
+    return {
+      ...page,
+      data: page.data.map(({ deliveries, ...event }) => ({
+        ...event,
+        deliveryCounts: countByStatus(deliveries.map((d) => d.status)),
+      })),
+    };
   }
 
   /** The event plus where it is going and how far each delivery got. */
@@ -316,4 +326,12 @@ export class EventsService {
       })),
     };
   }
+}
+
+function countByStatus(
+  statuses: DeliveryStatus[],
+): Record<DeliveryStatus, number> {
+  const counts = { PENDING: 0, SUCCEEDED: 0, FAILED: 0 };
+  for (const status of statuses) counts[status] += 1;
+  return counts;
 }
