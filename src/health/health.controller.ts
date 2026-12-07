@@ -14,13 +14,16 @@ type CheckStatus = 'up' | 'down';
 const CHECK_TIMEOUT_MS = 2000;
 
 /** Rejects if `promise` takes longer than `ms`, so a hung dependency can't hang the probe. */
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('timeout')), ms).unref(),
-    ),
-  ]);
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('timeout')), ms);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer); // don't leave a pending timer behind on success
+  }
 }
 
 async function check(fn: () => Promise<unknown>): Promise<CheckStatus> {
