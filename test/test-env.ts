@@ -12,4 +12,9 @@ export const TEST_ENV = {
   // Short, so the "slow receiver" test doesn't take 10 seconds.
   DELIVERY_TIMEOUT_MS: '1000',
   WORKER_CONCURRENCY: '5',
+  // Fast retries (4 attempts in total) so retry tests take milliseconds, not hours.
+  RETRY_SCHEDULE: '50ms,100ms,150ms',
+  ENDPOINT_DISABLE_THRESHOLD: '3',
+  // The mock receiver listens on 127.0.0.1.
+  ALLOW_PRIVATE_URLS: 'true',
 };

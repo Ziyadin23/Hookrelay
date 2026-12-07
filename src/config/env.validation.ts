@@ -1,5 +1,6 @@
-import { plainToInstance, Type } from 'class-transformer';
+import { plainToInstance, Transform, Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsEnum,
   IsInt,
   IsString,
@@ -56,6 +57,32 @@ export class EnvironmentVariables {
   @Min(1)
   @Max(1000)
   WORKER_CONCURRENCY: number = 10;
+
+  /**
+   * Delays after attempts 1, 2, ... (full jitter is applied to each).
+   * The default gives 7 attempts over about 17.5 hours.
+   */
+  @Matches(/^\s*\d+(ms|s|m|h)\s*(,\s*\d+(ms|s|m|h)\s*)*$/, {
+    message:
+      'RETRY_SCHEDULE must be comma-separated durations, e.g. 5s,5m,30m,2h',
+  })
+  RETRY_SCHEDULE: string = '5s,5m,30m,2h,5h,10h';
+
+  /** Disable an endpoint after this many failed deliveries in a row. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(1000)
+  ENDPOINT_DISABLE_THRESHOLD: number = 5;
+
+  /**
+   * Allow endpoint URLs that resolve to private, loopback or link-local addresses.
+   * Needed for local development (http://localhost:4000); keep it false in
+   * production so API users can't make Hookrelay call internal services.
+   */
+  @Transform(({ value }) => value === true || value === 'true')
+  @IsBoolean()
+  ALLOW_PRIVATE_URLS: boolean = false;
 }
 
 export function validateEnv(

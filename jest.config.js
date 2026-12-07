@@ -12,6 +12,9 @@ const common = {
 
 /** @type {import('jest').Config} */
 export default {
+  // Global (Jest ignores it per project). Retry and rate-limit tests wait for
+  // real, short delays; unit tests finish in milliseconds anyway.
+  testTimeout: 20_000,
   projects: [
     {
       ...common,

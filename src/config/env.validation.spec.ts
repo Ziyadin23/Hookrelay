@@ -29,8 +29,30 @@ describe('validateEnv', () => {
     ['non-numeric PORT', { PORT: 'abc' }, 'PORT'],
     ['out-of-range PORT', { PORT: '70000' }, 'PORT'],
     ['unknown NODE_ENV', { NODE_ENV: 'staging' }, 'NODE_ENV'],
+    ['bad RETRY_SCHEDULE', { RETRY_SCHEDULE: '5s,soon' }, 'RETRY_SCHEDULE'],
+    [
+      'zero ENDPOINT_DISABLE_THRESHOLD',
+      { ENDPOINT_DISABLE_THRESHOLD: '0' },
+      'ENDPOINT_DISABLE_THRESHOLD',
+    ],
   ])('rejects %s', (_label, override, field) => {
     expect(() => validateEnv({ ...valid, ...override })).toThrow(field);
+  });
+
+  it('parses ALLOW_PRIVATE_URLS strictly: only "true" enables it', () => {
+    expect(validateEnv(valid).ALLOW_PRIVATE_URLS).toBe(false);
+    expect(
+      validateEnv({ ...valid, ALLOW_PRIVATE_URLS: 'true' }).ALLOW_PRIVATE_URLS,
+    ).toBe(true);
+    expect(
+      validateEnv({ ...valid, ALLOW_PRIVATE_URLS: 'yes' }).ALLOW_PRIVATE_URLS,
+    ).toBe(false);
+  });
+
+  it('defaults the retry schedule and disable threshold', () => {
+    const env = validateEnv(valid);
+    expect(env.RETRY_SCHEDULE).toBe('5s,5m,30m,2h,5h,10h');
+    expect(env.ENDPOINT_DISABLE_THRESHOLD).toBe(5);
   });
 
   it('lists every problem at once', () => {
