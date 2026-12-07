@@ -255,8 +255,12 @@ export class DeliveryAttemptService {
         if (count === 0) throw new AlreadyRecordedError();
 
         if (status === DeliveryStatus.SUCCEEDED) {
-          await tx.endpoint.update({
-            where: { id: delivery.endpointId },
+          // Only write when there is a streak to reset. An unconditional UPDATE
+          // made every successful delivery to an endpoint queue for the same
+          // row lock (a "hot row"); the load test showed workers mostly waiting.
+          // With the condition, the common case matches no row and locks nothing.
+          await tx.endpoint.updateMany({
+            where: { id: delivery.endpointId, consecutiveFailures: { gt: 0 } },
             data: { consecutiveFailures: 0 },
           });
         } else if (status === DeliveryStatus.FAILED) {

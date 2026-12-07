@@ -270,6 +270,20 @@ describe('Reliability', () => {
       expect(ep).toMatchObject({ enabled: true, consecutiveFailures: 2 });
     });
 
+    it('a success does not write the endpoint row when there is no streak to reset', async () => {
+      // Regression: an unconditional reset made every delivery to an endpoint
+      // queue for the same row lock (found by the load test).
+      const endpoint = await createEndpoint();
+      const before = await api.prisma.endpoint.findUniqueOrThrow({
+        where: { id: endpoint.id },
+      });
+      await settled((await sendEvent()).id);
+      const after = await api.prisma.endpoint.findUniqueOrThrow({
+        where: { id: endpoint.id },
+      });
+      expect(after.updatedAt).toEqual(before.updatedAt);
+    });
+
     it('retries in progress do not count; only dead-lettered deliveries do', async () => {
       const endpoint = await createEndpoint();
       let calls = 0;
