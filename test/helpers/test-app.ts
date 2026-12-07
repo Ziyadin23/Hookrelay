@@ -1,10 +1,13 @@
 import { INestApplication } from '@nestjs/common';
 import { Test, TestingModuleBuilder } from '@nestjs/testing';
+import { Redis } from 'ioredis';
+import { once } from 'node:events';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { AppModule } from '../../src/app.module.js';
 import { configureApp } from '../../src/app.setup.js';
 import { PrismaService } from '../../src/prisma/prisma.service.js';
+import { REDIS } from '../../src/redis/redis.module.js';
 import { TEST_ENV } from '../test-env.js';
 
 export interface TestContext {
@@ -26,11 +29,23 @@ export async function createTestApp(
   const app = moduleRef.createNestApplication<INestApplication<App>>();
   configureApp(app);
   await app.init();
+  await redisSettled(app.get<Redis>(REDIS));
   return {
     app,
     prisma: app.get(PrismaService),
     http: () => request(app.getHttpServer()),
   };
+}
+
+/**
+ * Waits for the Redis client to finish connecting. A real server shuts down long
+ * after connecting; a test that closes the app mid-connect leaves ioredis timers
+ * running for ~2s, and Jest reports them as open handles.
+ */
+async function redisSettled(redis: Redis): Promise<void> {
+  if (redis.status === 'connecting' || redis.status === 'connect') {
+    await Promise.race([once(redis, 'ready'), once(redis, 'end')]);
+  }
 }
 
 /** Empties every table. Cascades from applications cover everything else. */

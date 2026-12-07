@@ -28,15 +28,16 @@ describe('Health', () => {
   describe('with Redis unreachable', () => {
     let ctx: TestContext;
     beforeAll(async () => {
-      // Never connects (lazyConnect) and refuses to queue commands, so every
-      // command fails immediately: exactly what the app sees when Redis is down.
-      const deadRedis = new Redis('redis://127.0.0.1:1', {
-        lazyConnect: true,
-        enableOfflineQueue: false,
-      });
-      deadRedis.on('error', () => {});
+      // A test double instead of a real client pointed at a closed port: a real
+      // client's failed connection leaves ioredis timers running after the test.
+      const unreachableRedis = {
+        status: 'end',
+        ping: () => Promise.reject(new Error('Connection is closed.')),
+        quit: () => Promise.reject(new Error('Connection is closed.')),
+        disconnect: () => undefined,
+      } as unknown as Redis;
       ctx = await createTestApp((b) =>
-        b.overrideProvider(REDIS).useValue(deadRedis),
+        b.overrideProvider(REDIS).useValue(unreachableRedis),
       );
     });
     afterAll(() => ctx.app.close());
