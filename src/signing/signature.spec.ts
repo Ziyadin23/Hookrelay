@@ -136,6 +136,22 @@ describe('verifyWebhook', () => {
     expect(() => verifyAtNow(rotated)).not.toThrow();
   });
 
+  it('signs with every secret passed, and either secret verifies (rotation)', () => {
+    const oldSecret = generateEndpointSecret();
+    const newSecret = generateEndpointSecret();
+    const headers = webhookHeaders([newSecret, oldSecret], 'evt_1', body, now);
+    expect(headers['webhook-signature'].split(' ')).toHaveLength(2);
+    expect(() =>
+      verifyWebhook(newSecret, headers, body, { now }),
+    ).not.toThrow();
+    expect(() =>
+      verifyWebhook(oldSecret, headers, body, { now }),
+    ).not.toThrow();
+    expect(() =>
+      verifyWebhook(generateEndpointSecret(), headers, body, { now }),
+    ).toThrow();
+  });
+
   it.each([['v1,'], ['v1'], ['garbage'], ['v2,abc']])(
     'rejects a malformed signature header %p',
     (signature) => {

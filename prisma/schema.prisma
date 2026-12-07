@@ -28,22 +28,26 @@ model Application {
 
 /// A destination URL owned by an application.
 model Endpoint {
-  id                  String    @id @default(cuid())
-  applicationId       String    @map("application_id")
-  url                 String
-  description         String?
+  id                      String    @id @default(cuid())
+  applicationId           String    @map("application_id")
+  url                     String
+  description             String?
   /// "whsec_<base64>". Stored readable because we need it to compute signatures.
-  secret              String
+  secret                  String
+  /// After a rotation the old secret keeps signing (alongside the new one) until
+  /// previousSecretExpiresAt, so receivers can switch without dropping webhooks.
+  previousSecret          String?   @map("previous_secret")
+  previousSecretExpiresAt DateTime? @map("previous_secret_expires_at")
   /// Empty array = subscribed to all event types.
-  eventTypes          String[]  @map("event_types")
-  enabled             Boolean   @default(true)
-  disabledReason      String?   @map("disabled_reason")
-  disabledAt          DateTime? @map("disabled_at")
-  consecutiveFailures Int       @default(0) @map("consecutive_failures")
+  eventTypes              String[]  @default([]) @map("event_types")
+  enabled                 Boolean   @default(true)
+  disabledReason          String?   @map("disabled_reason")
+  disabledAt              DateTime? @map("disabled_at")
+  consecutiveFailures     Int       @default(0) @map("consecutive_failures")
   /// null = unlimited
-  rateLimitPerSecond  Int?      @map("rate_limit_per_second")
-  createdAt           DateTime  @default(now()) @map("created_at")
-  updatedAt           DateTime  @updatedAt @map("updated_at")
+  rateLimitPerSecond      Int?      @map("rate_limit_per_second")
+  createdAt               DateTime  @default(now()) @map("created_at")
+  updatedAt               DateTime  @updatedAt @map("updated_at")
 
   application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
   deliveries  Delivery[]

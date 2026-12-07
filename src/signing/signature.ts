@@ -23,17 +23,25 @@ export function sign(
   return `v1,${mac}`;
 }
 
+/**
+ * Headers for one attempt. Pass several secrets during a rotation: the header
+ * then carries one signature per secret ("v1,<new> v1,<old>"), and a receiver
+ * holding either secret accepts the request.
+ */
 export function webhookHeaders(
-  secret: string,
+  secrets: string | readonly string[],
   msgId: string,
   body: string,
   now: Date = new Date(),
 ): Record<string, string> {
   const timestamp = Math.floor(now.getTime() / 1000);
+  const all = typeof secrets === 'string' ? [secrets] : secrets;
   return {
     'webhook-id': msgId,
     'webhook-timestamp': String(timestamp),
-    'webhook-signature': sign(secret, msgId, timestamp, body),
+    'webhook-signature': all
+      .map((secret) => sign(secret, msgId, timestamp, body))
+      .join(' '),
   };
 }
 
