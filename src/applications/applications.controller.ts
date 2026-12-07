@@ -10,6 +10,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { AdminGuard } from '../auth/admin.guard.js';
 import { PaginationQueryDto } from '../common/pagination.js';
 import { ApplicationsService } from './applications.service.js';
@@ -19,6 +20,8 @@ import {
 } from './dto/application.dto.js';
 
 /** Tenant management. Admin-only: an app's own key can't create the app. */
+@ApiTags('applications')
+@ApiBearerAuth('admin')
 @Controller('v1/applications')
 @UseGuards(AdminGuard)
 export class ApplicationsController {

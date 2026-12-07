@@ -10,6 +10,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { ApiKeyGuard } from '../auth/api-key.guard.js';
 import type { AuthenticatedApplication } from '../auth/authenticated-request.js';
 import { CurrentApplication } from '../auth/current-application.decorator.js';
@@ -21,6 +22,8 @@ import {
 } from './dto/endpoint.dto.js';
 import { EndpointsService } from './endpoints.service.js';
 
+@ApiTags('endpoints')
+@ApiBearerAuth('app')
 @Controller('v1/endpoints')
 @UseGuards(ApiKeyGuard)
 export class EndpointsController {

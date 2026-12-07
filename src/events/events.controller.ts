@@ -11,6 +11,7 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
+import { ApiBearerAuth, ApiHeader, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { ApiKeyGuard } from '../auth/api-key.guard.js';
 import type { AuthenticatedApplication } from '../auth/authenticated-request.js';
@@ -20,6 +21,8 @@ import { EventsService } from './events.service.js';
 
 const MAX_IDEMPOTENCY_KEY_LENGTH = 255;
 
+@ApiTags('events')
+@ApiBearerAuth('app')
 @Controller('v1/events')
 @UseGuards(ApiKeyGuard)
 export class EventsController {
@@ -31,6 +34,12 @@ export class EventsController {
    * last 24h, and the original event is returned instead of a new one.
    */
   @Post()
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: false,
+    description:
+      'Repeat within 24h to get the original event back instead of a duplicate',
+  })
   async create(
     @CurrentApplication() app: AuthenticatedApplication,
     @Body() dto: CreateEventDto,
