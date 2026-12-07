@@ -82,6 +82,8 @@ interface ErrorLike {
   message?: string;
   code?: string;
   cause?: ErrorLike;
+  /** AggregateError: e.g. "localhost" tried both ::1 and 127.0.0.1. */
+  errors?: ErrorLike[];
 }
 
 /**
@@ -94,6 +96,11 @@ function describeError(error: unknown, timeoutMs: number): string {
   const { name, message, cause } = error as ErrorLike;
   if (name === 'TimeoutError') return `Timeout after ${timeoutMs}ms`;
   // fetch wraps network errors: TypeError('fetch failed', { cause: { code, message } }).
-  if (cause?.code) return `${cause.code}: ${cause.message ?? message}`;
+  if (cause?.code) {
+    // An AggregateError has an empty message; its inner errors hold the detail.
+    const detail =
+      cause.message || cause.errors?.find((e) => e.message)?.message;
+    return detail ? `${cause.code}: ${detail}` : cause.code;
+  }
   return cause?.message ?? message ?? 'Unknown error';
 }

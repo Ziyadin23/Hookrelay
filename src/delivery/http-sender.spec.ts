@@ -111,6 +111,21 @@ describe('sendWebhook', () => {
     expect(result.error).toMatch(/^ECONNREFUSED/);
   });
 
+  it('names the error even when several addresses were tried (localhost = ::1 and 127.0.0.1)', async () => {
+    const probe = createServer();
+    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
+    const { port } = probe.address() as AddressInfo;
+    await new Promise((resolve) => probe.close(resolve));
+
+    const result = await sendWebhook({
+      url: `http://localhost:${port}/hook`,
+      headers: {},
+      body: '{}',
+      timeoutMs: 1000,
+    });
+    expect(result.error).toMatch(/^ECONNREFUSED: \S/); // not just "ECONNREFUSED:"
+  });
+
   it('does not follow redirects', async () => {
     handler = (req, res) => {
       if (req.url === '/hook') {
