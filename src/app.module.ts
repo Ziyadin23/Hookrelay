@@ -7,6 +7,7 @@ import { EventsModule } from './events/events.module.js';
 import { HealthModule } from './health/health.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { RedisModule } from './redis/redis.module.js';
+import { SecurityModule } from './security/security.module.js';
 
 /** Root module of the API process. */
 @Module({
@@ -14,6 +15,7 @@ import { RedisModule } from './redis/redis.module.js';
     ConfigModule,
     PrismaModule,
     RedisModule,
+    SecurityModule,
     AuthModule,
     HealthModule,
     ApplicationsModule,

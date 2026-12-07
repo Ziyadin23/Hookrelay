@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { QueueModule } from '../queue/queue.module.js';
+import { TokenBucket } from '../rate-limit/token-bucket.js';
 import { DeliveryAttemptService } from './delivery-attempt.service.js';
 import { DeliveryProcessor } from './delivery.processor.js';
 import { MaintenanceProcessor } from './maintenance.processor.js';
@@ -11,6 +12,7 @@ import { Reconciler } from './reconciler.js';
   providers: [
     DeliveryAttemptService,
     DeliveryProcessor,
+    TokenBucket,
     Reconciler,
     MaintenanceProcessor,
   ],

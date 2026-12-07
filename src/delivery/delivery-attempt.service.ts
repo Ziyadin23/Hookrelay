@@ -2,12 +2,17 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { isUniqueViolation } from '../common/prisma-errors.js';
 import { EnvironmentVariables } from '../config/env.validation.js';
+import { Prisma } from '../generated/prisma/client.js';
 import { AttemptOutcome, DeliveryStatus } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { DeliveryQueue } from '../queue/delivery-queue.js';
+import { TokenBucket } from '../rate-limit/token-bucket.js';
+import { BlockedUrlError, UrlPolicy } from '../security/url-policy.js';
 import { webhookHeaders } from '../signing/signature.js';
 import { classify } from './classify.js';
 import { buildRequestBody } from './envelope.js';
 import { SendResult, sendWebhook } from './http-sender.js';
+import { nextRetryDelayMs, parseRetrySchedule } from './retry-policy.js';
 
 export const USER_AGENT =
   'Hookrelay/0.1 (+https://github.com/Ziyadin23/Hookrelay)';
@@ -15,6 +20,9 @@ export const USER_AGENT =
 /** What happened to one job. Returned (and logged) rather than thrown. */
 export type AttemptResult =
   | 'succeeded'
+  /** Failed but will be tried again: the next attempt is scheduled. */
+  | 'retrying'
+  /** Dead-lettered: permanent error or out of attempts. */
   | 'failed'
   /** Delivery gone (e.g. its endpoint was deleted). */
   | 'not-found'
@@ -22,11 +30,31 @@ export type AttemptResult =
   | 'stale'
   /** Another run recorded this attempt first (duplicate job after a crash). */
   | 'duplicate'
-  /** Endpoint is disabled: marked failed without sending. */
+  /** Endpoint is disabled: dead-lettered without sending. */
   | 'skipped';
+
+/**
+ * The endpoint is over its rate limit. Not a failure and not an attempt: the
+ * processor puts the job back in the queue to run after `retryInMs`.
+ */
+export class RateLimitedError extends Error {
+  constructor(readonly retryInMs: number) {
+    super(`Rate limited, retry in ${retryInMs}ms`);
+  }
+}
 
 /** Thrown inside the transaction to roll it back when another run got there first. */
 class AlreadyRecordedError extends Error {}
+
+type DeliveryWithRelations = Prisma.DeliveryGetPayload<{
+  include: { event: true; endpoint: true };
+}>;
+
+interface Decision {
+  status: DeliveryStatus;
+  /** Set when another attempt is scheduled. */
+  retryInMs: number | null;
+}
 
 /**
  * Makes ONE delivery attempt. Safe to run twice for the same attempt:
@@ -38,17 +66,30 @@ class AlreadyRecordedError extends Error {}
  * 3. Record the attempt and move the delivery forward in ONE transaction. The
  *    (deliveryId, attemptNumber) unique constraint and the attemptCount check
  *    guarantee the attempt is recorded once, however many runs reach this point.
+ * 4. Only after the commit, enqueue the next attempt if there is one. If that
+ *    enqueue is lost, the reconciler finds the overdue PENDING delivery.
  */
 @Injectable()
 export class DeliveryAttemptService {
   private readonly logger = new Logger(DeliveryAttemptService.name);
   private readonly timeoutMs: number;
+  private readonly retrySchedule: number[];
+  private readonly disableThreshold: number;
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly queue: DeliveryQueue,
+    private readonly rateLimiter: TokenBucket,
+    private readonly urlPolicy: UrlPolicy,
     config: ConfigService<EnvironmentVariables, true>,
   ) {
     this.timeoutMs = config.get('DELIVERY_TIMEOUT_MS', { infer: true });
+    this.retrySchedule = parseRetrySchedule(
+      config.get('RETRY_SCHEDULE', { infer: true }),
+    );
+    this.disableThreshold = config.get('ENDPOINT_DISABLE_THRESHOLD', {
+      infer: true,
+    });
   }
 
   async attempt(
@@ -66,60 +107,90 @@ export class DeliveryAttemptService {
     ) {
       return 'stale';
     }
-
-    const { event, endpoint } = delivery;
-    if (!endpoint.enabled) {
-      await this.prisma.delivery.updateMany({
-        where: { id: deliveryId, status: DeliveryStatus.PENDING },
-        data: {
-          status: DeliveryStatus.FAILED,
-          lastError: 'Endpoint disabled',
-          nextAttemptAt: null,
-          completedAt: new Date(),
-        },
-      });
+    if (!delivery.endpoint.enabled) {
+      await this.deadLetterWithoutAttempt(deliveryId, 'Endpoint disabled');
       return 'skipped';
     }
 
+    const { rateLimitPerSecond } = delivery.endpoint;
+    if (rateLimitPerSecond) {
+      const waitMs = await this.rateLimiter.take(
+        delivery.endpointId,
+        rateLimitPerSecond,
+      );
+      if (waitMs > 0) throw new RateLimitedError(waitMs);
+    }
+
+    const result = await this.send(delivery);
+    const outcome = blockedOrClassified(result);
+    const recorded = await this.record(
+      delivery,
+      attemptNumber,
+      result,
+      outcome,
+    );
+    this.logger.log(
+      `delivery=${deliveryId} event=${delivery.eventId} attempt=${attemptNumber} ` +
+        `status=${result.statusCode ?? '-'} outcome=${outcome} ${result.responseTimeMs}ms -> ${recorded}`,
+    );
+    return recorded;
+  }
+
+  private async send(delivery: DeliveryWithRelations): Promise<SendResult> {
+    const { event, endpoint } = delivery;
+    try {
+      await this.urlPolicy.assertAllowed(endpoint.url);
+    } catch (error) {
+      if (!(error instanceof BlockedUrlError)) throw error;
+      return {
+        statusCode: null,
+        responseTimeMs: 0,
+        responseBody: null,
+        error: `Blocked: ${error.message}`,
+      };
+    }
+
     const body = buildRequestBody(event);
-    const result = await sendWebhook({
+    return sendWebhook({
       url: endpoint.url,
       body,
       timeoutMs: this.timeoutMs,
       headers: {
         'content-type': 'application/json',
         'user-agent': USER_AGENT,
-        ...webhookHeaders(endpoint.secret, event.id, body),
+        ...webhookHeaders(signingSecrets(endpoint), event.id, body),
       },
     });
+  }
 
-    const outcome = classify(result);
-    const recorded = await this.record(
-      deliveryId,
-      attemptNumber,
-      result,
-      outcome,
-    );
-    this.logger.log(
-      `delivery=${deliveryId} attempt=${attemptNumber} status=${result.statusCode ?? '-'} ` +
-        `outcome=${outcome} ${result.responseTimeMs}ms -> ${recorded}`,
-    );
-    return recorded;
+  private decide(outcome: AttemptOutcome, attemptNumber: number): Decision {
+    if (outcome === AttemptOutcome.SUCCESS) {
+      return { status: DeliveryStatus.SUCCEEDED, retryInMs: null };
+    }
+    if (outcome === AttemptOutcome.RETRYABLE_FAILURE) {
+      const retryInMs = nextRetryDelayMs(attemptNumber, this.retrySchedule);
+      if (retryInMs !== null) {
+        return { status: DeliveryStatus.PENDING, retryInMs };
+      }
+    }
+    // Permanent failure, or retryable but out of attempts: dead-letter.
+    return { status: DeliveryStatus.FAILED, retryInMs: null };
   }
 
   private async record(
-    deliveryId: string,
+    delivery: DeliveryWithRelations,
     attemptNumber: number,
     result: SendResult,
     outcome: AttemptOutcome,
   ): Promise<AttemptResult> {
-    const succeeded = outcome === AttemptOutcome.SUCCESS;
+    const { status, retryInMs } = this.decide(outcome, attemptNumber);
     const now = new Date();
+    const finished = status !== DeliveryStatus.PENDING;
     try {
       await this.prisma.$transaction(async (tx) => {
         await tx.deliveryAttempt.create({
           data: {
-            deliveryId,
+            deliveryId: delivery.id,
             attemptNumber,
             outcome,
             statusCode: result.statusCode,
@@ -128,25 +199,34 @@ export class DeliveryAttemptService {
             error: result.error,
           },
         });
-        // Phase 2: every attempt is final. Phase 3 replaces the failure branch
-        // with "schedule the next attempt" for retryable outcomes.
         const { count } = await tx.delivery.updateMany({
           where: {
-            id: deliveryId,
+            id: delivery.id,
             status: DeliveryStatus.PENDING,
             attemptCount: attemptNumber - 1, // optimistic lock
           },
           data: {
             attemptCount: attemptNumber,
-            status: succeeded
-              ? DeliveryStatus.SUCCEEDED
-              : DeliveryStatus.FAILED,
-            lastError: succeeded ? null : describeFailure(result),
-            nextAttemptAt: null,
-            completedAt: now,
+            status,
+            lastError:
+              status === DeliveryStatus.SUCCEEDED
+                ? null
+                : describeFailure(result),
+            nextAttemptAt:
+              retryInMs === null ? null : new Date(now.getTime() + retryInMs),
+            completedAt: finished ? now : null,
           },
         });
         if (count === 0) throw new AlreadyRecordedError();
+
+        if (status === DeliveryStatus.SUCCEEDED) {
+          await tx.endpoint.update({
+            where: { id: delivery.endpointId },
+            data: { consecutiveFailures: 0 },
+          });
+        } else if (status === DeliveryStatus.FAILED) {
+          await this.countFailure(tx, delivery.endpointId, now);
+        }
       });
     } catch (error) {
       if (error instanceof AlreadyRecordedError || isUniqueViolation(error)) {
@@ -154,8 +234,90 @@ export class DeliveryAttemptService {
       }
       throw error; // our own failure (e.g. DB down): let BullMQ retry the job
     }
-    return succeeded ? 'succeeded' : 'failed';
+
+    if (retryInMs !== null) {
+      // After commit. If this is lost, the reconciler picks the delivery up.
+      await this.queue.enqueue([
+        {
+          deliveryId: delivery.id,
+          attemptNumber: attemptNumber + 1,
+          delayMs: retryInMs,
+        },
+      ]);
+      return 'retrying';
+    }
+    return status === DeliveryStatus.SUCCEEDED ? 'succeeded' : 'failed';
   }
+
+  /**
+   * A delivery was dead-lettered: bump the endpoint's failure streak and
+   * disable it once the streak reaches the threshold. The increment is atomic
+   * in SQL, so concurrent workers can't lose a count.
+   */
+  private async countFailure(
+    tx: Prisma.TransactionClient,
+    endpointId: string,
+    now: Date,
+  ): Promise<void> {
+    const { consecutiveFailures } = await tx.endpoint.update({
+      where: { id: endpointId },
+      data: { consecutiveFailures: { increment: 1 } },
+      select: { consecutiveFailures: true },
+    });
+    if (consecutiveFailures >= this.disableThreshold) {
+      const { count } = await tx.endpoint.updateMany({
+        where: { id: endpointId, enabled: true },
+        data: {
+          enabled: false,
+          disabledAt: now,
+          disabledReason: `Auto-disabled after ${consecutiveFailures} consecutive failed deliveries`,
+        },
+      });
+      if (count > 0) {
+        this.logger.warn(
+          `endpoint=${endpointId} auto-disabled after ${consecutiveFailures} failed deliveries`,
+        );
+      }
+    }
+  }
+
+  private async deadLetterWithoutAttempt(
+    deliveryId: string,
+    reason: string,
+  ): Promise<void> {
+    await this.prisma.delivery.updateMany({
+      where: { id: deliveryId, status: DeliveryStatus.PENDING },
+      data: {
+        status: DeliveryStatus.FAILED,
+        lastError: reason,
+        nextAttemptAt: null,
+        completedAt: new Date(),
+      },
+    });
+  }
+}
+
+/** A URL blocked by the SSRF guard won't become allowed by retrying. */
+function blockedOrClassified(result: SendResult): AttemptOutcome {
+  if (result.error?.startsWith('Blocked:')) {
+    return AttemptOutcome.PERMANENT_FAILURE;
+  }
+  return classify(result);
+}
+
+/** The current secret, plus the previous one while a rotation's overlap lasts. */
+function signingSecrets(endpoint: {
+  secret: string;
+  previousSecret: string | null;
+  previousSecretExpiresAt: Date | null;
+}): string[] {
+  const overlap =
+    endpoint.previousSecret &&
+    endpoint.previousSecretExpiresAt &&
+    endpoint.previousSecretExpiresAt > new Date();
+  return overlap
+    ? [endpoint.secret, endpoint.previousSecret as string]
+    : [endpoint.secret];
 }
 
 function describeFailure(result: SendResult): string {
