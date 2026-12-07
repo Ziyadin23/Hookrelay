@@ -1,4 +1,6 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { HttpAdapterHost } from '@nestjs/core';
+import { PrismaExceptionFilter } from './common/prisma-exception.filter.js';
 
 /**
  * App-wide settings, shared by main.ts and the integration tests so tests run
@@ -11,6 +13,9 @@ export function configureApp(app: INestApplication): void {
       forbidNonWhitelisted: true, // ...and reject requests that send them
       transform: true, // turn query strings into typed DTO instances
     }),
+  );
+  app.useGlobalFilters(
+    new PrismaExceptionFilter(app.get(HttpAdapterHost).httpAdapter),
   );
   app.enableShutdownHooks();
 }
