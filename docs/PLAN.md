@@ -473,10 +473,10 @@ value crashes startup with a clear message instead of failing later.
 | ORM | Prisma 7.10 + `@prisma/adapter-pg` | Per spec. Not the 8.0 release candidate that npm currently tags `latest` |
 | Queue | BullMQ 6 + `@nestjs/bullmq` | Per spec; delayed jobs, stalled-job recovery, job schedulers |
 | Validation | class-validator / class-transformer | Nest default |
-| Health | `@nestjs/terminus` | Standard Nest health checks |
+| Health | Hand-written controller (~40 lines) | Terminus 12 changed its API and would only replace about 40 lines |
 | HTTP out | Node built-in `fetch` | No dependency needed |
 | Tests | Jest + Supertest | Per spec |
-| Lint/format | ESLint (flat config) + Prettier | Nest default |
+| Lint/format | oxlint (type-aware) + Prettier | Nest 12's default (it replaced ESLint) |
 | Logging | `nestjs-pino` (Phase 4) | Structured JSON, request IDs |
 
 ---
@@ -491,6 +491,19 @@ value crashes startup with a clear message instead of failing later.
    `responseBody`.
 4. **Signing key = base64-decoded `whsec_` secret**, per Standard Webhooks (§5.7).
 5. **Delivered body is an envelope** `{id, type, timestamp, data}` (§5.7).
+
+Changes made during Phase 1, for tooling reasons:
+
+6. **NestJS 12 is ESM-only**, so the project is ESM (`"type": "module"`, imports
+   end in `.js`). Jest still works, in native ESM mode
+   (`node --experimental-vm-modules`). Nest 12's scaffold now defaults to Vitest,
+   but the spec says Jest.
+7. **oxlint instead of ESLint**, and **no `@nestjs/terminus`** (see §7).
+8. **The scaffold's `@nestjs/observe`** (hosted telemetry) **and `@nestjs/mau`**
+   (hosted deploys) **were removed.** Neither is in the spec, and both are
+   third-party services.
+9. **Added `src/redis/`**, a shared ioredis client, used for readiness now and for
+   rate limiting in Phase 3.
 
 ## 9. Known limitations (to go in the README)
 

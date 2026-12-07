@@ -34,6 +34,33 @@ SWE student who must be able to explain every design decision in interviews.
 - Delivery guarantee is at-least-once. `webhook-id` = event ID, stable across
   retries.
 
+## Commands
+- `podman compose up -d` (or `docker compose`): Postgres 17 + Redis 7. Creates
+  `hookrelay` (dev) and `hookrelay_test` (tests) databases.
+- `npm test` runs all tests (Jest, ESM mode, `--runInBand`); also `npm run test:unit`
+  and `npm run test:e2e`. Integration tests need the compose stack.
+- `npm run lint`, `npm run typecheck`, and `npm run build` must all pass before
+  committing.
+- After editing `prisma/schema.prisma`: `npm run db:migrate -- --name <change>`,
+  then `npm run db:generate`. Prisma 7's `migrate dev` does **not** regenerate the
+  client.
+
+## Toolchain gotchas
+- **ESM everywhere** (NestJS 12 is ESM-only). Relative imports must end in `.js`,
+  even from `.ts` files.
+- **TypeScript 6.0, not 7**: Nest CLI 12 and ts-jest require TS < 7.
+- **Prisma 7**: the client is generated into `src/generated/prisma` (gitignored).
+  Import from `../generated/prisma/client.js`. The DB URL lives in
+  `prisma.config.ts`, not the schema. The connection goes through
+  `@prisma/adapter-pg`.
+- **Jest in ESM mode**: `jest.mock()` doesn't work. Override Nest providers
+  instead (`createTestApp(b => b.overrideProvider(...))`).
+- Inject config as `ConfigService<EnvironmentVariables, true>` in constructors,
+  not as a type alias. DI reads the runtime type, and aliases from other files
+  become `Object` when compiling one file at a time.
+- Lint is oxlint (`.oxlintrc.json`), with `no-floating-promises` and
+  `no-explicit-any` as errors.
+
 ## Code layout
 - `src/<feature>/` holds a Nest module with controller, service, and `dto/`.
 - Pure logic (signing, retry policy, classification) lives in plain functions with
@@ -41,3 +68,10 @@ SWE student who must be able to explain every design decision in interviews.
 - Unit tests go next to the code (`*.spec.ts`). Integration tests go in `test/`
   (`*.e2e-spec.ts`), run against real Postgres and Redis.
 - DB columns are snake_case via `@map`, and TS fields are camelCase.
+- Services return explicit `select` shapes (`applicationSelect`,
+  `endpointSelect`), so key hashes and secrets never leak into responses by
+  accident.
+- PATCH DTOs use `@OptionalNotNull()` for non-nullable fields and `@IsOptional()`
+  only where `null` means "clear it".
+- Pagination is cursor-based: `pageArgs(query)` + `toPage(rows, limit)` from
+  `src/common/pagination.ts`.
