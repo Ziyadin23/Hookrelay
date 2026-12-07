@@ -24,10 +24,10 @@ export class LoggingModule {
               level: config.get('LOG_LEVEL', { infer: true }),
               base: { service },
               genReqId: assignRequestId,
-              customAttributeKeys: { reqId: 'requestId' },
               // Keep request logs small; never log headers (API keys live there).
               serializers: {
                 req: (req: IncomingMessage & { id?: string }) => ({
+                  id: req.id, // the request ID, on every log line of the request
                   method: req.method,
                   url: req.url,
                 }),
