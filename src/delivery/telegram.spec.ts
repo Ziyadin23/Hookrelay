@@ -35,6 +35,22 @@ describe('formatTelegramMessage', () => {
     expect(text).toHaveLength(TELEGRAM_MAX_MESSAGE_LENGTH);
     expect(text.endsWith('… (truncated)')).toBe(true);
   });
+
+  it('never cuts an emoji in half', () => {
+    // Shift the cut point by one unit each time, so it lands on both halves.
+    for (const pad of ['', 'x']) {
+      const text = formatTelegramMessage({
+        ...event,
+        payload: { blob: pad + '😀'.repeat(3000) },
+      });
+      expect(text.length).toBeLessThanOrEqual(TELEGRAM_MAX_MESSAGE_LENGTH);
+      // No high surrogate without a low one after it, and vice versa.
+      expect(text).not.toMatch(
+        /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/,
+      );
+      expect(text.endsWith('… (truncated)')).toBe(true);
+    }
+  });
 });
 
 describe('telegramSendMessage', () => {
