@@ -38,12 +38,15 @@ export class DeliveryProcessor
       return await this.attempts.attempt(
         job.data.deliveryId,
         job.data.attemptNumber,
+        { rateLimitReserved: job.data.rateLimitReserved },
       );
     } catch (error) {
       if (error instanceof RateLimitedError) {
-        // Over the endpoint's rate limit: put this same job back to run later.
-        // DelayedError tells BullMQ it was rescheduled, not failed, so it uses
-        // up neither a BullMQ retry nor one of our delivery attempts.
+        // Over the endpoint's rate limit: a token is reserved for this job, so
+        // put it back to run when that token exists, and mark it so it doesn't
+        // take a second one. DelayedError tells BullMQ it was rescheduled, not
+        // failed, so it uses up neither a BullMQ retry nor a delivery attempt.
+        await job.updateData({ ...job.data, rateLimitReserved: true });
         await job.moveToDelayed(Date.now() + error.retryInMs, token);
         throw new DelayedError();
       }

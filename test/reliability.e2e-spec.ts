@@ -550,18 +550,29 @@ describe('Reliability', () => {
   });
 
   describe('per-endpoint rate limiting', () => {
-    it('the token bucket allows a burst of `rate`, then makes callers wait', async () => {
+    it('the token bucket allows a burst of `rate`, then hands out slots in line', async () => {
       const bucket = worker.get(TokenBucket);
       const key = `test-${Date.now()}`;
       const waits = [];
-      for (let i = 0; i < 6; i++) waits.push(await bucket.take(key, 5));
+      for (let i = 0; i < 8; i++) waits.push(await bucket.take(key, 5));
       expect(waits.slice(0, 5)).toEqual([0, 0, 0, 0, 0]);
-      expect(waits[5]).toBeGreaterThan(0);
-      expect(waits[5]).toBeLessThanOrEqual(200); // 1 token per 200ms at 5/s
-
-      await sleep(waits[5] + 20);
-      expect(await bucket.take(key, 5)).toBe(0); // refilled
+      // 1 token per 200ms at 5/s: each caller over the limit gets the next
+      // slot, not the same "try again in 200ms" (which made them all collide).
+      const [w1, w2, w3] = waits.slice(5);
+      expect(w1).toBeGreaterThan(0);
+      expect(w1).toBeLessThanOrEqual(200);
+      expect(w2 - w1).toBeGreaterThanOrEqual(180);
+      expect(w3 - w2).toBeGreaterThanOrEqual(180);
       expect(await bucket.take(`${key}-other`, 5)).toBe(0); // buckets are independent
+    });
+
+    it('the token bucket refills once the reserved slots have passed', async () => {
+      const bucket = worker.get(TokenBucket);
+      const key = `test-${Date.now()}`;
+      for (let i = 0; i < 5; i++) await bucket.take(key, 5);
+      const reserved = await bucket.take(key, 5);
+      await sleep(reserved + 200 + 20); // the reserved token, then one more
+      expect(await bucket.take(key, 5)).toBe(0);
     });
 
     it('spreads deliveries out without using up attempts', async () => {
@@ -579,6 +590,40 @@ describe('Reliability', () => {
 
       const attempts = await api.prisma.deliveryAttempt.findMany();
       expect(attempts).toHaveLength(6);
+      expect(
+        attempts.every((a) => a.attemptNumber === 1 && a.outcome === 'SUCCESS'),
+      ).toBe(true);
+    });
+
+    it('each delayed delivery wakes up once, instead of polling the limiter', async () => {
+      const bucket = worker.get(TokenBucket);
+      const take = bucket.take.bind(bucket);
+      let takes = 0;
+      bucket.take = (key, rate) => {
+        takes += 1;
+        return take(key, rate);
+      };
+      try {
+        await createEndpoint({ rateLimitPerSecond: 2 });
+        const events = [];
+        for (let i = 0; i < 6; i++) events.push(await sendEvent({ i }));
+        for (const event of events) await settled(event.id, 10_000);
+      } finally {
+        bucket.take = take;
+      }
+      // One token per delivery. Before reservations, the 4 delayed jobs all
+      // retried every ~500ms until they won a token.
+      expect(takes).toBe(6);
+      expect(receiver.requests).toHaveLength(6);
+    });
+
+    it('rate-limited deliveries use up no attempts', async () => {
+      await createEndpoint({ rateLimitPerSecond: 2 });
+      const events = [];
+      for (let i = 0; i < 4; i++) events.push(await sendEvent({ i }));
+      for (const event of events) await settled(event.id, 10_000);
+      const attempts = await api.prisma.deliveryAttempt.findMany();
+      expect(attempts).toHaveLength(4);
       expect(
         attempts.every((a) => a.attemptNumber === 1 && a.outcome === 'SUCCESS'),
       ).toBe(true);

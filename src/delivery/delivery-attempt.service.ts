@@ -39,8 +39,9 @@ export type AttemptResult =
   | 'skipped';
 
 /**
- * The endpoint is over its rate limit. Not a failure and not an attempt: the
- * processor puts the job back in the queue to run after `retryInMs`.
+ * The endpoint is over its rate limit. Not a failure and not an attempt: a
+ * token was reserved for this job, and the processor puts the job back in the
+ * queue to run (and send) after `retryInMs`.
  */
 export class RateLimitedError extends Error {
   constructor(readonly retryInMs: number) {
@@ -102,6 +103,7 @@ export class DeliveryAttemptService {
   async attempt(
     deliveryId: string,
     attemptNumber: number,
+    { rateLimitReserved = false }: { rateLimitReserved?: boolean } = {},
   ): Promise<AttemptResult> {
     const delivery = await this.prisma.delivery.findUnique({
       where: { id: deliveryId },
@@ -120,7 +122,7 @@ export class DeliveryAttemptService {
     }
 
     const { rateLimitPerSecond } = delivery.endpoint;
-    if (rateLimitPerSecond) {
+    if (rateLimitPerSecond && !rateLimitReserved) {
       const waitMs = await this.rateLimiter.take(
         delivery.endpointId,
         rateLimitPerSecond,

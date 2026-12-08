@@ -117,7 +117,9 @@ per-application ingestion rate limit, a dashboard login.
    It runs as one Lua script, so the read-modify-write is atomic across workers,
    and it uses Redis's clock, so workers whose clocks disagree still share one
    timeline. Waiting for a token isn't an attempt: the job goes back into the
-   queue.
+   queue. A job with no token *reserves* the next one (the bucket goes
+   negative), so a backlog wakes up once per job, in line, instead of all
+   retrying together (#3).
 4. **Replay creates new deliveries.** It never resets old ones: history is
    immutable, and each replay gets a fresh retry schedule.
 
