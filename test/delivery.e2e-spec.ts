@@ -1,7 +1,12 @@
 import { TestingModule } from '@nestjs/testing';
 import { Webhook } from 'standardwebhooks';
 import { DeliveryAttemptService } from '../src/delivery/delivery-attempt.service.js';
-import { Reconciler, STUCK_AFTER_MS } from '../src/delivery/reconciler.js';
+import {
+  BATCH_SIZE,
+  Reconciler,
+  STUCK_AFTER_MS,
+} from '../src/delivery/reconciler.js';
+import { DeliveryQueue } from '../src/queue/delivery-queue.js';
 import { verifyWebhook } from '../src/signing/signature.js';
 import { MockReceiver } from './helpers/mock-receiver.js';
 import {
@@ -273,6 +278,57 @@ describe('Delivery (API + worker + receiver)', () => {
         where: { id: recent.id },
       });
       expect(untouched.status).toBe('PENDING');
+    });
+
+    it('leaves alone an overdue delivery whose job is still in the queue', async () => {
+      const waiting = await orphanDelivery(
+        new Date(Date.now() - STUCK_AFTER_MS - 5_000),
+      );
+      // E.g. held back by a rate limit or a long queue: overdue, but not lost.
+      await worker
+        .get(DeliveryQueue)
+        .enqueue([
+          { deliveryId: waiting.id, attemptNumber: 1, delayMs: 3_600_000 },
+        ]);
+
+      expect(await worker.get(Reconciler).reconcile()).toBe(0);
+    });
+
+    it('finds a lost delivery behind a backlog of overdue ones that still have jobs', async () => {
+      const longAgo = Date.now() - 10 * 60_000;
+      const sample = await orphanDelivery(new Date(longAgo));
+      // More overdue-but-queued deliveries than one batch, all older than the lost one.
+      const backlog = await api.prisma.delivery.createManyAndReturn({
+        data: Array.from({ length: BATCH_SIZE + 10 }, (_, i) => ({
+          eventId: sample.eventId,
+          endpointId: sample.endpointId,
+          nextAttemptAt: new Date(longAgo + i),
+        })),
+        select: { id: true },
+      });
+      await worker.get(DeliveryQueue).enqueue(
+        [sample, ...backlog].map((d) => ({
+          deliveryId: d.id,
+          attemptNumber: 1,
+          delayMs: 3_600_000,
+        })),
+      );
+      const lost = await api.prisma.delivery.create({
+        data: {
+          eventId: sample.eventId,
+          endpointId: sample.endpointId,
+          nextAttemptAt: new Date(Date.now() - STUCK_AFTER_MS - 5_000),
+        },
+      });
+
+      expect(await worker.get(Reconciler).reconcile()).toBe(1);
+      await waitFor(async () => {
+        const d = await api.prisma.delivery.findUniqueOrThrow({
+          where: { id: lost.id },
+        });
+        return d.status === 'SUCCEEDED';
+      });
+      expect(receiver.requests).toHaveLength(1);
     });
 
     it('running the reconciler twice does not deliver twice', async () => {

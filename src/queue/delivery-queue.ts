@@ -27,4 +27,12 @@ export class DeliveryQueue {
       })),
     );
   }
+
+  /** The requests whose job is not in the queue (in any state). */
+  async missing(requests: DeliveryJobData[]): Promise<DeliveryJobData[]> {
+    const jobs = await Promise.all(
+      requests.map((request) => this.queue.getJob(deliveryJobId(request))),
+    );
+    return requests.filter((_request, i) => jobs[i] === undefined);
+  }
 }
