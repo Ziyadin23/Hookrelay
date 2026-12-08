@@ -96,6 +96,15 @@
     limitations
   - 7 ADRs in [`adr/`](adr/)
 
+- **Test gaps (TDD pass)** (2026-12-08)
+  - Bug fixed: with `ALLOW_PRIVATE_URLS=false`, a DNS failure at send time was
+    recorded as a PERMANENT "Blocked" failure, so a short DNS outage dead-lettered
+    deliveries and counted toward auto-disable. It is now RETRYABLE, as the
+    spec says, and still never sent (fetch would resolve again). Test in
+    `ssrf.e2e-spec.ts`, red before the fix
+  - Reconciler: test that a tick stopping at `MAX_BATCHES_PER_TICK` is continued
+    by the next one. Checked by breaking the resume logic: the test went red
+
 ## Status
 **All six phases are done.** Possible next steps, none started: encrypt
 secrets at rest, pin connections to the checked IP (DNS rebinding), a

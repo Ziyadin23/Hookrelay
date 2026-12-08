@@ -1,8 +1,10 @@
 import { TestingModule } from '@nestjs/testing';
 import { Webhook } from 'standardwebhooks';
 import { DeliveryAttemptService } from '../src/delivery/delivery-attempt.service.js';
+import { MaintenanceProcessor } from '../src/delivery/maintenance.processor.js';
 import {
   BATCH_SIZE,
+  MAX_BATCHES_PER_TICK,
   Reconciler,
   STUCK_AFTER_MS,
 } from '../src/delivery/reconciler.js';
@@ -342,6 +344,55 @@ describe('Delivery (API + worker + receiver)', () => {
       });
       expect(receiver.requests).toHaveLength(1);
     });
+
+    it('a tick that hits its batch limit is continued by the next tick', async () => {
+      // The scheduled tick runs reconcile() on the same instance; keep it out of the way.
+      const scheduled = worker.get(MaintenanceProcessor).worker;
+      await scheduled.pause();
+      try {
+        const longAgo = Date.now() - 10 * 60_000;
+        const sample = await orphanDelivery(new Date(longAgo));
+        // Exactly one tick's worth of overdue-but-queued deliveries (counting
+        // `sample`), all older than the lost one.
+        const backlog = await api.prisma.delivery.createManyAndReturn({
+          data: Array.from(
+            { length: BATCH_SIZE * MAX_BATCHES_PER_TICK - 1 },
+            (_, i) => ({
+              eventId: sample.eventId,
+              endpointId: sample.endpointId,
+              nextAttemptAt: new Date(longAgo + 1 + i),
+            }),
+          ),
+          select: { id: true },
+        });
+        await worker.get(DeliveryQueue).enqueue(
+          [sample, ...backlog].map((d) => ({
+            deliveryId: d.id,
+            attemptNumber: 1,
+            delayMs: 3_600_000,
+          })),
+        );
+        const lost = await api.prisma.delivery.create({
+          data: {
+            eventId: sample.eventId,
+            endpointId: sample.endpointId,
+            nextAttemptAt: new Date(Date.now() - STUCK_AFTER_MS - 5_000),
+          },
+        });
+
+        const reconciler = worker.get(Reconciler);
+        expect(await reconciler.reconcile()).toBe(0); // stopped at the limit
+        expect(await reconciler.reconcile()).toBe(1); // carried on, found it
+        await waitFor(async () => {
+          const d = await api.prisma.delivery.findUniqueOrThrow({
+            where: { id: lost.id },
+          });
+          return d.status === 'SUCCEEDED';
+        });
+      } finally {
+        await scheduled.resume();
+      }
+    }, 60_000);
 
     it('running the reconciler twice does not deliver twice', async () => {
       const lost = await orphanDelivery(
