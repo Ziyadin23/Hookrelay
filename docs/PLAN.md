@@ -416,6 +416,13 @@ Redis, so two workers can't both read "1 token left" and both take it. When no
 token is available, the job is moved back to delayed (`job.moveToDelayed` +
 `DelayedError`) and **doesn't count as an attempt**.
 
+*Changed after Phase 3 (#3):* a job that finds no token now **reserves** the next
+one. The bucket goes negative, so waiting jobs get slots in line (1/rate, 2/rate, ...
+seconds away) instead of the same short wait. The job is marked
+`rateLimitReserved` and sends without taking another token when it wakes. Before
+this, a backlog of N jobs all woke together and retried every 1/rate seconds,
+which cost O(N) Postgres and Redis calls per round and sent in random order.
+
 ### 5.7 Signing (Standard Webhooks)
 
 - Headers: `webhook-id` = event ID, `webhook-timestamp` = Unix seconds *of this

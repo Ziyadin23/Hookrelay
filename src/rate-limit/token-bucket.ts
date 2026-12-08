@@ -7,8 +7,16 @@ import { REDIS } from '../redis/redis.module.js';
  *
  * - The bucket holds up to `rate` tokens (one second's worth, so bursts are
  *   capped) and refills continuously at `rate` tokens per second.
- * - Each send takes a token. No token -> the script returns how many ms until
- *   one is available.
+ * - Each send takes a token. If none is left, the caller RESERVES the next
+ *   one: the bucket goes into debt (negative tokens) and the script returns
+ *   how many ms until that reserved token exists. The caller waits that long
+ *   and then sends, without taking another token.
+ *
+ * Why reserve instead of "come back when a token is free": with a backlog of
+ * N jobs, all N would be told the same short wait, wake together, and only
+ * one would win each round, so the work grows with N. Reserving hands out
+ * slots in line (1/rate, 2/rate, 3/rate ... seconds from now), so each job
+ * wakes up once, roughly in arrival order.
  *
  * Why Lua: the script runs atomically, so two workers can't both read
  * "1 token left" and both take it. Why Redis's own clock (TIME): workers on
@@ -22,14 +30,14 @@ local bucket = redis.call('HMGET', KEYS[1], 'tokens', 'ts')
 local tokens = tonumber(bucket[1]) or rate
 local ts = tonumber(bucket[2]) or now
 tokens = math.min(rate, tokens + (now - ts) * rate / 1000)
+tokens = tokens - 1 -- always take; below 0 means reserved in advance
 local wait = 0
-if tokens >= 1 then
-  tokens = tokens - 1
-else
-  wait = math.ceil((1 - tokens) * 1000 / rate)
+if tokens < 0 then
+  wait = math.ceil(-tokens * 1000 / rate)
 end
 redis.call('HSET', KEYS[1], 'tokens', tostring(tokens), 'ts', tostring(now))
-redis.call('PEXPIRE', KEYS[1], 2000 + math.ceil(1000 / rate))
+-- Keep the key until the debt is repaid, then a little longer.
+redis.call('PEXPIRE', KEYS[1], 2000 + wait + math.ceil(1000 / rate))
 return wait
 `;
 
@@ -37,7 +45,11 @@ return wait
 export class TokenBucket {
   constructor(@Inject(REDIS) private readonly redis: Redis) {}
 
-  /** Takes a token for `key`. Returns 0 if allowed, else ms to wait before trying again. */
+  /**
+   * Takes (or reserves) a token for `key`. Returns 0 to send now, otherwise
+   * the ms to wait before sending. The token is already yours: don't call
+   * again after waiting.
+   */
   async take(key: string, ratePerSecond: number): Promise<number> {
     const wait = await this.redis.eval(
       TAKE_TOKEN,

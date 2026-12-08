@@ -6,6 +6,11 @@ export const MAINTENANCE_QUEUE = 'maintenance';
 export interface DeliveryJobData {
   deliveryId: string;
   attemptNumber: number;
+  /**
+   * Set when the job was delayed by the endpoint's rate limit. It already
+   * holds a reserved token, so it sends without taking another.
+   */
+  rateLimitReserved?: boolean;
 }
 
 /**
