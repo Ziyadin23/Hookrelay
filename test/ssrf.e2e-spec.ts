@@ -121,4 +121,40 @@ describe('SSRF guard', () => {
     ]);
     expect(receiver.requests).toHaveLength(0);
   });
+
+  it('retries when DNS fails at send time, like any other network error', async () => {
+    // As if the endpoint's DNS broke after it was saved. `.invalid` never resolves (RFC 6761).
+    const app = await api.prisma.application.findFirstOrThrow();
+    const endpoint = await api.prisma.endpoint.create({
+      data: {
+        applicationId: app.id,
+        url: 'https://hookrelay-test.invalid/hook',
+        secret: 'whsec_dGVzdA==',
+      },
+    });
+
+    await api
+      .http()
+      .post('/v1/events')
+      .set(auth)
+      .send({ eventType: 'a.b', payload: {} })
+      .expect(202);
+
+    const delivery = await waitFor(async () => {
+      const d = await api.prisma.delivery.findFirst({
+        where: { endpointId: endpoint.id, status: 'FAILED' },
+        include: { attempts: { orderBy: { attemptNumber: 'asc' } } },
+      });
+      return d ?? undefined;
+    });
+    // Every attempt the retry schedule allows (4 in tests), not one permanent failure.
+    expect(delivery.attempts).toHaveLength(4);
+    for (const attempt of delivery.attempts) {
+      expect(attempt).toMatchObject({
+        outcome: 'RETRYABLE_FAILURE',
+        statusCode: null,
+        error: expect.stringMatching(/resolve/i),
+      });
+    }
+  });
 });

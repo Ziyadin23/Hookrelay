@@ -8,6 +8,13 @@ import { isPrivateAddress } from './private-address.js';
 export class BlockedUrlError extends Error {}
 
 /**
+ * The host didn't resolve, so we can't tell whether it is safe. Still refused
+ * (a BlockedUrlError), but unlike a private address this is often temporary:
+ * a delivery that hits it is retried, not dead-lettered.
+ */
+export class UnresolvableHostError extends BlockedUrlError {}
+
+/**
  * SSRF guard. Anyone with an API key chooses where Hookrelay sends requests, so
  * without this they could point an endpoint at http://169.254.169.254/ (cloud
  * credentials) or an internal admin service and read the reply in the attempt log.
@@ -36,7 +43,7 @@ export class UrlPolicy {
       : await lookup(host, { all: true })
           .then((results) => results.map((r) => r.address))
           .catch(() => {
-            throw new BlockedUrlError(`Could not resolve host "${host}"`);
+            throw new UnresolvableHostError(`Could not resolve host "${host}"`);
           });
     const bad = addresses.find(isPrivateAddress);
     if (bad) {

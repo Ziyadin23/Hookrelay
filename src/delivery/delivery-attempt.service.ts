@@ -11,7 +11,11 @@ import {
 import { PrismaService } from '../prisma/prisma.service.js';
 import { DeliveryQueue } from '../queue/delivery-queue.js';
 import { TokenBucket } from '../rate-limit/token-bucket.js';
-import { BlockedUrlError, UrlPolicy } from '../security/url-policy.js';
+import {
+  BlockedUrlError,
+  UnresolvableHostError,
+  UrlPolicy,
+} from '../security/url-policy.js';
 import { webhookHeaders } from '../signing/signature.js';
 import { classify } from './classify.js';
 import { buildRequestBody } from './envelope.js';
@@ -179,6 +183,16 @@ export class DeliveryAttemptService {
       await this.urlPolicy.assertAllowed(url);
     } catch (error) {
       if (!(error instanceof BlockedUrlError)) throw error;
+      // DNS trouble is a network error like any other: retryable. Still not
+      // sent, since fetch would resolve again and might get a private address.
+      if (error instanceof UnresolvableHostError) {
+        return {
+          statusCode: null,
+          responseTimeMs: 0,
+          responseBody: null,
+          error: error.message,
+        };
+      }
       return {
         statusCode: null,
         responseTimeMs: 0,
