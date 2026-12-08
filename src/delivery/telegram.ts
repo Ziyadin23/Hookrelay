@@ -17,9 +17,12 @@ export function formatTelegramMessage(event: EnvelopeSource): string {
     '',
     JSON.stringify(event.payload, null, 2),
   ].join('\n');
-  return text.length <= TELEGRAM_MAX_MESSAGE_LENGTH
-    ? text
-    : text.slice(0, TELEGRAM_MAX_MESSAGE_LENGTH - TRUNCATED.length) + TRUNCATED;
+  if (text.length <= TELEGRAM_MAX_MESSAGE_LENGTH) return text;
+  let cut = text.slice(0, TELEGRAM_MAX_MESSAGE_LENGTH - TRUNCATED.length);
+  // slice() counts UTF-16 units, so it can cut an emoji in half. A lone
+  // surrogate isn't valid text and Telegram rejects the whole message.
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
+  return cut + TRUNCATED;
 }
 
 /** The Bot API sendMessage call for one event. */
