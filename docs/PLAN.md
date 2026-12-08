@@ -407,6 +407,13 @@ and enqueues each match (the deterministic job ID makes this safe). Redis runs w
 AOF persistence (`appendonly yes`), so the reconciler is a safety net, not the
 normal path.
 
+*Changed after Phase 3 (#2):* overdue doesn't mean lost. A delivery can be overdue
+while its job still waits in Redis, because of queue lag or a rate limit. Re-reading
+the oldest 500 rows every tick let such a backlog hide the deliveries that really
+lost their job. Now the reconciler asks BullMQ whether each job exists, re-adds only
+the missing ones, and pages through the overdue rows with a `(next_attempt_at, id)`
+cursor. One tick reads at most 20 batches, and the next tick continues from there.
+
 ### 5.6 Per-endpoint rate limiting: Redis token bucket
 
 The key `ratelimit:{endpointId}` stores `{tokens, lastRefill}`. A Lua script refills
