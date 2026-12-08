@@ -136,6 +136,18 @@ describe('Delivery (API + worker + receiver)', () => {
       ]);
     });
 
+    it('records a response body containing NUL bytes, and sends only once', async () => {
+      await createEndpoint();
+      receiver.respondWith({ status: 200, body: 'ok\u0000\u0000' });
+      const event = await sendEvent();
+
+      const delivery = await finishedDelivery(event.id);
+      expect(delivery.status).toBe('SUCCEEDED');
+      expect(delivery.attempts).toHaveLength(1);
+      expect(delivery.attempts[0].responseBody).toBe('ok��');
+      expect(receiver.requests).toHaveLength(1);
+    });
+
     it('fans out to every subscribed endpoint', async () => {
       await createEndpoint({
         url: `${receiver.url}/a`,

@@ -75,6 +75,13 @@ describe('sendWebhook', () => {
     expect(result.responseBody).toHaveLength(MAX_STORED_RESPONSE_BYTES);
   });
 
+  it('replaces NUL bytes, which Postgres text columns cannot store', async () => {
+    handler = (_req, res) =>
+      res.writeHead(200).end(Buffer.from([0x6f, 0x6b, 0x00, 0x00, 0x21]));
+    const result = await send();
+    expect(result.responseBody).toBe('ok\uFFFD\uFFFD!');
+  });
+
   it('stores null for an empty response body', async () => {
     handler = (_req, res) => res.writeHead(204).end();
     expect((await send()).responseBody).toBeNull();
