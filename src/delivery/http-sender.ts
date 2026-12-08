@@ -47,7 +47,7 @@ export async function sendWebhook(request: SendRequest): Promise<SendResult> {
       statusCode: null,
       responseTimeMs: elapsed(),
       responseBody: null,
-      error: describeError(error, request.timeoutMs),
+      error: storableText(describeError(error, request.timeoutMs)),
     };
   }
 }
@@ -74,7 +74,17 @@ async function readStart(
     await reader.cancel().catch(() => undefined);
   }
   const text = Buffer.concat(chunks).subarray(0, maxBytes).toString('utf8');
-  return text.length > 0 ? text : null;
+  return text.length > 0 ? storableText(text) : null;
+}
+
+/**
+ * Postgres `text` can't hold a NUL character (error 22021). A receiver answering
+ * with binary or NUL-padded bytes would make the attempt impossible to record,
+ * so the worker would resend forever. Replace NULs with U+FFFD, the same
+ * character UTF-8 decoding already uses for bytes it can't read.
+ */
+export function storableText(text: string): string {
+  return text.replaceAll('\u0000', '\uFFFD');
 }
 
 interface ErrorLike {
