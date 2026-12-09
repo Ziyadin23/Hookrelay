@@ -61,10 +61,22 @@ blocked.addSubnet('64:ff9b:1::', 48, 'ipv6');
  *   IPv4-mapped `::ffff:0:0/96`, which is handled in isPrivateAddress.
  * - 2002::/16 is 6to4 (RFC 3056, deprecated by RFC 7526): bits 16-47 are the
  *   IPv4 address.
+ * - 2001::/32 is Teredo (RFC 4380, effectively retired): bits 32-63 are the
+ *   Teredo server's IPv4 address and the low 32 bits are the client's IPv4
+ *   (bit-inverted). The prefix is exactly 2001:0000::/32, so the rest of 2001::
+ *   (2001:4860:: Google, 2001:db8:: documentation, ...) stays allowed.
+ *
+ * Also blocked, though it embeds no IPv4: fec0::/10 is site-local (RFC 3879,
+ * deprecated), the old IPv6 equivalent of 10/8 and 192.168/16. Nothing
+ * legitimate is addressed there, but an internal network could still route it.
+ * Note fe80::/10 (link-local, above) ends at febf::, so fec0::/10 is the next
+ * block up, up to feff:: (multicast starts at ff00::).
  */
 blocked.addSubnet('::', 96, 'ipv6');
 blocked.addSubnet('::ffff:0:0:0', 96, 'ipv6');
 blocked.addSubnet('2002::', 16, 'ipv6');
+blocked.addSubnet('2001::', 32, 'ipv6');
+blocked.addSubnet('fec0::', 10, 'ipv6');
 
 /** The last 32 bits of an IPv6 literal, as a dotted IPv4 address. */
 function embeddedIPv4(ip: string): string {
