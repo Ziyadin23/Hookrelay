@@ -6,7 +6,10 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { Page, pageArgs, toPage } from '../common/pagination.js';
-import { isUniqueViolation } from '../common/prisma-errors.js';
+import {
+  isForeignKeyViolation,
+  isUniqueViolation,
+} from '../common/prisma-errors.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { DeliveryStatus } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -340,15 +343,25 @@ export class EventsService {
   private async createReplays(eventId: string, endpointIds: string[]) {
     if (endpointIds.length === 0) return [];
     const now = new Date();
-    const deliveries = await this.prisma.delivery.createManyAndReturn({
-      data: endpointIds.map((endpointId) => ({
-        eventId,
-        endpointId,
-        isReplay: true,
-        nextAttemptAt: now,
-      })),
-      select: deliverySummarySelect,
-    });
+    let deliveries;
+    try {
+      deliveries = await this.prisma.delivery.createManyAndReturn({
+        data: endpointIds.map((endpointId) => ({
+          eventId,
+          endpointId,
+          isReplay: true,
+          nextAttemptAt: now,
+        })),
+        select: deliverySummarySelect,
+      });
+    } catch (error) {
+      // The caller checked the event exists, but the retention purge can delete
+      // it before this INSERT commits; the foreign key then rejects the insert.
+      if (isForeignKeyViolation(error, 'deliveries_event_id_fkey')) {
+        throw new NotFoundException('Event not found');
+      }
+      throw error;
+    }
     await this.enqueueFirstAttempts(deliveries.map((d) => d.id));
     return deliveries;
   }

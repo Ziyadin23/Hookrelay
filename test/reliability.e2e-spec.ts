@@ -14,6 +14,7 @@ import {
   resetDatabase,
   TestContext,
 } from './helpers/test-app.js';
+import { holdTransaction, waitForBlockedQuery } from './helpers/pg-locks.js';
 import { flushTestRedis } from './helpers/test-redis.js';
 import { createTestWorker } from './helpers/test-worker.js';
 import { waitFor } from './helpers/wait-for.js';
@@ -403,6 +404,44 @@ describe('Reliability', () => {
         attempts.body.data.map((a: { outcome: string }) => a.outcome),
       ).toEqual(['PERMANENT_FAILURE', 'SUCCESS']);
     });
+
+    it.each([
+      [
+        'POST /v1/events/:id/replay',
+        (id: string, _e: string) => `/v1/events/${id}/replay`,
+      ],
+      [
+        'POST /v1/events/:id/endpoints/:endpointId/replay',
+        (id: string, endpointId: string) =>
+          `/v1/events/${id}/endpoints/${endpointId}/replay`,
+      ],
+    ])(
+      '%s answers 404, not 500, when the event is deleted while the replay is being created',
+      async (_name, path) => {
+        const endpoint = await createEndpoint();
+        receiver.respondWith({ status: 410 });
+        const event = await sendEvent();
+        await settled(event.id);
+
+        // Retention's DELETE is in flight (uncommitted): the event is still visible
+        // to the replay's checks, but its INSERT must wait on the deleted row.
+        const purge = await holdTransaction(api.prisma, (tx) =>
+          tx.event.delete({ where: { id: event.id } }),
+        );
+        const replaying = api
+          .http()
+          .post(path(event.id, endpoint.id))
+          .set(auth)
+          .then((res) => res);
+        await waitForBlockedQuery(api.prisma);
+        purge.commit();
+        await purge.done;
+
+        const res = await replaying;
+        expect(res.status).toBe(404);
+        expect(await api.prisma.delivery.count()).toBe(0);
+      },
+    );
 
     it('only replays endpoints whose latest delivery failed', async () => {
       await createEndpoint({ url: `${receiver.url}/ok` });
