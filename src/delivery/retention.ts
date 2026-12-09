@@ -12,6 +12,22 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const RETENTION_BATCH_SIZE = 1000;
 
 /**
+ * Options for the per-batch interactive transaction. Prisma's defaults
+ * (timeout 5s, maxWait 2s) are too tight here, and a timeout is not harmless:
+ * the batch rolls back, and the next run picks the same oldest rows and times
+ * out again, so retention would never make progress.
+ *  - timeout: a batch can legitimately be slow. Deleting 1000 events cascades
+ *    through their deliveries and attempts (tens of thousands of rows), and
+ *    the FOR UPDATE can wait behind a replay's short transaction. We expect
+ *    seconds at worst, so 60s leaves roughly 10x headroom while still
+ *    bounding a truly stuck batch, so the locks are not held forever.
+ *  - maxWait: how long to wait for a pooled connection before the transaction
+ *    starts. The worker's delivery jobs share the pool, so allow a busy spell
+ *    (10s) rather than failing the whole purge run on a brief spike.
+ */
+export const RETENTION_TX_OPTIONS = { timeout: 60_000, maxWait: 10_000 };
+
+/**
  * Deletes events older than EVENT_RETENTION_DAYS; without it `events`,
  * `deliveries` and `delivery_attempts` grow forever. Foreign keys cascade, so
  * deleting an event also deletes its deliveries and their attempts.
@@ -71,6 +87,7 @@ export class RetentionService {
           });
           return { batchSize: batch.length, count };
         },
+        RETENTION_TX_OPTIONS,
       );
       if (selected === 0) break;
       deleted += count;

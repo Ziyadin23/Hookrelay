@@ -159,6 +159,33 @@ describe('Retention', () => {
     ).toBe(1);
   });
 
+  it("finishes a batch that takes longer than Prisma's default 5s transaction timeout", async () => {
+    const old = await seedEvent(OLD, 'FAILED');
+
+    // Another transaction holds the event's row lock, so the purge's
+    // SELECT ... FOR UPDATE (inside its transaction) blocks until we commit.
+    const holder = await holdTransaction(
+      prisma,
+      (tx) =>
+        tx.$queryRaw`SELECT id FROM events WHERE id = ${old.eventId} FOR UPDATE`,
+    );
+    const purging = retention.purge();
+    // Settle the promise so a rejection while we wait is not "unhandled".
+    const outcome = purging.then(
+      (deleted) => ({ deleted }),
+      (error: unknown) => ({ error }),
+    );
+    await waitForBlockedQuery(prisma);
+    // Past Prisma's default timeout (5000 ms), which is counted from the start
+    // of the purge transaction.
+    await new Promise((resolve) => setTimeout(resolve, 5_500));
+    holder.commit();
+    await holder.done;
+
+    expect(await outcome).toEqual({ deleted: 1 });
+    expect(await prisma.event.count()).toBe(0);
+  });
+
   it('runs when the retention queue delivers a "cleanup" job', async () => {
     await seedEvent(OLD, 'SUCCEEDED');
     const processor = worker.get(RetentionProcessor);
