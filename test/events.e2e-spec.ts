@@ -1,5 +1,10 @@
 import { getQueueToken } from '@nestjs/bullmq';
-import { DELIVERY_QUEUE } from '../src/queue/queue.constants.js';
+import { ConfigService } from '@nestjs/config';
+import type { Queue } from 'bullmq';
+import { Redis } from 'ioredis';
+import { validateEnv } from '../src/config/env.validation.js';
+import { REDIS } from '../src/redis/redis.module.js';
+import * as queueConstants from '../src/queue/queue.constants.js';
 import {
   appAuth,
   createApplication,
@@ -7,7 +12,10 @@ import {
   resetDatabase,
   TestContext,
 } from './helpers/test-app.js';
+import { CuttableProxy } from './helpers/cuttable-proxy.js';
 import { flushTestRedis } from './helpers/test-redis.js';
+import { TEST_ENV } from './test-env.js';
+import { waitFor } from './helpers/wait-for.js';
 
 /** Ingestion only: no worker runs here, so nothing is actually delivered. */
 describe('Events (ingestion)', () => {
@@ -147,7 +155,7 @@ describe('Events (ingestion)', () => {
       const deliveries = await ctx.prisma.delivery.findMany({
         where: { eventId: body.id },
       });
-      const queue = ctx.app.get(getQueueToken(DELIVERY_QUEUE));
+      const queue = ctx.app.get(getQueueToken(queueConstants.DELIVERY_QUEUE));
       for (const d of deliveries) {
         const job = await queue.getJob(`${d.id}_1`);
         expect(job?.data).toEqual({ deliveryId: d.id, attemptNumber: 1 });
@@ -308,13 +316,15 @@ describe('Events (ingestion)', () => {
     let downCtx: TestContext;
     beforeAll(async () => {
       downCtx = await createTestApp((b) =>
-        b.overrideProvider(getQueueToken(DELIVERY_QUEUE)).useValue({
-          // Like the real client: BullMQ/ioredis hold the command in the
-          // offline queue while reconnecting, so it neither resolves nor
-          // rejects for minutes. An instant rejection would hide the hang.
-          addBulk: () => new Promise(() => undefined),
-          close: () => Promise.resolve(),
-        }),
+        b
+          .overrideProvider(getQueueToken(queueConstants.DELIVERY_QUEUE))
+          .useValue({
+            // Like the real client: BullMQ/ioredis hold the command in the
+            // offline queue while reconnecting, so it neither resolves nor
+            // rejects for minutes. An instant rejection would hide the hang.
+            addBulk: () => new Promise(() => undefined),
+            close: () => Promise.resolve(),
+          }),
       );
     });
     afterAll(() => downCtx.app.close());
@@ -341,6 +351,94 @@ describe('Events (ingestion)', () => {
       const delivery = await downCtx.prisma.delivery.findFirstOrThrow();
       expect(delivery.status).toBe('PENDING');
       expect(delivery.nextAttemptAt).not.toBeNull();
+    });
+  });
+
+  describe('when the producer connection to Redis is cut', () => {
+    let proxy: CuttableProxy;
+    let downCtx: TestContext;
+    /** The ioredis client behind each queue; the first is the deliveries queue. */
+    let clients: Redis[];
+    let producer: Redis;
+
+    beforeAll(async () => {
+      // The real BullMQ producer talks to Redis through a proxy we can cut.
+      proxy = await CuttableProxy.start(TEST_ENV.REDIS_URL);
+      // @nestjs/config reads the environment once, at import, so changing
+      // process.env now would do nothing: serve the same settings with only
+      // the Redis URL swapped.
+      const env = validateEnv({ ...process.env, REDIS_URL: proxy.url });
+      const config = { get: (key: keyof typeof env) => env[key] };
+      downCtx = await createTestApp((b) =>
+        b
+          .overrideProvider(ConfigService)
+          .useValue(config)
+          // Only the producer should go through the proxy. The health client
+          // is a stub so its own reconnect loop can't keep the app open.
+          .overrideProvider(REDIS)
+          .useValue({
+            quit: () => Promise.resolve('OK'),
+            disconnect: () => undefined,
+          } as unknown as Redis),
+      );
+      // Every queue has its own connection to the proxy. BullMQ wraps the
+      // ioredis client in a proxy that passes `status` and `offlineQueue` through.
+      const names = [
+        queueConstants.DELIVERY_QUEUE,
+        ...Object.entries(queueConstants)
+          .filter(
+            ([key, name]) => key.endsWith('_QUEUE') && typeof name === 'string',
+          )
+          .map(([, name]) => name as string)
+          .filter((name) => name !== queueConstants.DELIVERY_QUEUE),
+      ];
+      clients = await Promise.all(
+        names.map(async (name) => {
+          const queue = downCtx.app.get<Queue>(getQueueToken(name));
+          await queue.waitUntilReady();
+          return (await queue.getBackend().connection
+            .client) as unknown as Redis;
+        }),
+      );
+      producer = clients[0];
+    });
+    afterAll(async () => {
+      await downCtx.app.close();
+      // Closing a client that is mid-reconnect leaves its retry timer running.
+      for (const client of clients) client.disconnect();
+      await proxy.cut();
+    });
+
+    it('answers 202 quickly and leaves no command waiting in the offline queue', async () => {
+      const { apiKey } = await createApplication(downCtx, 'Producer cut');
+      await downCtx
+        .http()
+        .post('/v1/endpoints')
+        .set(appAuth(apiKey))
+        .send({ url: 'https://example.com/hook' })
+        .expect(201);
+
+      await proxy.cut();
+      await waitFor(async () => producer.status !== 'ready');
+
+      const startedAt = Date.now();
+      await downCtx
+        .http()
+        .post('/v1/events')
+        .set(appAuth(apiKey))
+        .send(event)
+        .expect(202);
+      expect(Date.now() - startedAt).toBeLessThan(4000);
+
+      // A give-up must really give up: a command parked in ioredis's offline
+      // queue would sit in memory for minutes and be sent as a burst on reconnect.
+      const { offlineQueue } = producer as unknown as {
+        offlineQueue: { length: number };
+      }; // private in ioredis's types, but it is what we are checking
+      expect(offlineQueue.length).toBe(0);
+
+      const delivery = await downCtx.prisma.delivery.findFirstOrThrow();
+      expect(delivery.status).toBe('PENDING');
     });
   });
 

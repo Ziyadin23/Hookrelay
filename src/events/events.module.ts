@@ -4,7 +4,7 @@ import { EventsController } from './events.controller.js';
 import { EventsService } from './events.service.js';
 
 @Module({
-  imports: [QueueModule],
+  imports: [QueueModule.forRoot('producer')],
   controllers: [EventsController],
   providers: [EventsService],
 })
