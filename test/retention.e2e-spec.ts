@@ -7,6 +7,7 @@ import { PrismaService } from '../src/prisma/prisma.service.js';
 import { RETENTION_QUEUE } from '../src/queue/queue.constants.js';
 import { resetDatabase } from './helpers/test-app.js';
 import { flushTestRedis } from './helpers/test-redis.js';
+import { holdTransaction, waitForBlockedQuery } from './helpers/pg-locks.js';
 import { createTestWorker } from './helpers/test-worker.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -132,6 +133,30 @@ describe('Retention', () => {
     expect((await prisma.event.findMany()).map((e) => e.id)).toEqual([
       kept.eventId,
     ]);
+  });
+
+  it('keeps an old event whose replay is still uncommitted when the purge runs', async () => {
+    const old = await seedEvent(OLD, 'FAILED');
+
+    // The replay's INSERT is in flight: not committed, so the purge cannot see it.
+    const replay = await holdTransaction(prisma, (tx) =>
+      tx.delivery.create({
+        data: { eventId: old.eventId, endpointId, isReplay: true },
+      }),
+    );
+    const purging = retention.purge();
+    await waitForBlockedQuery(prisma); // the purge is now stuck behind the replay
+    replay.commit();
+    await replay.done;
+
+    // The purge must wait for the replay and then notice it, not cascade-delete it.
+    expect(await purging).toBe(0);
+    expect(await prisma.event.count()).toBe(1);
+    expect(
+      await prisma.delivery.count({
+        where: { eventId: old.eventId, isReplay: true, status: 'PENDING' },
+      }),
+    ).toBe(1);
   });
 
   it('runs when the retention queue delivers a "cleanup" job', async () => {

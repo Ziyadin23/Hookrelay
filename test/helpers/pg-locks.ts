@@ -1,0 +1,48 @@
+import type { PrismaService } from '../../src/prisma/prisma.service.js';
+import { waitFor } from './wait-for.js';
+
+/**
+ * Resolves once some other connection of this database is blocked waiting for a
+ * row lock (Postgres reports `wait_event_type = 'Lock'`). Lets a test hold one
+ * transaction open, start a second statement, KNOW it is stuck behind the first,
+ * and only then commit: a deterministic interleaving instead of a sleep.
+ */
+export async function waitForBlockedQuery(prisma: PrismaService) {
+  await waitFor(async () => {
+    const [{ blocked }] = await prisma.$queryRaw<{ blocked: bigint }[]>`
+      SELECT count(*) AS blocked
+      FROM pg_stat_activity
+      WHERE datname = current_database()
+        AND pid <> pg_backend_pid()
+        AND wait_event_type = 'Lock'`;
+    return blocked > 0n;
+  });
+}
+
+/**
+ * Runs `body` inside an interactive transaction that stays open until the
+ * returned `commit()` is called. Resolves with `commit` and a `done` promise
+ * that settles when the transaction has committed.
+ */
+export async function holdTransaction(
+  prisma: PrismaService,
+  body: (
+    tx: Parameters<Parameters<PrismaService['$transaction']>[0]>[0],
+  ) => Promise<unknown>,
+) {
+  let commit!: () => void;
+  const release = new Promise<void>((resolve) => (commit = resolve));
+  let opened!: () => void;
+  const ready = new Promise<void>((resolve) => (opened = resolve));
+  const done = prisma.$transaction(
+    async (tx) => {
+      await body(tx);
+      opened();
+      await release;
+    },
+    { timeout: 15_000 },
+  );
+  // If `body` throws, `done` rejects before `opened` runs: surface that.
+  await Promise.race([ready, done]);
+  return { commit, done };
+}
