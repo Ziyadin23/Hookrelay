@@ -59,7 +59,12 @@ export class HealthController implements OnModuleDestroy {
     this.shuttingDown = true;
   }
 
-  /** Readiness: dependencies are reachable. Stop sending traffic if this fails. */
+  /**
+   * Readiness: should the load balancer send us traffic? Only Postgres decides
+   * that: the API accepts events without Redis (ADR 0001, the reconciler
+   * enqueues them later). Failing on Redis would pull every instance out at once.
+   * A Redis outage is reported as `degraded` with a 200 instead.
+   */
   @Get('ready')
   async ready() {
     if (this.shuttingDown) {
@@ -70,9 +75,9 @@ export class HealthController implements OnModuleDestroy {
       check(() => this.redis.ping()),
     ]);
     const checks = { database, redis };
-    if (database === 'down' || redis === 'down') {
+    if (database === 'down') {
       throw new ServiceUnavailableException({ status: 'error', checks });
     }
-    return { status: 'ok', checks };
+    return { status: redis === 'down' ? 'degraded' : 'ok', checks };
   }
 }
