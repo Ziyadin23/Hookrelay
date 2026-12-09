@@ -134,8 +134,11 @@ export class DeliveryAttemptService {
       if (waitMs > 0) throw new RateLimitedError(waitMs);
     }
 
-    const result = await this.send(delivery);
-    const outcome = blockedOrClassified(result);
+    const { result, blocked } = await this.send(delivery);
+    // A URL blocked by the SSRF guard won't become allowed by retrying.
+    const outcome = blocked
+      ? AttemptOutcome.PERMANENT_FAILURE
+      : classify(result);
     const recorded = await this.record(
       delivery,
       attemptNumber,
@@ -159,7 +162,13 @@ export class DeliveryAttemptService {
     return recorded;
   }
 
-  private async send(delivery: DeliveryWithRelations): Promise<SendResult> {
+  /**
+   * `blocked` is set from the kind of error the URL policy threw, not from the
+   * recorded error text, so rewording a message can't change the outcome.
+   */
+  private async send(
+    delivery: DeliveryWithRelations,
+  ): Promise<{ result: SendResult; blocked: boolean }> {
     const { event, endpoint } = delivery;
     if (endpoint.type === EndpointType.TELEGRAM) {
       // Same pipeline (retries, dead-letter, attempt log); different request.
@@ -170,12 +179,13 @@ export class DeliveryAttemptService {
         endpoint.telegramChatId ?? '',
         event,
       );
-      return sendWebhook({
+      const result = await sendWebhook({
         url,
         body,
         timeoutMs: this.timeoutMs,
         headers: { 'content-type': 'application/json' },
       });
+      return { result, blocked: false };
     }
 
     const url = endpoint.url ?? '';
@@ -187,22 +197,28 @@ export class DeliveryAttemptService {
       // sent, since fetch would resolve again and might get a private address.
       if (error instanceof UnresolvableHostError) {
         return {
-          statusCode: null,
-          responseTimeMs: 0,
-          responseBody: null,
-          error: error.message,
+          result: {
+            statusCode: null,
+            responseTimeMs: 0,
+            responseBody: null,
+            error: error.message,
+          },
+          blocked: false,
         };
       }
       return {
-        statusCode: null,
-        responseTimeMs: 0,
-        responseBody: null,
-        error: `Blocked: ${error.message}`,
+        result: {
+          statusCode: null,
+          responseTimeMs: 0,
+          responseBody: null,
+          error: `Blocked: ${error.message}`,
+        },
+        blocked: true,
       };
     }
 
     const body = buildRequestBody(event);
-    return sendWebhook({
+    const result = await sendWebhook({
       url,
       body,
       timeoutMs: this.timeoutMs,
@@ -212,6 +228,7 @@ export class DeliveryAttemptService {
         ...webhookHeaders(signingSecrets(endpoint), event.id, body),
       },
     });
+    return { result, blocked: false };
   }
 
   private decide(outcome: AttemptOutcome, attemptNumber: number): Decision {
@@ -351,14 +368,6 @@ export class DeliveryAttemptService {
       },
     });
   }
-}
-
-/** A URL blocked by the SSRF guard won't become allowed by retrying. */
-function blockedOrClassified(result: SendResult): AttemptOutcome {
-  if (result.error?.startsWith('Blocked:')) {
-    return AttemptOutcome.PERMANENT_FAILURE;
-  }
-  return classify(result);
 }
 
 /** The current secret, plus the previous one while a rotation's overlap lasts. */
