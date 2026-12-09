@@ -103,7 +103,8 @@ curl -s -X POST localhost:3000/v1/endpoints \
   -d '{"url":"https://example.com/webhooks","eventTypes":["order.paid"],"rateLimitPerSecond":20}'
 
 # 3. Send an event: 202 Accepted. Repeating the Idempotency-Key within 24h
-#    returns the original event (200 + Idempotent-Replayed: true), not a duplicate.
+#    returns the original event (200 + Idempotent-Replayed: true), not a duplicate;
+#    the same key with a different body is refused with 422.
 curl -s -X POST localhost:3000/v1/events \
   -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
   -H 'Idempotency-Key: order-1001-paid' \
@@ -124,7 +125,7 @@ curl -s -X POST localhost:3000/v1/events/<eventId>/endpoints/<endpointId>/replay
 | Applications (admin key) | `POST/GET /v1/applications`, `GET/PATCH/DELETE /v1/applications/:id`, `POST …/:id/rotate-key` |
 | Endpoints | `POST/GET /v1/endpoints`, `GET/PATCH/DELETE /v1/endpoints/:id`, `GET …/:id/secret`, `POST …/:id/secret/rotate`, `GET …/:id/deliveries` |
 | Events | `POST/GET /v1/events`, `GET /v1/events/:id`, `GET …/:id/attempts`, `POST …/:id/replay`, `POST …/:id/endpoints/:endpointId/replay` |
-| Health | `GET /health` (liveness), `GET /health/ready` (Postgres + Redis) |
+| Health | `GET /health` (liveness), `GET /health/ready` (503 if Postgres is down; Redis down = 200 `degraded`) |
 
 Lists are cursor-paginated: `?limit=50&cursor=<nextCursor>`. Another
 application's resources answer 404.
@@ -158,6 +159,10 @@ After the last attempt the delivery is `FAILED` (dead-letter). An endpoint with
 with the reason recorded; a success resets the streak. Re-enable it with
 `PATCH /v1/endpoints/:id {"enabled":true}` and replay what it missed. Rate-limited
 deliveries wait for a token without using up an attempt.
+
+Events, with their deliveries and attempts, are deleted after
+`EVENT_RETENTION_DAYS` (default 30) by an hourly job; events with a delivery
+still in progress are kept.
 
 ## Verifying webhooks (for receivers)
 

@@ -3,7 +3,7 @@
 ## Done
 - **Phase 0 — Plan** (approved 2026-12-07): see [`PLAN.md`](PLAN.md). Open questions
   resolved with the proposed defaults; additions listed in PLAN §10.
-- **Phase 1 — Foundation** (2026-12-07, awaiting review)
+- **Phase 1 — Foundation** (2026-12-07)
   - NestJS 12 (ESM), TypeScript 6 strict, oxlint, Prettier, Jest 30 (ESM mode)
   - `docker-compose.yml`: Postgres 17 (dev + test databases), Redis 7 with AOF
   - Prisma 7 schema with all five tables, plus the initial migration
@@ -16,7 +16,7 @@
     pagination, and enable/disable bookkeeping
   - 83 tests: 26 unit, 57 integration against real Postgres and Redis
 
-- **Phase 2 — Event ingestion and delivery** (2026-12-07, awaiting review)
+- **Phase 2 — Event ingestion and delivery** (2026-12-07)
   - `POST /v1/events`: 202 Accepted; `Idempotency-Key` honoured for 24h (200 +
     `Idempotent-Replayed: true`); 256 KB body limit; race-safe through the unique
     constraint
@@ -104,6 +104,27 @@
     `ssrf.e2e-spec.ts`, red before the fix
   - Reconciler: test that a tick stopping at `MAX_BATCHES_PER_TICK` is continued
     by the next one. Checked by breaking the resume logic: the test went red
+
+- **Hardening round 1** (2026-12-09): a full review filed issues #9–#15; one
+  worker agent per issue (Orca), each test-first in its own worktree and PR;
+  all merged, 340 tests passing on `main`
+  - #9: a Redis outage made `POST /v1/events` hang ~4 min (BullMQ queues the
+    command while reconnecting; the test mock rejected instantly, so it hid
+    this). The enqueue now has a 1s deadline, and readiness answers 200
+    `degraded` when only Redis is down (503 only for Postgres or shutdown)
+  - #10: the retention job planned in PLAN §10 (`EVENT_RETENTION_DAYS`,
+    default 30): hourly, batched deletes, skips events with a PENDING
+    delivery, new index on `events.created_at`
+  - #11: endpoint URLs with `user:pass@` are rejected (fetch refused them, so
+    they retried for hours and leaked the password into logs)
+  - #12: reusing an `Idempotency-Key` with a different body answers 422
+    (request fingerprint), per the IETF draft and Stripe
+  - #13: endpoint writes are scoped by `applicationId` themselves, not only
+    by the read before them
+  - #14: the "blocked URL = permanent" decision uses a flag, not the error
+    text (a DNS error whose text began with "Blocked:" was dead-lettered)
+  - #15: the SSRF guard checks the IPv4 inside NAT64 `64:ff9b::/96`
+    addresses and blocks the local-use `64:ff9b:1::/48`
 
 ## Status
 **All six phases are done.** Possible next steps, none started: encrypt
