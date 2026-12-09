@@ -5,6 +5,7 @@ import { DeliveryAttemptService } from './delivery-attempt.service.js';
 import { DeliveryProcessor } from './delivery.processor.js';
 import { MaintenanceProcessor } from './maintenance.processor.js';
 import { Reconciler } from './reconciler.js';
+import { RetentionService } from './retention.js';
 
 /** Everything that consumes queues. Imported only by the worker process. */
 @Module({
@@ -14,6 +15,7 @@ import { Reconciler } from './reconciler.js';
     DeliveryProcessor,
     TokenBucket,
     Reconciler,
+    RetentionService,
     MaintenanceProcessor,
   ],
   exports: [DeliveryAttemptService, Reconciler],
