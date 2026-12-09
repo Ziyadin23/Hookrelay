@@ -14,6 +14,9 @@ import { CreateEventDto, ListEventsQueryDto } from './dto/event.dto.js';
 
 export const IDEMPOTENCY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
+/** How long a request waits for the first-attempt jobs to be queued. */
+const ENQUEUE_DEADLINE_MS = 1000;
+
 const eventSelect = {
   id: true,
   eventType: true,
@@ -144,17 +147,39 @@ export class EventsService {
    * If Redis is down the event is still safely stored: its deliveries stay
    * PENDING and the reconciler enqueues them once Redis is back. So a failure
    * here is logged, not returned to the client.
+   *
+   * A down Redis usually doesn't fail fast: BullMQ/ioredis keep the command in
+   * an offline queue and only reject after minutes of reconnecting. So we stop
+   * waiting after ENQUEUE_DEADLINE_MS. The enqueue keeps running in the
+   * background (it may still succeed once Redis is back; job IDs make a
+   * duplicate harmless), hence the `.catch` on it.
    */
   private async enqueueFirstAttempts(deliveryIds: string[]): Promise<void> {
+    const enqueue = this.queue.enqueue(
+      deliveryIds.map((deliveryId) => ({ deliveryId, attemptNumber: 1 })),
+    );
+    // Without this, a rejection that arrives after the deadline is unhandled.
+    enqueue.catch(() => undefined);
+
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), ENQUEUE_DEADLINE_MS);
+    });
     try {
-      await this.queue.enqueue(
-        deliveryIds.map((deliveryId) => ({ deliveryId, attemptNumber: 1 })),
-      );
+      const result = await Promise.race([enqueue, deadline]);
+      if (result === 'timeout') {
+        this.logger.warn(
+          { deliveryIds, deadlineMs: ENQUEUE_DEADLINE_MS },
+          'enqueue timed out; the reconciler will pick these up',
+        );
+      }
     } catch (error) {
       this.logger.warn(
         { deliveryIds, error: String(error) },
         'enqueue failed; the reconciler will pick these up',
       );
+    } finally {
+      clearTimeout(timer);
     }
   }
 
