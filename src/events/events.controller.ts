@@ -32,13 +32,14 @@ export class EventsController {
    * 202 Accepted: the event is stored, delivery happens asynchronously.
    * 200 + `Idempotent-Replayed: true`: this Idempotency-Key was used in the
    * last 24h, and the original event is returned instead of a new one.
+   * 422: that key was used for a different request (eventType or payload).
    */
   @Post()
   @ApiHeader({
     name: 'Idempotency-Key',
     required: false,
     description:
-      'Repeat within 24h to get the original event back instead of a duplicate',
+      'Repeat within 24h to get the original event back instead of a duplicate; reusing it with a different body is a 422',
   })
   async create(
     @CurrentApplication() app: AuthenticatedApplication,
