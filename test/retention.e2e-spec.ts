@@ -1,10 +1,10 @@
 import { getQueueToken } from '@nestjs/bullmq';
 import { TestingModule } from '@nestjs/testing';
 import type { Job, Queue } from 'bullmq';
-import { MaintenanceProcessor } from '../src/delivery/maintenance.processor.js';
+import { RetentionProcessor } from '../src/delivery/retention.processor.js';
 import { RetentionService } from '../src/delivery/retention.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
-import { MAINTENANCE_QUEUE } from '../src/queue/queue.constants.js';
+import { RETENTION_QUEUE } from '../src/queue/queue.constants.js';
 import { resetDatabase } from './helpers/test-app.js';
 import { flushTestRedis } from './helpers/test-redis.js';
 import { createTestWorker } from './helpers/test-worker.js';
@@ -134,16 +134,16 @@ describe('Retention', () => {
     ]);
   });
 
-  it('runs when the maintenance queue delivers a "cleanup" job', async () => {
+  it('runs when the retention queue delivers a "cleanup" job', async () => {
     await seedEvent(OLD, 'SUCCEEDED');
-    const processor = worker.get(MaintenanceProcessor);
+    const processor = worker.get(RetentionProcessor);
 
     expect(await processor.process({ name: 'cleanup' } as Job)).toBe(1);
     expect(await prisma.event.count()).toBe(0);
   });
 
-  it('registers an hourly cleanup scheduler on the maintenance queue', async () => {
-    const queue = worker.get<Queue>(getQueueToken(MAINTENANCE_QUEUE));
+  it('registers an hourly cleanup scheduler on the retention queue', async () => {
+    const queue = worker.get<Queue>(getQueueToken(RETENTION_QUEUE));
     const schedulers = await queue.getJobSchedulers();
     const cleanup = schedulers.find((s) => s.key === 'cleanup');
     expect(cleanup?.every).toBe(60 * 60 * 1000);

@@ -5,6 +5,7 @@ import { DeliveryAttemptService } from './delivery-attempt.service.js';
 import { DeliveryProcessor } from './delivery.processor.js';
 import { MaintenanceProcessor } from './maintenance.processor.js';
 import { Reconciler } from './reconciler.js';
+import { RetentionProcessor } from './retention.processor.js';
 import { RetentionService } from './retention.js';
 
 /** Everything that consumes queues. Imported only by the worker process. */
@@ -17,6 +18,7 @@ import { RetentionService } from './retention.js';
     Reconciler,
     RetentionService,
     MaintenanceProcessor,
+    RetentionProcessor,
   ],
   exports: [DeliveryAttemptService, Reconciler],
 })

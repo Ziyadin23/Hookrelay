@@ -3,7 +3,11 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { AppConfigService } from '../config/app-config.js';
 import { DeliveryQueue } from './delivery-queue.js';
-import { DELIVERY_QUEUE, MAINTENANCE_QUEUE } from './queue.constants.js';
+import {
+  DELIVERY_QUEUE,
+  MAINTENANCE_QUEUE,
+  RETENTION_QUEUE,
+} from './queue.constants.js';
 
 /**
  * Redis is only a scheduler here: Postgres holds every delivery's state and
@@ -33,6 +37,7 @@ const defaultJobOptions = {
     BullModule.registerQueue(
       { name: DELIVERY_QUEUE, defaultJobOptions },
       { name: MAINTENANCE_QUEUE, defaultJobOptions },
+      { name: RETENTION_QUEUE, defaultJobOptions },
     ),
   ],
   providers: [DeliveryQueue],

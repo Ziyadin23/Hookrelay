@@ -1,7 +1,12 @@
 /** One job = one delivery attempt. */
 export const DELIVERY_QUEUE = 'deliveries';
-/** Housekeeping jobs, e.g. the reconciler. */
+/** The 30s reconciler. Keep slow housekeeping off this queue (see RETENTION_QUEUE). */
 export const MAINTENANCE_QUEUE = 'maintenance';
+/**
+ * The hourly retention purge. It has its own queue (and so its own worker) because a
+ * long purge would otherwise hold the maintenance worker and delay the reconciler.
+ */
+export const RETENTION_QUEUE = 'retention';
 
 export interface DeliveryJobData {
   deliveryId: string;
