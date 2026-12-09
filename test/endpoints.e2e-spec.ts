@@ -1,3 +1,4 @@
+import { EndpointsService } from '../src/endpoints/endpoints.service.js';
 import {
   appAuth,
   createApplication,
@@ -190,17 +191,88 @@ describe('Endpoints', () => {
       },
     );
 
+    it("POST /:id/secret/rotate on another tenant's endpoint returns 404", async () => {
+      await ctx
+        .http()
+        .post(`/v1/endpoints/${theirs.id}/secret/rotate`)
+        .set(auth)
+        .expect(404);
+    });
+
     it("leaves the other tenant's endpoint untouched", async () => {
+      const before = await ctx.prisma.endpoint.findUniqueOrThrow({
+        where: { id: theirs.id },
+      });
       await ctx
         .http()
         .patch(`/v1/endpoints/${theirs.id}`)
         .set(auth)
         .send({ enabled: false });
+      await ctx
+        .http()
+        .post(`/v1/endpoints/${theirs.id}/secret/rotate`)
+        .set(auth);
       await ctx.http().delete(`/v1/endpoints/${theirs.id}`).set(auth);
       const row = await ctx.prisma.endpoint.findUniqueOrThrow({
         where: { id: theirs.id },
       });
-      expect(row).toMatchObject({ description: 'theirs', enabled: true });
+      expect(row).toEqual(before);
+    });
+
+    // The read-then-write checks above would still pass if a refactor dropped the
+    // read, so skip the read here and prove each write refuses on its own.
+    describe('the writes themselves are scoped by applicationId', () => {
+      let service: EndpointsService;
+      let myApplicationId: string;
+
+      beforeEach(async () => {
+        service = ctx.app.get(EndpointsService);
+        myApplicationId = (
+          await ctx.prisma.endpoint.findFirstOrThrow({
+            where: { description: 'mine' },
+          })
+        ).applicationId;
+        // Pretend the ownership read passed (as if it had been removed).
+        service.get = async () => ({ type: 'HTTP', enabled: true }) as never;
+        service.getSecret = async () => ({ secret: 'whsec_stale' });
+      });
+      afterEach(() => {
+        // The stubs are own properties; deleting them uncovers the real methods.
+        delete (service as Partial<EndpointsService>).get;
+        delete (service as Partial<EndpointsService>).getSecret;
+      });
+
+      const expectUnchanged = async () =>
+        expect(
+          await ctx.prisma.endpoint.findUniqueOrThrow({
+            where: { id: theirs.id },
+          }),
+        ).toMatchObject({
+          description: 'theirs',
+          enabled: true,
+          previousSecret: null,
+        });
+
+      it('update', async () => {
+        await expect(
+          service.update(myApplicationId, theirs.id, { enabled: false }),
+        ).rejects.toMatchObject({ code: 'P2025' });
+        await expectUnchanged();
+      });
+
+      it('rotateSecret', async () => {
+        await expect(
+          service.rotateSecret(myApplicationId, theirs.id),
+        ).rejects.toMatchObject({ code: 'P2025' });
+        await expectUnchanged();
+      });
+
+      it('remove', async () => {
+        await expect(
+          service.remove(myApplicationId, theirs.id),
+        ).rejects.toMatchObject({ code: 'P2025' });
+        await expectUnchanged();
+      });
     });
   });
 

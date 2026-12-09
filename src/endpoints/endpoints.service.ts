@@ -174,8 +174,10 @@ export class EndpointsService {
       });
     }
 
+    // applicationId in the write itself, not just in the read above: if the
+    // read were ever dropped, another tenant's row would still match nothing (P2025 -> 404).
     return this.prisma.endpoint.update({
-      where: { id },
+      where: { id, applicationId },
       data,
       select: endpointSelect,
     });
@@ -189,7 +191,7 @@ export class EndpointsService {
     const { secret: current } = await this.getSecret(applicationId, id);
     const expiresAt = new Date(Date.now() + SECRET_ROTATION_OVERLAP_MS);
     const updated = await this.prisma.endpoint.update({
-      where: { id },
+      where: { id, applicationId },
       data: {
         secret: generateEndpointSecret(),
         previousSecret: current,
@@ -237,8 +239,9 @@ export class EndpointsService {
   }
 
   async remove(applicationId: string, id: string): Promise<void> {
-    await this.get(applicationId, id);
-    await this.prisma.endpoint.delete({ where: { id } });
+    // No separate read needed: a row that isn't ours matches nothing, and
+    // Prisma's P2025 ("record not found") is mapped to 404 by PrismaExceptionFilter.
+    await this.prisma.endpoint.delete({ where: { id, applicationId } });
   }
 }
 
