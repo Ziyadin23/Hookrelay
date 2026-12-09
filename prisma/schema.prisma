@@ -76,6 +76,7 @@ model Event {
   eventType      String   @map("event_type")
   payload        Json
   idempotencyKey String?  @map("idempotency_key")
+  requestFingerprint String? @map("request_fingerprint")
   createdAt      DateTime @default(now()) @map("created_at")
 
   application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
