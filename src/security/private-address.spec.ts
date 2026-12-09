@@ -21,6 +21,19 @@ describe('isPrivateAddress', () => {
     'ff02::1',
     '::ffff:127.0.0.1',
     '::ffff:10.1.2.3',
+    // NAT64: the embedded IPv4 is what actually gets reached
+    '64:ff9b::a9fe:a9fe', // 169.254.169.254
+    '64:ff9b::a00:1', // 10.0.0.1
+    '64:ff9b::10.0.0.1', // dotted form
+    '64:ff9b::7f00:1', // 127.0.0.1
+    '64:ff9b::c0a8:101', // 192.168.1.1
+    '64:FF9B:0:0:0:0:A00:1', // uppercase, fully expanded
+    // NAT64 local-use prefix (RFC 8215): blocked whole, whatever the low bits
+    '64:ff9b:1::a9fe:a9fe',
+    '64:ff9b:1::10.0.0.1',
+    '64:ff9b:1:abcd::a00:1',
+    '64:ff9b:1::808:808', // even an embedded public IPv4: its position is unknown
+    '64:ff9b:1:ffff:ffff:ffff:ffff:ffff', // last address of the /48 range
   ])('blocks %s', (ip) => {
     expect(isPrivateAddress(ip)).toBe(true);
   });
@@ -33,6 +46,10 @@ describe('isPrivateAddress', () => {
     '172.32.0.0', // just above
     '2606:4700:4700::1111',
     '::ffff:8.8.8.8',
+    // DNS64 maps public IPv4-only sites into the NAT64 prefix: must stay allowed
+    '64:ff9b::808:808', // 8.8.8.8
+    '64:ff9b::8.8.8.8',
+    '64:ff9a::a00:1', // not NAT64: just below 64:ff9b::/32
   ])('allows public address %s', (ip) => {
     expect(isPrivateAddress(ip)).toBe(false);
   });
