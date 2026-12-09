@@ -92,6 +92,11 @@ describe('Endpoints', () => {
       ['not a URL', { url: 'not a url' }],
       ['ftp scheme', { url: 'ftp://example.com/x' }],
       ['no scheme', { url: 'example.com/hook' }],
+      ['username in url', { url: 'https://user@example.com/hook' }],
+      [
+        'username and password in url',
+        { url: 'https://user:pass@example.com/hook' },
+      ],
       ['bad event type', { eventTypes: ['has space'] }],
       ['eventTypes not an array', { eventTypes: 'order.paid' }],
       ['rate limit 0', { rateLimitPerSecond: 0 }],
@@ -243,6 +248,11 @@ describe('Endpoints', () => {
 
     it.each([
       ['null url', { url: null }],
+      ['username in url', { url: 'https://user@example.com/hook' }],
+      [
+        'username and password in url',
+        { url: 'https://user:pass@example.com/hook' },
+      ],
       ['null eventTypes', { eventTypes: null }],
       ['null enabled', { enabled: null }],
       ['string enabled', { enabled: 'yes' }],
