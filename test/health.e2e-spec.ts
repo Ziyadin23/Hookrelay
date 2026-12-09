@@ -46,9 +46,12 @@ describe('Health', () => {
       await ctx.http().get('/health').expect(200);
     });
 
-    it('readiness returns 503 and names the failing dependency', async () => {
-      const res = await ctx.http().get('/health/ready').expect(503);
-      expect(res.body.checks).toEqual({ database: 'up', redis: 'down' });
+    it('readiness stays 200 but reports degraded: the API accepts events without Redis', async () => {
+      const res = await ctx.http().get('/health/ready').expect(200);
+      expect(res.body).toEqual({
+        status: 'degraded',
+        checks: { database: 'up', redis: 'down' },
+      });
     });
   });
 });

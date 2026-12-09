@@ -309,14 +309,17 @@ describe('Events (ingestion)', () => {
     beforeAll(async () => {
       downCtx = await createTestApp((b) =>
         b.overrideProvider(getQueueToken(DELIVERY_QUEUE)).useValue({
-          addBulk: () => Promise.reject(new Error('Connection is closed.')),
+          // Like the real client: BullMQ/ioredis hold the command in the
+          // offline queue while reconnecting, so it neither resolves nor
+          // rejects for minutes. An instant rejection would hide the hang.
+          addBulk: () => new Promise(() => undefined),
           close: () => Promise.resolve(),
         }),
       );
     });
     afterAll(() => downCtx.app.close());
 
-    it('still accepts the event; deliveries wait as PENDING for the reconciler', async () => {
+    it('still answers 202 quickly; deliveries wait as PENDING for the reconciler', async () => {
       const { apiKey } = await createApplication(downCtx, 'Redis down');
       await downCtx
         .http()
@@ -325,12 +328,15 @@ describe('Events (ingestion)', () => {
         .send({ url: 'https://example.com/hook' })
         .expect(201);
 
+      const startedAt = Date.now();
       await downCtx
         .http()
         .post('/v1/events')
         .set(appAuth(apiKey))
         .send(event)
         .expect(202);
+      // The enqueue deadline is 1s; allow slack for a slow CI machine.
+      expect(Date.now() - startedAt).toBeLessThan(4000);
 
       const delivery = await downCtx.prisma.delivery.findFirstOrThrow();
       expect(delivery.status).toBe('PENDING');
