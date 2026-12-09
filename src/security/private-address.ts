@@ -48,6 +48,24 @@ nat64.addSubnet('64:ff9b::', 96, 'ipv6');
  */
 blocked.addSubnet('64:ff9b:1::', 48, 'ipv6');
 
+/**
+ * Other IPv6 forms that carry an IPv4 address. Unlike NAT64 we block these
+ * outright instead of judging the embedded IPv4: nothing legitimate is hosted
+ * there (all three are deprecated or obsolete, and DNS64 never maps public
+ * sites into them), so a webhook URL in these ranges is either a mistake or an
+ * SSRF attempt. That also keeps the code free of IPv6 bit-parsing for them.
+ *
+ * - ::/96 is IPv4-compatible (RFC 4291, deprecated): `::a9fe:a9fe` is
+ *   169.254.169.254. It also covers `::` and `::1`.
+ * - ::ffff:0:0:0/96 is IPv4-translated (RFC 2765, SIIT). Not the same as the
+ *   IPv4-mapped `::ffff:0:0/96`, which is handled in isPrivateAddress.
+ * - 2002::/16 is 6to4 (RFC 3056, deprecated by RFC 7526): bits 16-47 are the
+ *   IPv4 address.
+ */
+blocked.addSubnet('::', 96, 'ipv6');
+blocked.addSubnet('::ffff:0:0:0', 96, 'ipv6');
+blocked.addSubnet('2002::', 16, 'ipv6');
+
 /** The last 32 bits of an IPv6 literal, as a dotted IPv4 address. */
 function embeddedIPv4(ip: string): string {
   let text = ip.split('%')[0]; // drop a zone id (fe80::1%eth0)
