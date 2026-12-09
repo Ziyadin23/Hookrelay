@@ -32,13 +32,21 @@ for (const [network, prefix] of [
 }
 
 /**
- * NAT64 prefixes. The gateway turns the last 32 bits into a real IPv4
- * connection, so `64:ff9b::a9fe:a9fe` reaches 169.254.169.254. We can't block
- * the prefixes outright: DNS64 maps public IPv4-only sites into them too.
+ * NAT64 well-known prefix (RFC 6052). The gateway turns the last 32 bits into a
+ * real IPv4 connection, so `64:ff9b::a9fe:a9fe` reaches 169.254.169.254. We
+ * can't block the prefix outright: DNS64 maps public IPv4-only sites into it
+ * too, so we judge the embedded IPv4 address instead.
  */
 const nat64 = new BlockList();
-nat64.addSubnet('64:ff9b::', 96, 'ipv6'); // RFC 6052 well-known prefix
-nat64.addSubnet('64:ff9b:1::', 48, 'ipv6'); // RFC 8215 local-use prefix
+nat64.addSubnet('64:ff9b::', 96, 'ipv6');
+
+/**
+ * NAT64 local-use prefix (RFC 8215). An operator may use any RFC 6052 prefix
+ * length inside it (/48 to /96), and the IPv4 position depends on that length,
+ * so it can't be read from the address. Public DNS64 never maps public sites
+ * into local-use space, so the whole range is blocked.
+ */
+blocked.addSubnet('64:ff9b:1::', 48, 'ipv6');
 
 /** The last 32 bits of an IPv6 literal, as a dotted IPv4 address. */
 function embeddedIPv4(ip: string): string {
@@ -69,7 +77,7 @@ export function isPrivateAddress(ip: string): boolean {
     // An IPv4 address written as IPv6 (::ffff:10.0.0.1) is the same host.
     const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
     if (mapped) return blocked.check(mapped[1], 'ipv4');
-    // NAT64: judge the IPv4 host behind the gateway, not the prefix itself.
+    // NAT64 well-known prefix: judge the IPv4 host behind the gateway.
     if (nat64.check(ip, 'ipv6')) return blocked.check(embeddedIPv4(ip), 'ipv4');
     return blocked.check(ip, 'ipv6');
   }

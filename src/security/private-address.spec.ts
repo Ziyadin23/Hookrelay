@@ -28,9 +28,12 @@ describe('isPrivateAddress', () => {
     '64:ff9b::7f00:1', // 127.0.0.1
     '64:ff9b::c0a8:101', // 192.168.1.1
     '64:FF9B:0:0:0:0:A00:1', // uppercase, fully expanded
-    '64:ff9b:1::a9fe:a9fe', // local-use prefix
+    // NAT64 local-use prefix (RFC 8215): blocked whole, whatever the low bits
+    '64:ff9b:1::a9fe:a9fe',
     '64:ff9b:1::10.0.0.1',
-    '64:ff9b:1:abcd::a00:1', // local-use prefix, other bits set
+    '64:ff9b:1:abcd::a00:1',
+    '64:ff9b:1::808:808', // even an embedded public IPv4: its position is unknown
+    '64:ff9b:1:ffff:ffff:ffff:ffff:ffff', // last address of the /48 range
   ])('blocks %s', (ip) => {
     expect(isPrivateAddress(ip)).toBe(true);
   });
@@ -46,7 +49,6 @@ describe('isPrivateAddress', () => {
     // DNS64 maps public IPv4-only sites into the NAT64 prefix: must stay allowed
     '64:ff9b::808:808', // 8.8.8.8
     '64:ff9b::8.8.8.8',
-    '64:ff9b:1::808:808',
     '64:ff9a::a00:1', // not NAT64: just below 64:ff9b::/32
   ])('allows public address %s', (ip) => {
     expect(isPrivateAddress(ip)).toBe(false);
