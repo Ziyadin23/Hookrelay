@@ -576,6 +576,7 @@ Changes made during Phase 6:
     to measure scaling on one machine; production scales with containers.
 25. **Fixed during load testing:** the endpoint failure-streak reset is now
     conditional (see LOAD_TEST.md).
+26. **The Phase 4 retention job was built late** (issue #10): hourly `cleanup` job on the `maintenance` queue, `EVENT_RETENTION_DAYS`, batched deletes, events with a PENDING delivery are kept.
 
 ## 9. Known limitations (to go in the README)
 

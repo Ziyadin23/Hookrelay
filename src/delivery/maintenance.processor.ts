@@ -3,11 +3,13 @@ import { OnApplicationBootstrap } from '@nestjs/common';
 import { Job, Queue } from 'bullmq';
 import { MAINTENANCE_QUEUE } from '../queue/queue.constants.js';
 import { Reconciler } from './reconciler.js';
+import { RetentionService } from './retention.js';
 
 export const RECONCILE_EVERY_MS = 30_000;
+export const CLEANUP_EVERY_MS = 60 * 60 * 1000;
 
 /**
- * Runs the reconciler on a BullMQ job scheduler. With several worker processes,
+ * Runs the reconciler and the retention cleanup on BullMQ job schedulers. With several worker processes,
  * BullMQ makes sure each tick runs on only one of them.
  */
 @Processor(MAINTENANCE_QUEUE)
@@ -18,6 +20,7 @@ export class MaintenanceProcessor
   constructor(
     @InjectQueue(MAINTENANCE_QUEUE) private readonly queue: Queue,
     private readonly reconciler: Reconciler,
+    private readonly retention: RetentionService,
   ) {
     super();
   }
@@ -28,10 +31,16 @@ export class MaintenanceProcessor
       { every: RECONCILE_EVERY_MS },
       { name: 'reconcile' },
     );
+    await this.queue.upsertJobScheduler(
+      'cleanup',
+      { every: CLEANUP_EVERY_MS },
+      { name: 'cleanup' },
+    );
   }
 
   async process(job: Job): Promise<number | undefined> {
     if (job.name === 'reconcile') return this.reconciler.reconcile();
+    if (job.name === 'cleanup') return this.retention.purge();
     return undefined;
   }
 }
