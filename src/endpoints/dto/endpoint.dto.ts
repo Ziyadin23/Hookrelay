@@ -29,6 +29,9 @@ const URL_OPTIONS = {
   // Allows http://localhost:4000 for local receivers and tests.
   // The SSRF guard in Phase 3 decides which hosts are actually allowed.
   require_tld: false,
+  // fetch() refuses URLs with user:pass@, so they could never be delivered (and
+  // the error message would leak the password into logs). Reject them up front.
+  disallow_auth: true,
 };
 
 /** Where a TELEGRAM endpoint posts. Get the token from @BotFather. */
