@@ -49,6 +49,17 @@ describe('isPrivateAddress', () => {
     '2002:7f00:1::1', // 127.0.0.1
     '2002:0a00:0001:abcd::1', // 10.0.0.1, with a subnet id
     '2002:808:808::1', // even a public one
+    // Teredo 2001::/32 (exactly 2001:0000::/32): embeds server and client IPv4
+    '2001::1',
+    '2001:0:4136:e378:8000:63bf:3fff:fdd2', // RFC 4380 example
+    '2001:0:a9fe:a9fe::1', // Teredo server field = 169.254.169.254
+    '2001:0:ffff:ffff:ffff:ffff:ffff:ffff', // top of the range
+    '2001:0000::1', // same address, written out
+    // site-local fec0::/10 (RFC 3879, deprecated): fec0 through feff
+    'fec0::1',
+    'fec0::a00:1',
+    'fed0::1',
+    'feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff', // top of the range
   ])('blocks %s', (ip) => {
     expect(isPrivateAddress(ip)).toBe(true);
   });
@@ -67,8 +78,13 @@ describe('isPrivateAddress', () => {
     '64:ff9a::a00:1', // not NAT64: just below 64:ff9b::/32
     '::ffff:808:808', // IPv4-mapped in hex form (8.8.8.8) is not the translated range
     '::1:0:0:0:1', // just outside ::/96
-    '2001:4860:4860::8888', // just below 2002::/16
-    '2003::1', // just above
+    '2001:4860:4860::8888', // Google DNS: other 2001: space is public
+    '2001:1::1', // just above Teredo 2001:0000::/32
+    '2001:db8::1', // documentation (RFC 3849): unroutable, not an SSRF target
+    '2001:200::1', // APNIC allocation
+    '2000::1', // just below 2001::/32
+    '2003::1', // just above 2002::/16
+    'fe7f::1', // just below link-local fe80::/10
   ])('allows public address %s', (ip) => {
     expect(isPrivateAddress(ip)).toBe(false);
   });
