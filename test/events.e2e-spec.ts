@@ -156,18 +156,66 @@ describe('Events (ingestion)', () => {
   });
 
   describe('Idempotency-Key', () => {
-    it('returns the original event (200 + Idempotent-Replayed) for a repeated key', async () => {
+    it('returns the original event (200 + Idempotent-Replayed) for an identical repeat', async () => {
       const first = await postEvent(event, {
         'Idempotency-Key': 'order-42-paid',
       }).expect(202);
-      const second = await postEvent(
-        { eventType: 'order.paid', payload: { orderId: 'different' } },
-        { 'Idempotency-Key': 'order-42-paid' },
-      ).expect(200);
+      const second = await postEvent(event, {
+        'Idempotency-Key': 'order-42-paid',
+      }).expect(200);
 
       expect(second.headers['idempotent-replayed']).toBe('true');
       expect(second.body).toEqual(first.body);
       expect(await ctx.prisma.event.count()).toBe(1);
+    });
+
+    it('treats a repeat with reordered payload keys as identical', async () => {
+      const first = await postEvent(
+        { eventType: 'order.paid', payload: { a: 1, nested: { x: 1, y: 2 } } },
+        { 'Idempotency-Key': 'order' },
+      ).expect(202);
+      const second = await postEvent(
+        { payload: { nested: { y: 2, x: 1 }, a: 1 }, eventType: 'order.paid' },
+        { 'Idempotency-Key': 'order' },
+      ).expect(200);
+      expect(second.body.id).toBe(first.body.id);
+    });
+
+    it('answers 422 when the key is reused with a different payload', async () => {
+      await postEvent(event, { 'Idempotency-Key': 'order-42' }).expect(202);
+      const second = await postEvent(
+        { eventType: 'order.paid', payload: { orderId: 'different' } },
+        { 'Idempotency-Key': 'order-42' },
+      ).expect(422);
+
+      expect(second.body.message).toMatch(/different request/);
+      expect(second.headers['idempotent-replayed']).toBeUndefined();
+      expect(await ctx.prisma.event.count()).toBe(1);
+      expect(await ctx.prisma.delivery.count()).toBe(0);
+    });
+
+    it('answers 422 when the key is reused with a different event type', async () => {
+      await postEvent(event, { 'Idempotency-Key': 'order-42' }).expect(202);
+      await postEvent(
+        { eventType: 'order.refunded', payload: event.payload },
+        { 'Idempotency-Key': 'order-42' },
+      ).expect(422);
+      expect(await ctx.prisma.event.count()).toBe(1);
+    });
+
+    it('does not compare against events stored before fingerprints existed', async () => {
+      const first = await postEvent(event, {
+        'Idempotency-Key': 'legacy',
+      }).expect(202);
+      await ctx.prisma.event.update({
+        where: { id: first.body.id },
+        data: { requestFingerprint: null },
+      });
+      const second = await postEvent(
+        { eventType: 'order.paid', payload: { orderId: 'different' } },
+        { 'Idempotency-Key': 'legacy' },
+      ).expect(200);
+      expect(second.body.id).toBe(first.body.id);
     });
 
     it('does not fan out again on a repeat', async () => {
@@ -208,6 +256,25 @@ describe('Events (ingestion)', () => {
       expect(statuses.filter((s) => s === 202)).toHaveLength(1);
       expect(statuses.filter((s) => s === 200)).toHaveLength(9);
       expect(new Set(responses.map((r) => r.body.id)).size).toBe(1);
+      expect(await ctx.prisma.event.count()).toBe(1);
+    });
+
+    it('answers 422 to racing requests that reuse a key with a different body', async () => {
+      const other = { eventType: 'order.paid', payload: { orderId: 'other' } };
+      const bodies = Array.from({ length: 10 }, (_, i) =>
+        i % 2 === 0 ? event : other,
+      );
+      const responses = await Promise.all(
+        bodies.map((body) => postEvent(body, { 'Idempotency-Key': 'race2' })),
+      );
+      const winner = responses.findIndex((r) => r.status === 202);
+      expect(responses.filter((r) => r.status === 202)).toHaveLength(1);
+      // Whichever body won, requests with the other body are refused and
+      // requests with the same body are replays of the winner.
+      responses.forEach((r, i) => {
+        if (i === winner) return;
+        expect(r.status).toBe(bodies[i] === bodies[winner] ? 200 : 422);
+      });
       expect(await ctx.prisma.event.count()).toBe(1);
     });
 

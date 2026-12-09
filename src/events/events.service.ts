@@ -3,6 +3,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { Page, pageArgs, toPage } from '../common/pagination.js';
 import { isUniqueViolation } from '../common/prisma-errors.js';
@@ -11,6 +12,7 @@ import { DeliveryStatus } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { DeliveryQueue } from '../queue/delivery-queue.js';
 import { CreateEventDto, ListEventsQueryDto } from './dto/event.dto.js';
+import { requestFingerprint } from './request-fingerprint.js';
 
 export const IDEMPOTENCY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -22,6 +24,9 @@ const eventSelect = {
 } satisfies Prisma.EventSelect;
 
 export type EventView = Prisma.EventGetPayload<{ select: typeof eventSelect }>;
+
+/** An event as read for an Idempotency-Key lookup: the view plus its fingerprint. */
+type StoredEvent = EventView & { requestFingerprint: string | null };
 
 const deliverySummarySelect = {
   id: true,
@@ -55,12 +60,13 @@ export class EventsService {
     dto: CreateEventDto,
     idempotencyKey?: string,
   ): Promise<CreateEventResult> {
+    const fingerprint = requestFingerprint(dto.eventType, dto.payload);
     if (idempotencyKey) {
       const existing = await this.findByIdempotencyKey(
         applicationId,
         idempotencyKey,
       );
-      if (existing) return { event: existing, replayed: true };
+      if (existing) return this.replay(existing, fingerprint);
     }
 
     let created: { event: EventView; deliveryIds: string[] };
@@ -68,17 +74,18 @@ export class EventsService {
       created = await this.insertWithDeliveries(
         applicationId,
         dto,
+        fingerprint,
         idempotencyKey,
       );
     } catch (error) {
       // Two requests with the same key raced past the lookup above. The unique
-      // constraint let exactly one insert win; return the winner's event.
+      // constraint let exactly one insert win; treat it like any key hit.
       if (idempotencyKey && isUniqueViolation(error)) {
         const winner = await this.findByIdempotencyKey(
           applicationId,
           idempotencyKey,
         );
-        if (winner) return { event: winner, replayed: true };
+        if (winner) return this.replay(winner, fingerprint);
       }
       throw error;
     }
@@ -98,12 +105,32 @@ export class EventsService {
   }
 
   /**
+   * A key hit: the same request gets the original event back. A different
+   * request under the same key is a client bug (e.g. `order-42` for both
+   * `order.paid` and `order.refunded`), so refuse it instead of silently
+   * dropping the new event. Events stored before fingerprints existed have
+   * none, so there is nothing to compare and they replay as before.
+   */
+  private replay(
+    { requestFingerprint: stored, ...event }: StoredEvent,
+    fingerprint: string,
+  ): CreateEventResult {
+    if (stored !== null && stored !== fingerprint) {
+      throw new UnprocessableEntityException(
+        'Idempotency-Key was already used with a different request',
+      );
+    }
+    return { event, replayed: true };
+  }
+
+  /**
    * One transaction: the event plus a delivery row for every enabled endpoint
    * subscribed to its type. There is never an event without its deliveries.
    */
   private insertWithDeliveries(
     applicationId: string,
     dto: CreateEventDto,
+    fingerprint: string,
     idempotencyKey?: string,
   ) {
     return this.prisma.$transaction(async (tx) => {
@@ -113,6 +140,7 @@ export class EventsService {
           eventType: dto.eventType,
           payload: dto.payload as Prisma.InputJsonObject,
           idempotencyKey,
+          requestFingerprint: fingerprint,
         },
         select: eventSelect,
       });
@@ -165,7 +193,7 @@ export class EventsService {
   private async findByIdempotencyKey(
     applicationId: string,
     idempotencyKey: string,
-  ): Promise<EventView | null> {
+  ): Promise<StoredEvent | null> {
     await this.prisma.event.updateMany({
       where: {
         applicationId,
@@ -178,7 +206,7 @@ export class EventsService {
       where: {
         applicationId_idempotencyKey: { applicationId, idempotencyKey },
       },
-      select: eventSelect,
+      select: { ...eventSelect, requestFingerprint: true },
     });
   }
 
