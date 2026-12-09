@@ -1,5 +1,5 @@
 import { BullModule } from '@nestjs/bullmq';
-import { Module } from '@nestjs/common';
+import { DynamicModule, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { AppConfigService } from '../config/app-config.js';
 import { DeliveryQueue } from './delivery-queue.js';
@@ -27,13 +27,6 @@ const defaultJobOptions = {
 
 @Module({
   imports: [
-    BullModule.forRootAsync({
-      inject: [ConfigService],
-      useFactory: (config: AppConfigService) => ({
-        connection: { url: config.get('REDIS_URL', { infer: true }) },
-        prefix: 'hookrelay',
-      }),
-    }),
     BullModule.registerQueue(
       { name: DELIVERY_QUEUE, defaultJobOptions },
       { name: MAINTENANCE_QUEUE, defaultJobOptions },
@@ -43,4 +36,37 @@ const defaultJobOptions = {
   providers: [DeliveryQueue],
   exports: [BullModule, DeliveryQueue],
 })
-export class QueueModule {}
+export class QueueModule {
+  /**
+   * The Redis connection is chosen per process, and `role` is why this is a
+   * `forRoot()` and not a static option:
+   *
+   * - `producer` (the API) enqueues inside HTTP handlers. With ioredis's
+   *   default offline queue a command sent while Redis is down is parked in
+   *   memory for minutes (until the client gives up reconnecting) and is then
+   *   sent as a burst. `enableOfflineQueue: false` makes it fail at once
+   *   instead. That is fine: the delivery is already PENDING in Postgres and
+   *   the reconciler enqueues it later.
+   * - `consumer` (the worker) keeps the default. Its BullMQ Workers are built
+   *   from the registered queue's connection options, so one setting for
+   *   both would also change them: a consumer must wait out a reconnect, not
+   *   fail its blocking commands.
+   */
+  static forRoot(role: 'producer' | 'consumer'): DynamicModule {
+    return {
+      module: QueueModule,
+      imports: [
+        BullModule.forRootAsync({
+          inject: [ConfigService],
+          useFactory: (config: AppConfigService) => ({
+            connection: {
+              url: config.get('REDIS_URL', { infer: true }),
+              enableOfflineQueue: role === 'consumer',
+            },
+            prefix: 'hookrelay',
+          }),
+        }),
+      ],
+    };
+  }
+}

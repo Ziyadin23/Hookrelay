@@ -179,11 +179,13 @@ export class EventsService {
    * PENDING and the reconciler enqueues them once Redis is back. So a failure
    * here is logged, not returned to the client.
    *
-   * A down Redis usually doesn't fail fast: BullMQ/ioredis keep the command in
-   * an offline queue and only reject after minutes of reconnecting. So we stop
-   * waiting after ENQUEUE_DEADLINE_MS. The enqueue keeps running in the
-   * background (it may still succeed once Redis is back; job IDs make a
-   * duplicate harmless), hence the `.catch` on it.
+   * The API's producer connection has no offline queue (see QueueModule), so
+   * while Redis is disconnected the enqueue is rejected at once instead of
+   * waiting in memory. The deadline still covers Redis that is connected but
+   * not answering (a half-open TCP connection, a stalled server): we stop
+   * waiting after ENQUEUE_DEADLINE_MS. That enqueue keeps running in the
+   * background (it may still succeed; job IDs make a duplicate harmless),
+   * hence the `.catch` on it.
    */
   private async enqueueFirstAttempts(deliveryIds: string[]): Promise<void> {
     const enqueue = this.queue.enqueue(

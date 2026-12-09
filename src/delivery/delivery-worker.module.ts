@@ -10,7 +10,7 @@ import { RetentionService } from './retention.js';
 
 /** Everything that consumes queues. Imported only by the worker process. */
 @Module({
-  imports: [QueueModule],
+  imports: [QueueModule.forRoot('consumer')],
   providers: [
     DeliveryAttemptService,
     DeliveryProcessor,
