@@ -87,6 +87,13 @@ export class EnvironmentVariables {
   @Max(1000)
   ENDPOINT_DISABLE_THRESHOLD: number = 5;
 
+  /** Events (with their deliveries and attempts) older than this are deleted. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(3650)
+  EVENT_RETENTION_DAYS: number = 30;
+
   /**
    * Allow endpoint URLs that resolve to private, loopback or link-local addresses.
    * Needed for local development (http://localhost:4000); keep it false in

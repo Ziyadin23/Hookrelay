@@ -55,6 +55,16 @@ describe('validateEnv', () => {
     expect(env.ENDPOINT_DISABLE_THRESHOLD).toBe(5);
   });
 
+  it('defaults EVENT_RETENTION_DAYS to 30 and rejects values below 1', () => {
+    expect(validateEnv(valid).EVENT_RETENTION_DAYS).toBe(30);
+    expect(
+      validateEnv({ ...valid, EVENT_RETENTION_DAYS: '7' }).EVENT_RETENTION_DAYS,
+    ).toBe(7);
+    expect(() => validateEnv({ ...valid, EVENT_RETENTION_DAYS: '0' })).toThrow(
+      'EVENT_RETENTION_DAYS',
+    );
+  });
+
   it('lists every problem at once', () => {
     expect(() => validateEnv({})).toThrow(
       /DATABASE_URL[\s\S]*REDIS_URL[\s\S]*ADMIN_API_KEY/,

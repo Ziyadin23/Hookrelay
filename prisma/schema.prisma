@@ -84,6 +84,8 @@ model Event {
   /// Postgres treats NULLs as distinct, so events without a key never collide.
   @@unique([applicationId, idempotencyKey])
   @@index([applicationId, createdAt])
+  /// The retention job filters on created_at alone, which the index above can't serve.
+  @@index([createdAt])
   @@map("events")
 }
 
