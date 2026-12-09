@@ -42,21 +42,39 @@ export class RetentionService {
 
     let deleted = 0;
     for (;;) {
-      // Oldest first, so a run that is interrupted has still made progress.
-      const batch = await this.prisma.event.findMany({
-        where: { createdAt: { lt: cutoff }, ...noPendingDelivery },
-        select: { id: true },
-        orderBy: { createdAt: 'asc' },
-        take: batchSize,
-      });
-      if (batch.length === 0) break;
-
-      // The guard is repeated: a replay may have added a PENDING delivery since the select.
-      const { count } = await this.prisma.event.deleteMany({
-        where: { id: { in: batch.map((e) => e.id) }, ...noPendingDelivery },
-      });
+      // One transaction per batch. The SELECT ... FOR UPDATE locks the batch's
+      // event rows, and Postgres makes a replay's INSERT (which takes a
+      // FOR KEY SHARE lock on its event) conflict with that lock:
+      //  - replay first: the SELECT waits for it to commit, and the DELETE below
+      //    (a new statement, so a fresh snapshot) sees its PENDING delivery and
+      //    skips the event;
+      //  - purge first: the replay's INSERT waits, then fails its foreign key
+      //    (the event is gone), which createReplays() turns into a 404.
+      // Without the lock, a still-uncommitted replay is invisible to the guard,
+      // and the cascade would delete it as soon as it commits.
+      const { batchSize: selected, count } = await this.prisma.$transaction(
+        async (tx) => {
+          // Oldest first, so a run that is interrupted has still made progress.
+          const batch = await tx.$queryRaw<{ id: string }[]>`
+            SELECT id FROM events
+            WHERE created_at < ${cutoff}
+              AND NOT EXISTS (
+                SELECT 1 FROM deliveries
+                WHERE deliveries.event_id = events.id AND deliveries.status = 'PENDING')
+            ORDER BY created_at ASC
+            LIMIT ${batchSize}
+            FOR UPDATE`;
+          if (batch.length === 0) return { batchSize: 0, count: 0 };
+          // The guard is repeated: a replay committed while the SELECT waited is only visible now.
+          const { count } = await tx.event.deleteMany({
+            where: { id: { in: batch.map((e) => e.id) }, ...noPendingDelivery },
+          });
+          return { batchSize: batch.length, count };
+        },
+      );
+      if (selected === 0) break;
       deleted += count;
-      if (batch.length < batchSize) break;
+      if (selected < batchSize) break;
     }
 
     if (deleted > 0) {
