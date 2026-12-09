@@ -1,5 +1,9 @@
 import { TestingModule } from '@nestjs/testing';
-import { UrlPolicy } from '../src/security/url-policy.js';
+import {
+  BlockedUrlError,
+  UnresolvableHostError,
+  UrlPolicy,
+} from '../src/security/url-policy.js';
 import { MockReceiver } from './helpers/mock-receiver.js';
 import { strictUrlPolicy } from './helpers/strict-url-policy.js';
 import {
@@ -156,5 +160,84 @@ describe('SSRF guard', () => {
         error: expect.stringMatching(/resolve/i),
       });
     }
+  });
+});
+
+/**
+ * The outcome follows the kind of error the URL policy throws, not the words
+ * in its message: a DNS failure whose text happens to start with "Blocked:"
+ * is still retryable, and a block with any wording is still permanent.
+ */
+describe('SSRF guard outcome does not depend on message text', () => {
+  let api: TestContext;
+  let worker: TestingModule;
+  let auth: { Authorization: string };
+  let policyError: Error;
+
+  beforeAll(async () => {
+    await flushTestRedis();
+    const throwing = {
+      assertAllowed: () => Promise.reject(policyError),
+    } as unknown as UrlPolicy;
+    api = await createTestApp((b) =>
+      b.overrideProvider(UrlPolicy).useValue(strictUrlPolicy()),
+    );
+    worker = await createTestWorker((b) =>
+      b.overrideProvider(UrlPolicy).useValue(throwing),
+    );
+  });
+  beforeEach(async () => {
+    await resetDatabase(api.prisma, worker);
+    auth = appAuth((await createApplication(api)).apiKey);
+  });
+  afterAll(async () => {
+    await worker.close();
+    await api.app.close();
+    await flushTestRedis();
+  });
+
+  async function deliverAndGetAttempts() {
+    const app = await api.prisma.application.findFirstOrThrow();
+    const endpoint = await api.prisma.endpoint.create({
+      data: {
+        applicationId: app.id,
+        url: 'https://example.com/hook',
+        secret: 'whsec_dGVzdA==',
+      },
+    });
+    await api
+      .http()
+      .post('/v1/events')
+      .set(auth)
+      .send({ eventType: 'a.b', payload: {} })
+      .expect(202);
+    const delivery = await waitFor(async () => {
+      const d = await api.prisma.delivery.findFirst({
+        where: { endpointId: endpoint.id, status: 'FAILED' },
+        include: { attempts: { orderBy: { attemptNumber: 'asc' } } },
+      });
+      return d ?? undefined;
+    });
+    return delivery.attempts;
+  }
+
+  it('retries a DNS failure even if its message starts with "Blocked:"', async () => {
+    policyError = new UnresolvableHostError('Blocked: lookalike DNS failure');
+    const attempts = await deliverAndGetAttempts();
+    expect(attempts).toHaveLength(4);
+    for (const attempt of attempts) {
+      expect(attempt.outcome).toBe('RETRYABLE_FAILURE');
+    }
+  });
+
+  it('dead-letters a block immediately, whatever its message says', async () => {
+    policyError = new BlockedUrlError('reworded without the usual prefix');
+    const attempts = await deliverAndGetAttempts();
+    expect(attempts).toEqual([
+      expect.objectContaining({
+        outcome: 'PERMANENT_FAILURE',
+        error: 'Blocked: reworded without the usual prefix',
+      }),
+    ]);
   });
 });
