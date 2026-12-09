@@ -34,6 +34,21 @@ describe('isPrivateAddress', () => {
     '64:ff9b:1:abcd::a00:1',
     '64:ff9b:1::808:808', // even an embedded public IPv4: its position is unknown
     '64:ff9b:1:ffff:ffff:ffff:ffff:ffff', // last address of the /48 range
+    // IPv4-compatible ::/96 (deprecated): the low 32 bits are an IPv4 address
+    '::a9fe:a9fe', // 169.254.169.254
+    '::7f00:1', // 127.0.0.1
+    '::10.0.0.1', // dotted form
+    '::808:808', // even a public one: nothing legitimate lives in ::/96
+    // IPv4-translated ::ffff:0:0:0/96 (RFC 2765)
+    '::ffff:0:7f00:1', // 127.0.0.1
+    '::ffff:0:a9fe:a9fe', // 169.254.169.254
+    '0:0:0:0:ffff:0:a00:1', // fully expanded, 10.0.0.1
+    '::ffff:0:808:808', // even a public one
+    // 6to4 2002::/16: bits 16-47 are an IPv4 address
+    '2002:a9fe:a9fe::1', // 169.254.169.254
+    '2002:7f00:1::1', // 127.0.0.1
+    '2002:0a00:0001:abcd::1', // 10.0.0.1, with a subnet id
+    '2002:808:808::1', // even a public one
   ])('blocks %s', (ip) => {
     expect(isPrivateAddress(ip)).toBe(true);
   });
@@ -50,6 +65,10 @@ describe('isPrivateAddress', () => {
     '64:ff9b::808:808', // 8.8.8.8
     '64:ff9b::8.8.8.8',
     '64:ff9a::a00:1', // not NAT64: just below 64:ff9b::/32
+    '::ffff:808:808', // IPv4-mapped in hex form (8.8.8.8) is not the translated range
+    '::1:0:0:0:1', // just outside ::/96
+    '2001:4860:4860::8888', // just below 2002::/16
+    '2003::1', // just above
   ])('allows public address %s', (ip) => {
     expect(isPrivateAddress(ip)).toBe(false);
   });
