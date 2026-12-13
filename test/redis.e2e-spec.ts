@@ -4,6 +4,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { Redis } from 'ioredis';
 import { REDIS, RedisModule } from '../src/redis/redis.module.js';
 import { CuttableProxy } from './helpers/cuttable-proxy.js';
+import { offlineQueueLength } from './helpers/offline-queue.js';
 import { TEST_ENV } from './test-env.js';
 import { waitFor } from './helpers/wait-for.js';
 
@@ -47,11 +48,6 @@ describe('Redis client roles', () => {
     expect(await redis.ping()).toBe('PONG');
   };
 
-  /** Commands waiting for a connection. Private in ioredis's types. */
-  const offlineQueueLength = () =>
-    (redis as unknown as { offlineQueue: { length: number } }).offlineQueue
-      .length;
-
   it("the API's client (producer) rejects a command at once while Redis is down", async () => {
     await boot('producer');
     await proxy.cut();
@@ -61,7 +57,7 @@ describe('Redis client roles', () => {
     // Checked before awaiting anything: a command parked in the offline queue
     // would sit in memory until ioredis gives up reconnecting, and then be sent
     // as a burst.
-    expect(offlineQueueLength()).toBe(0);
+    expect(offlineQueueLength(redis)).toBe(0);
     await expect(reply).rejects.toThrow();
 
     await recover();
@@ -73,7 +69,7 @@ describe('Redis client roles', () => {
     await waitFor(async () => redis.status !== 'ready');
 
     const reply = redis.ping();
-    expect(offlineQueueLength()).toBe(1);
+    expect(offlineQueueLength(redis)).toBe(1);
     // ioredis gives up on parked commands after a couple of reconnect attempts.
     await expect(reply).rejects.toThrow();
 

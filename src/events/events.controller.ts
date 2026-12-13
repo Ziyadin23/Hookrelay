@@ -11,11 +11,19 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiHeader, ApiTags } from '@nestjs/swagger';
+import {
+  ApiAcceptedResponse,
+  ApiBearerAuth,
+  ApiHeader,
+  ApiOkResponse,
+  ApiTags,
+  ApiTooManyRequestsResponse,
+} from '@nestjs/swagger';
 import type { Response } from 'express';
 import { ApiKeyGuard } from '../auth/api-key.guard.js';
 import type { AuthenticatedApplication } from '../auth/authenticated-request.js';
 import { CurrentApplication } from '../auth/current-application.decorator.js';
+import { IngestRateLimitGuard } from '../rate-limit/ingest-rate-limit.guard.js';
 import { CreateEventDto, ListEventsQueryDto } from './dto/event.dto.js';
 import { EventsService } from './events.service.js';
 
@@ -33,8 +41,36 @@ export class EventsController {
    * 200 + `Idempotent-Replayed: true`: this Idempotency-Key was used in the
    * last 24h, and the original event is returned instead of a new one.
    * 422: that key was used for a different request (eventType or payload).
+   * 429: this application is over its ingestion limit (a repeat with the same
+   * Idempotency-Key counts too); retry after the number of seconds in Retry-After.
    */
   @Post()
+  @UseGuards(IngestRateLimitGuard) // after the class-level ApiKeyGuard
+  // Swagger documents a default 201 only while a route has no response decorator
+  // at all, and this route never answers 201: so the real ones are listed.
+  @ApiAcceptedResponse({
+    description: 'The event is stored; it is delivered asynchronously',
+  })
+  @ApiOkResponse({
+    description:
+      'This Idempotency-Key was used in the last 24h: the original event is returned instead of a new one',
+    headers: {
+      'Idempotent-Replayed': {
+        description: 'Always true',
+        schema: { type: 'string', enum: ['true'] },
+      },
+    },
+  })
+  @ApiTooManyRequestsResponse({
+    description:
+      'Rate limit exceeded: this application sent more than INGEST_RATE_LIMIT_PER_SECOND events in a second',
+    headers: {
+      'Retry-After': {
+        description: 'Whole seconds to wait before sending again',
+        schema: { type: 'integer', minimum: 1 },
+      },
+    },
+  })
   @ApiHeader({
     name: 'Idempotency-Key',
     required: false,
