@@ -15,6 +15,9 @@ export const TEST_ENV = {
   // Fast retries (4 attempts in total) so retry tests take milliseconds, not hours.
   RETRY_SCHEDULE: '50ms,100ms,150ms',
   ENDPOINT_DISABLE_THRESHOLD: '3',
+  // Off, so suites that send many events aren't throttled. The ingestion
+  // rate-limit suite sets its own limit.
+  INGEST_RATE_LIMIT_PER_SECOND: '0',
   // The mock receiver listens on 127.0.0.1.
   ALLOW_PRIVATE_URLS: 'true',
   LOG_LEVEL: 'silent',

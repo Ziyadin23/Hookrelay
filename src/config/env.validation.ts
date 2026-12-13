@@ -107,6 +107,20 @@ export class EnvironmentVariables {
   @IsUrl({ require_tld: false, require_protocol: true })
   TELEGRAM_API_URL: string = 'https://api.telegram.org';
 
+  /**
+   * The most events per second one application may send to POST /v1/events. It
+   * is also the burst size: an idle application can send that many at once.
+   * Over it the API answers 429 with a Retry-After header. 0 turns the limit
+   * off, so a blank value is rejected instead of being read as 0: a templating
+   * slip must not silently switch the protection off.
+   */
+  @Transform(({ value }) =>
+    typeof value === 'string' && value.trim() === '' ? NaN : Number(value),
+  )
+  @IsInt()
+  @Min(0)
+  INGEST_RATE_LIMIT_PER_SECOND: number = 100;
+
   @IsIn(LOG_LEVELS)
   LOG_LEVEL: (typeof LOG_LEVELS)[number] = 'info';
 }
