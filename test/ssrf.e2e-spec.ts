@@ -4,8 +4,9 @@ import {
   UnresolvableHostError,
   UrlPolicy,
 } from '../src/security/url-policy.js';
+import { dnsNotFound, FakeDns } from './helpers/fake-dns.js';
 import { MockReceiver } from './helpers/mock-receiver.js';
-import { strictUrlPolicy } from './helpers/strict-url-policy.js';
+import { strictUrlPolicy, strictWithDns } from './helpers/strict-url-policy.js';
 import {
   appAuth,
   createApplication,
@@ -17,26 +18,27 @@ import { flushTestRedis } from './helpers/test-redis.js';
 import { createTestWorker } from './helpers/test-worker.js';
 import { waitFor } from './helpers/wait-for.js';
 
-/** Runs API and worker with the production setting ALLOW_PRIVATE_URLS=false. */
+/**
+ * Runs API and worker with the production setting ALLOW_PRIVATE_URLS=false, and
+ * a DNS server the test controls: no test here touches real DNS.
+ */
 describe('SSRF guard', () => {
   let api: TestContext;
   let worker: TestingModule;
   let receiver: MockReceiver;
   let auth: { Authorization: string };
+  const dns = new FakeDns();
 
   beforeAll(async () => {
     await flushTestRedis();
     receiver = await MockReceiver.start();
-    api = await createTestApp((b) =>
-      b.overrideProvider(UrlPolicy).useValue(strictUrlPolicy()),
-    );
-    worker = await createTestWorker((b) =>
-      b.overrideProvider(UrlPolicy).useValue(strictUrlPolicy()),
-    );
+    api = await createTestApp((b) => strictWithDns(b, dns.resolve));
+    worker = await createTestWorker((b) => strictWithDns(b, dns.resolve));
   });
   beforeEach(async () => {
     await resetDatabase(api.prisma, worker);
     receiver.reset();
+    dns.reset(['127.0.0.1']); // unless a test says otherwise, every name means loopback
     auth = appAuth((await createApplication(api)).apiKey);
   });
   afterAll(async () => {
@@ -45,6 +47,21 @@ describe('SSRF guard', () => {
     await receiver.close();
     await flushTestRedis();
   });
+
+  const postEvent = () =>
+    api
+      .http()
+      .post('/v1/events')
+      .set(auth)
+      .send({ eventType: 'a.b', payload: {} })
+      .expect(202);
+
+  /** The endpoint's delivery once it is no longer PENDING, with its attempts. */
+  const settledDelivery = async (endpointId: string) =>
+    (await api.prisma.delivery.findFirst({
+      where: { endpointId, status: { not: 'PENDING' } },
+      include: { attempts: { orderBy: { attemptNumber: 'asc' } } },
+    })) ?? undefined;
 
   it.each([
     'http://127.0.0.1:8080/hook',
@@ -124,10 +141,12 @@ describe('SSRF guard', () => {
       }),
     ]);
     expect(receiver.requests).toHaveLength(0);
+    expect(dns.asked).toEqual([]); // an IP literal is judged as written, without DNS
   });
 
   it('retries when DNS fails at send time, like any other network error', async () => {
-    // As if the endpoint's DNS broke after it was saved. `.invalid` never resolves (RFC 6761).
+    // As if the endpoint's DNS broke after it was saved.
+    dns.answer = dnsNotFound('hookrelay-test.invalid');
     const app = await api.prisma.application.findFirstOrThrow();
     const endpoint = await api.prisma.endpoint.create({
       data: {
@@ -161,6 +180,44 @@ describe('SSRF guard', () => {
       });
     }
   });
+
+  it.each([
+    {
+      name: 'loopback',
+      answer: ['127.0.0.1'],
+      shown: '127.0.0.1',
+    },
+    {
+      name: 'a public address together with the cloud metadata address',
+      answer: ['93.184.215.14', '169.254.169.254'],
+      shown: '169.254.169.254',
+    },
+  ])(
+    'never connects to a name that resolves to $name when the worker connects, though it was public when saved',
+    async ({ answer, shown }) => {
+      const port = new URL(receiver.url).port;
+      dns.answer = ['93.184.215.14'];
+      const { body: endpoint } = await api
+        .http()
+        .post('/v1/endpoints')
+        .set(auth)
+        .send({ url: `http://rebind.test:${port}/hook` })
+        .expect(201);
+
+      dns.answer = answer; // DNS changed its mind after the endpoint was saved
+      await postEvent();
+
+      const delivery = await waitFor(() => settledDelivery(endpoint.id));
+      expect(receiver.requests).toHaveLength(0);
+      expect(delivery.attempts).toEqual([
+        expect.objectContaining({
+          outcome: 'PERMANENT_FAILURE', // retrying won't make it allowed
+          statusCode: null,
+          error: `Blocked: URL resolves to a private or reserved address (${shown})`,
+        }),
+      ]);
+    },
+  );
 });
 
 /**

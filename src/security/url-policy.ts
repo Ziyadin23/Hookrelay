@@ -1,8 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { EnvironmentVariables } from '../config/env.validation.js';
+import { DNS_RESOLVER, type Resolver } from './dns-resolver.js';
 import { isPrivateAddress } from './private-address.js';
 
 export class BlockedUrlError extends Error {}
@@ -30,7 +30,10 @@ export class UnresolvableHostError extends BlockedUrlError {}
 export class UrlPolicy {
   readonly allowPrivate: boolean;
 
-  constructor(config: ConfigService<EnvironmentVariables, true>) {
+  constructor(
+    config: ConfigService<EnvironmentVariables, true>,
+    @Inject(DNS_RESOLVER) private readonly resolve: Resolver,
+  ) {
     this.allowPrivate = config.get('ALLOW_PRIVATE_URLS', { infer: true });
   }
 
@@ -40,7 +43,7 @@ export class UrlPolicy {
     const host = new URL(url).hostname.replace(/^\[|\]$/g, ''); // [::1] -> ::1
     const addresses = isIP(host)
       ? [host]
-      : await lookup(host, { all: true })
+      : await this.resolve(host, { all: true })
           .then((results) => results.map((r) => r.address))
           .catch(() => {
             throw new UnresolvableHostError(`Could not resolve host "${host}"`);
