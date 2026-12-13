@@ -1,6 +1,8 @@
 import { getQueueToken } from '@nestjs/bullmq';
 import { TestingModule } from '@nestjs/testing';
+import { Logger } from '@nestjs/common';
 import type { Job, Queue } from 'bullmq';
+import { jest } from '@jest/globals';
 import { RetentionProcessor } from '../src/delivery/retention.processor.js';
 import { RetentionService } from '../src/delivery/retention.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
@@ -48,6 +50,51 @@ describe('Retention', () => {
     await worker.close();
     await flushTestRedis();
   });
+
+  // The purge reports its database timeouts as structured warnings; the spy
+  // calls through (the Nest testing logger prints nothing but errors).
+  const spyOnLoggerWarn = () => jest.spyOn(Logger.prototype, 'warn');
+  let warn: ReturnType<typeof spyOnLoggerWarn>;
+  beforeEach(() => {
+    warn = spyOnLoggerWarn();
+  });
+  afterEach(() => {
+    warn.mockRestore();
+  });
+  /** What the purge logged with `logger.warn({ ...context }, message)`, in order. */
+  const purgeWarnings = () =>
+    warn.mock.calls.map(([context, message]) => ({
+      context: context as Record<string, unknown>,
+      message: message as string,
+    }));
+
+  /**
+   * Runs `body` while deleting a delivery (all of them, or only `only`) takes
+   * `seconds`: a trigger sleeps inside Postgres. An event's cascade then takes
+   * time in proportion to its deliveries, and the delay is exact, so nothing races.
+   */
+  const withSlowDeliveryDelete = async (
+    { seconds, only }: { seconds: number; only?: string },
+    body: () => Promise<void>,
+  ) => {
+    await prisma.$executeRawUnsafe(`
+      CREATE OR REPLACE FUNCTION slow_delivery_delete() RETURNS trigger AS $$
+      BEGIN PERFORM pg_sleep(${seconds}); RETURN OLD; END $$ LANGUAGE plpgsql`);
+    await prisma.$executeRawUnsafe(`
+      CREATE OR REPLACE TRIGGER slow_delivery_delete BEFORE DELETE ON deliveries
+      FOR EACH ROW ${only ? `WHEN (OLD.id = '${only}')` : ''}
+      EXECUTE FUNCTION slow_delivery_delete()`);
+    try {
+      await body();
+    } finally {
+      await prisma.$executeRawUnsafe(
+        'DROP TRIGGER IF EXISTS slow_delivery_delete ON deliveries',
+      );
+      await prisma.$executeRawUnsafe(
+        'DROP FUNCTION IF EXISTS slow_delivery_delete()',
+      );
+    }
+  };
 
   /** An event created at `createdAt`, with one delivery (and, if finished, one attempt). */
   const seedEvent = async (
@@ -169,7 +216,12 @@ describe('Retention', () => {
       (tx) =>
         tx.$queryRaw`SELECT id FROM events WHERE id = ${old.eventId} FOR UPDATE`,
     );
-    const purging = retention.purge();
+    // Generous limits: this test is about a slow batch that must wait, not about
+    // the purge giving way (see the lock_timeout tests below).
+    const purging = retention.purge(new Date(), undefined, {
+      lockTimeoutMs: 30_000,
+      statementTimeoutMs: 30_000,
+    });
     // Settle the promise so a rejection while we wait is not "unhandled".
     const outcome = purging.then(
       (deleted) => ({ deleted }),
@@ -184,6 +236,106 @@ describe('Retention', () => {
 
     expect(await outcome).toEqual({ deleted: 1 });
     expect(await prisma.event.count()).toBe(0);
+  });
+
+  it('gives way to a replay instead of holding the event lock (lock_timeout)', async () => {
+    const old = await seedEvent(OLD, 'FAILED');
+
+    // Another transaction holds a lock on the event's delivery, so the purge's
+    // cascading DELETE blocks AFTER it has locked the event row.
+    const holder = await holdTransaction(
+      prisma,
+      (tx) =>
+        tx.$queryRaw`SELECT id FROM deliveries WHERE id = ${old.deliveryId} FOR UPDATE`,
+    );
+    const purging = retention.purge(new Date(), undefined, {
+      lockTimeoutMs: 1_000,
+      statementTimeoutMs: 30_000,
+    });
+    await waitForBlockedQuery(prisma); // the purge holds the event lock and waits
+
+    // The replay's INSERT needs FOR KEY SHARE on the event, so it queues behind the purge.
+    // (Prisma queries are lazy: the async wrapper is what actually starts it.)
+    const replaying = (async () =>
+      prisma.delivery.create({
+        data: { eventId: old.eventId, endpointId, isReplay: true },
+      }))();
+    await waitForBlockedQuery(prisma, 2);
+
+    // Postgres cancels the purge's DELETE after lock_timeout and releases the event
+    // lock, so the replay finishes while the holder is STILL open. Without the
+    // timeout the replay would wait for the holder, which never commits here.
+    await replaying;
+    expect(await purging).toBe(0); // gave way: the run stops, the next tick retries
+    holder.commit();
+    await holder.done;
+
+    expect(await prisma.event.count()).toBe(1);
+    expect(
+      await prisma.delivery.count({
+        where: { eventId: old.eventId, isReplay: true, status: 'PENDING' },
+      }),
+    ).toBe(1);
+  });
+
+  it('retries a batch that hits statement_timeout at half the size, until it fits', async () => {
+    for (let i = 0; i < 8; i++) await seedEvent(OLD, 'FAILED');
+
+    // Deleting a delivery takes 0.2 s, so a batch of 8 events needs at least 1.6 s
+    // and one of 4 at least 0.8 s: both run into the 0.75 s limit. A batch of 2
+    // needs 0.4 s and fits. Postgres sleeps at least as long as asked, so the two
+    // big batches cannot sneak under the limit, however fast the machine is.
+    await withSlowDeliveryDelete({ seconds: 0.2 }, async () => {
+      const deleted = await retention.purge(new Date(), 8, {
+        lockTimeoutMs: 1_000,
+        statementTimeoutMs: 750,
+      });
+
+      expect(deleted).toBe(8);
+      expect(await prisma.event.count()).toBe(0);
+      expect(
+        purgeWarnings().map(({ context }) => [
+          context.batchSize,
+          context.nextBatchSize,
+        ]),
+      ).toEqual([
+        [8, 4],
+        [4, 2],
+      ]);
+    });
+  });
+
+  it('purges the events before one that is too slow to delete, then stops the run and says which one', async () => {
+    await seedEvent(new Date(OLD.getTime() + 1_000), 'FAILED');
+    const stuck = await seedEvent(new Date(OLD.getTime() + 2_000), 'FAILED');
+    const after = await seedEvent(new Date(OLD.getTime() + 3_000), 'FAILED');
+
+    // Only the stuck event's delivery is slow to delete: 0.6 s, over the 0.3 s limit.
+    await withSlowDeliveryDelete(
+      { seconds: 0.6, only: stuck.deliveryId },
+      async () => {
+        const deleted = await retention.purge(new Date(), 4, {
+          lockTimeoutMs: 1_000,
+          statementTimeoutMs: 300,
+        });
+
+        // The batches of 3 and of 2 contain the stuck event and are cancelled. At
+        // size 1 the event before it goes through, then the stuck one times out
+        // alone and the run stops without throwing: the next hourly tick tries again.
+        expect(deleted).toBe(1);
+        const left = await prisma.event.findMany({
+          select: { id: true },
+          orderBy: { createdAt: 'asc' },
+        });
+        expect(left.map((event) => event.id)).toEqual([
+          stuck.eventId,
+          after.eventId,
+        ]);
+        expect(purgeWarnings().at(-1)?.context).toMatchObject({
+          eventId: stuck.eventId,
+        });
+      },
+    );
   });
 
   it('runs when the retention queue delivers a "cleanup" job', async () => {

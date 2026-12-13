@@ -6,8 +6,9 @@ import { waitFor } from './wait-for.js';
  * row lock (Postgres reports `wait_event_type = 'Lock'`). Lets a test hold one
  * transaction open, start a second statement, KNOW it is stuck behind the first,
  * and only then commit: a deterministic interleaving instead of a sleep.
+ * `atLeast` waits until that many connections are blocked (default 1).
  */
-export async function waitForBlockedQuery(prisma: PrismaService) {
+export async function waitForBlockedQuery(prisma: PrismaService, atLeast = 1) {
   await waitFor(async () => {
     const [{ blocked }] = await prisma.$queryRaw<{ blocked: bigint }[]>`
       SELECT count(*) AS blocked
@@ -15,7 +16,7 @@ export async function waitForBlockedQuery(prisma: PrismaService) {
       WHERE datname = current_database()
         AND pid <> pg_backend_pid()
         AND wait_event_type = 'Lock'`;
-    return blocked > 0n;
+    return blocked >= BigInt(atLeast);
   });
 }
 
