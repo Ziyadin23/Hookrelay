@@ -19,9 +19,11 @@ export const RETENTION_BATCH_SIZE = 100;
  * The limits Postgres itself enforces inside every batch transaction. They are
  * set with SET LOCAL, so they end with the transaction and never leak to other
  * users of the pooled connection.
- *  - lockTimeoutMs: how long a statement may WAIT for a row lock. Short on
- *    purpose: the batch holds its event locks while it waits, and a replay of
- *    one of those events queues behind them, so the purge backs out instead of
+ *  - lockTimeoutMs: how long a statement may WAIT for a row lock. The batch's
+ *    SELECT skips locked event rows instead of waiting for them, so this bounds
+ *    the cascading DELETE, which can still wait for a locked delivery or attempt
+ *    row. The batch holds its event locks meanwhile, and a replay of one of those
+ *    events queues behind them, so keep it short: the purge backs out instead of
  *    making replays wait.
  *  - statementTimeoutMs: how long one statement may take in total, waiting
  *    included. Normal batches finish in well under a second, so this is a
@@ -75,7 +77,9 @@ type BatchOutcome =
  *
  * An event that still has a PENDING delivery is kept however old it is (e.g.
  * it was just replayed): deleting it would silently cancel that delivery.
- * It becomes deletable on a later run, once the delivery has finished.
+ * It becomes deletable on a later run, once the delivery has finished. An event
+ * that is locked at the moment the purge looks (e.g. a replay is being inserted)
+ * is skipped the same way and left for the next run.
  */
 @Injectable()
 export class RetentionService {
@@ -154,14 +158,20 @@ export class RetentionService {
       deliveries: { none: { status: DeliveryStatus.PENDING } },
     };
     let eventIds: string[] = []; // for the log, if Postgres cancels this batch
-    // One transaction per batch. The SELECT ... FOR UPDATE locks the batch's
-    // event rows, and Postgres makes a replay's INSERT (which takes a
-    // FOR KEY SHARE lock on its event) conflict with that lock:
-    //  - replay first: the SELECT waits for it to commit, and the DELETE below
-    //    (a new statement, so a fresh snapshot) sees its PENDING delivery and
-    //    skips the event;
-    //  - purge first: the replay's INSERT waits, then fails its foreign key
-    //    (the event is gone), which createReplays() turns into a 404.
+    // One transaction per batch. The SELECT locks the batch's event rows with
+    // FOR UPDATE SKIP LOCKED. A replay's INSERT takes a FOR KEY SHARE lock on its
+    // event (the foreign key needs it), and that conflicts with FOR UPDATE, so
+    // for any one event the locks decide who goes first:
+    //  - replay first: the event is locked (or, once the replay has committed,
+    //    it has a PENDING delivery), so the SELECT skips it. The purge does not
+    //    wait for the replay: the event is simply left for the next hourly run;
+    //  - purge first: the replay's INSERT waits for this one small batch, then
+    //    finds the event deleted and fails its foreign key, which
+    //    createReplays() turns into a 404.
+    // Skipping is fine because an event that is locked right now is in use, so
+    // it is not a deletion candidate this run anyway. And the purge is
+    // background work: it must never queue behind foreground work, and one
+    // locked old event must not stall the whole run.
     // Without the lock, a still-uncommitted replay is invisible to the guard,
     // and the cascade would delete it as soon as it commits.
     try {
@@ -181,12 +191,14 @@ export class RetentionService {
                 WHERE deliveries.event_id = events.id AND deliveries.status = 'PENDING')
             ORDER BY created_at ASC
             LIMIT ${size}
-            FOR UPDATE`;
+            FOR UPDATE SKIP LOCKED`;
           eventIds = batch.map((event) => event.id);
           if (eventIds.length === 0) {
             return { timedOut: false, selected: 0, deleted: 0 };
           }
-          // The guard is repeated: a replay committed while the SELECT waited is only visible now.
+          // The guard is repeated: a replay can commit after the SELECT took its
+          // snapshot but before it locked the event, and only this statement (a
+          // new snapshot) sees its PENDING delivery.
           const { count } = await tx.event.deleteMany({
             where: { id: { in: eventIds }, ...noPendingDelivery },
           });

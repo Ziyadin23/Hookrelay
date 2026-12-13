@@ -3,6 +3,7 @@ import { TestingModule } from '@nestjs/testing';
 import { Logger } from '@nestjs/common';
 import type { Job, Queue } from 'bullmq';
 import { jest } from '@jest/globals';
+import { isForeignKeyViolation } from '../src/common/prisma-errors.js';
 import { RetentionProcessor } from '../src/delivery/retention.processor.js';
 import { RetentionService } from '../src/delivery/retention.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
@@ -61,12 +62,17 @@ describe('Retention', () => {
   afterEach(() => {
     warn.mockRestore();
   });
-  /** What the purge logged with `logger.warn({ ...context }, message)`, in order. */
+  /**
+   * What the purge logged with `logger.warn({ ...context }, message)`, in order.
+   * The spy sees every Nest logger in the process, so keep only the purge's own.
+   */
   const purgeWarnings = () =>
-    warn.mock.calls.map(([context, message]) => ({
-      context: context as Record<string, unknown>,
-      message: message as string,
-    }));
+    warn.mock.calls
+      .map(([context, message]) => ({
+        context: context as Record<string, unknown>,
+        message: String(message),
+      }))
+      .filter(({ message }) => message.includes('purge batch'));
 
   /**
    * Runs `body` while deleting a delivery (all of them, or only `only`) takes
@@ -125,6 +131,31 @@ describe('Retention', () => {
     return { eventId: event.id, deliveryId: delivery.id };
   };
 
+  /** Ids of the events left, oldest first. */
+  const remainingEventIds = async () =>
+    (
+      await prisma.event.findMany({
+        select: { id: true },
+        orderBy: { createdAt: 'asc' },
+      })
+    ).map((event) => event.id);
+
+  /** How many PENDING replay deliveries the event has. */
+  const pendingReplays = (eventId: string) =>
+    prisma.delivery.count({
+      where: { eventId, isReplay: true, status: 'PENDING' },
+    });
+
+  /**
+   * Starts a replay's INSERT (a new PENDING delivery of the event) and returns
+   * its promise. Prisma queries are lazy: the async wrapper is what starts it.
+   */
+  const startReplay = (eventId: string) =>
+    (async () =>
+      prisma.delivery.create({
+        data: { eventId, endpointId, isReplay: true },
+      }))();
+
   it('deletes an old event with its deliveries and attempts, and keeps the rest', async () => {
     const old = await seedEvent(OLD, 'SUCCEEDED');
     const oldFailed = await seedEvent(OLD, 'FAILED');
@@ -182,67 +213,110 @@ describe('Retention', () => {
     ]);
   });
 
-  it('keeps an old event whose replay is still uncommitted when the purge runs', async () => {
+  it('skips an old event whose replay is still uncommitted: the replay survives and the purge never waits for it', async () => {
     const old = await seedEvent(OLD, 'FAILED');
 
-    // The replay's INSERT is in flight: not committed, so the purge cannot see it.
+    // The replay's INSERT is in flight: not committed, so the purge can't see the
+    // new PENDING delivery, but the INSERT holds a FOR KEY SHARE lock on the event.
     const replay = await holdTransaction(prisma, (tx) =>
       tx.delivery.create({
         data: { eventId: old.eventId, endpointId, isReplay: true },
       }),
     );
-    const purging = retention.purge();
-    await waitForBlockedQuery(prisma); // the purge is now stuck behind the replay
+
+    // The event is locked right now, so the purge leaves it alone instead of
+    // waiting for the replay. It finishes while the replay is still open (that
+    // only commits below), and without running into a timeout.
+    expect(await retention.purge()).toBe(0);
+    expect(purgeWarnings()).toEqual([]);
+
     replay.commit();
     await replay.done;
-
-    // The purge must wait for the replay and then notice it, not cascade-delete it.
-    expect(await purging).toBe(0);
     expect(await prisma.event.count()).toBe(1);
-    expect(
-      await prisma.delivery.count({
-        where: { eventId: old.eventId, isReplay: true, status: 'PENDING' },
-      }),
-    ).toBe(1);
+    expect(await pendingReplays(old.eventId)).toBe(1);
+    // Later runs keep it too: the replay is PENDING now.
+    expect(await retention.purge()).toBe(0);
+    expect(await prisma.event.count()).toBe(1);
   });
 
-  it("finishes a batch that takes longer than Prisma's default 5s transaction timeout", async () => {
-    const old = await seedEvent(OLD, 'FAILED');
-
-    // Another transaction holds the event's row lock, so the purge's
-    // SELECT ... FOR UPDATE (inside its transaction) blocks until we commit.
+  it('does not stall on an event that is locked right now: it purges the others and takes that one in a later run', async () => {
+    // The locked event is the oldest, so a purge that waited for it would be
+    // stuck at the head of the line.
+    const locked = await seedEvent(new Date(OLD.getTime() + 1_000), 'FAILED');
+    await seedEvent(new Date(OLD.getTime() + 2_000), 'FAILED');
+    await seedEvent(new Date(OLD.getTime() + 3_000), 'SUCCEEDED');
     const holder = await holdTransaction(
       prisma,
       (tx) =>
-        tx.$queryRaw`SELECT id FROM events WHERE id = ${old.eventId} FOR UPDATE`,
+        tx.$queryRaw`SELECT id FROM events WHERE id = ${locked.eventId} FOR UPDATE`,
     );
-    // Generous limits: this test is about a slow batch that must wait, not about
-    // the purge giving way (see the lock_timeout tests below).
+
+    expect(await retention.purge()).toBe(2); // done, with the holder still open
+    expect(await remainingEventIds()).toEqual([locked.eventId]);
+    expect(purgeWarnings()).toEqual([]);
+
+    holder.commit();
+    await holder.done;
+    expect(await retention.purge()).toBe(1);
+    expect(await prisma.event.count()).toBe(0);
+  });
+
+  it('makes a replay that arrives mid-purge wait for the batch, then fail its foreign key because the event is gone', async () => {
+    const old = await seedEvent(OLD, 'FAILED');
+
+    // A lock on the event's delivery stops the purge's cascading DELETE, after
+    // the purge has locked the event.
+    const holder = await holdTransaction(
+      prisma,
+      (tx) =>
+        tx.$queryRaw`SELECT id FROM deliveries WHERE id = ${old.deliveryId} FOR UPDATE`,
+    );
     const purging = retention.purge(new Date(), undefined, {
       lockTimeoutMs: 30_000,
       statementTimeoutMs: 30_000,
     });
-    // Settle the promise so a rejection while we wait is not "unhandled".
-    const outcome = purging.then(
-      (deleted) => ({ deleted }),
-      (error: unknown) => ({ error }),
+    await waitForBlockedQuery(prisma); // the purge holds the event lock and waits
+
+    // The replay's INSERT needs FOR KEY SHARE on the event, so it queues behind
+    // the purge.
+    const replaying = startReplay(old.eventId).then(
+      () => undefined,
+      (error: unknown) => error,
     );
-    await waitForBlockedQuery(prisma);
-    // Past Prisma's default timeout (5000 ms), which is counted from the start
-    // of the purge transaction.
-    await new Promise((resolve) => setTimeout(resolve, 5_500));
+    await waitForBlockedQuery(prisma, 2);
     holder.commit();
     await holder.done;
 
-    expect(await outcome).toEqual({ deleted: 1 });
+    expect(await purging).toBe(1);
+    // This is the error createReplays() turns into a 404 (reliability.e2e-spec.ts
+    // checks the HTTP side).
+    expect(
+      isForeignKeyViolation(await replaying, 'deliveries_event_id_fkey'),
+    ).toBe(true);
+    expect(await prisma.event.count()).toBe(0);
+    expect(await prisma.delivery.count()).toBe(0);
+  });
+
+  it("finishes a batch that takes longer than Prisma's default 5s transaction timeout", async () => {
+    await seedEvent(OLD, 'FAILED');
+
+    // The cascade takes 5.5 s: past Prisma's default timeout (5000 ms, counted from
+    // the start of the purge transaction), but well inside the statement limit.
+    await withSlowDeliveryDelete({ seconds: 5.5 }, async () => {
+      const deleted = await retention.purge(new Date(), undefined, {
+        lockTimeoutMs: 1_000,
+        statementTimeoutMs: 30_000,
+      });
+      expect(deleted).toBe(1);
+    });
     expect(await prisma.event.count()).toBe(0);
   });
 
-  it('gives way to a replay instead of holding the event lock (lock_timeout)', async () => {
+  it('backs out of a DELETE stuck on a locked row after lock_timeout, so the event lock is freed and a replay is not kept waiting', async () => {
     const old = await seedEvent(OLD, 'FAILED');
 
-    // Another transaction holds a lock on the event's delivery, so the purge's
-    // cascading DELETE blocks AFTER it has locked the event row.
+    // A lock on the event's delivery stops the purge's cascading DELETE, after
+    // the purge has locked the event.
     const holder = await holdTransaction(
       prisma,
       (tx) =>
@@ -254,28 +328,21 @@ describe('Retention', () => {
     });
     await waitForBlockedQuery(prisma); // the purge holds the event lock and waits
 
-    // The replay's INSERT needs FOR KEY SHARE on the event, so it queues behind the purge.
-    // (Prisma queries are lazy: the async wrapper is what actually starts it.)
-    const replaying = (async () =>
-      prisma.delivery.create({
-        data: { eventId: old.eventId, endpointId, isReplay: true },
-      }))();
+    // The replay's INSERT needs FOR KEY SHARE on the event, so it queues behind
+    // the purge.
+    const replaying = startReplay(old.eventId);
     await waitForBlockedQuery(prisma, 2);
 
-    // Postgres cancels the purge's DELETE after lock_timeout and releases the event
-    // lock, so the replay finishes while the holder is STILL open. Without the
-    // timeout the replay would wait for the holder, which never commits here.
+    // Postgres cancels the purge's DELETE after lock_timeout and releases the
+    // event lock, so the replay finishes while the holder is STILL open. Without
+    // the timeout it would wait for the holder, which only commits below.
     await replaying;
-    expect(await purging).toBe(0); // gave way: the run stops, the next tick retries
+    expect(await purging).toBe(0); // gave way: the next hourly tick tries again
     holder.commit();
     await holder.done;
 
     expect(await prisma.event.count()).toBe(1);
-    expect(
-      await prisma.delivery.count({
-        where: { eventId: old.eventId, isReplay: true, status: 'PENDING' },
-      }),
-    ).toBe(1);
+    expect(await pendingReplays(old.eventId)).toBe(1);
   });
 
   it('retries a batch that hits statement_timeout at half the size, until it fits', async () => {
@@ -323,11 +390,7 @@ describe('Retention', () => {
         // size 1 the event before it goes through, then the stuck one times out
         // alone and the run stops without throwing: the next hourly tick tries again.
         expect(deleted).toBe(1);
-        const left = await prisma.event.findMany({
-          select: { id: true },
-          orderBy: { createdAt: 'asc' },
-        });
-        expect(left.map((event) => event.id)).toEqual([
+        expect(await remainingEventIds()).toEqual([
           stuck.eventId,
           after.eventId,
         ]);
