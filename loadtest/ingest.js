@@ -3,6 +3,10 @@
 //   podman run --rm -i --network host -e ADMIN_API_KEY=... \
 //     -v "$PWD/loadtest:/scripts:Z" grafana/k6 run /scripts/ingest.js
 //
+// Start the API with INGEST_RATE_LIMIT_PER_SECOND=0: this sends as one
+// application, which the default per-application limit (100/s) would answer
+// with 429 (the "status is 202" check then fails).
+//
 // MODE=open (default): a fixed arrival RATE of requests per second, whether or
 //   not the server keeps up. This is how real traffic behaves, so its latency
 //   numbers are honest.

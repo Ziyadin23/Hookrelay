@@ -9,12 +9,18 @@ matter less than the shape: where the bottleneck is and what moved it.
 |---|---|
 | Machine | AMD Ryzen 7 5800H (8 cores / 16 threads), 16 GB RAM, Fedora, Podman |
 | Postgres / Redis | 17-alpine / 7-alpine (AOF on), containers from `docker-compose.yml` |
-| Hookrelay | production build (`NODE_ENV=production`), `LOG_LEVEL=warn`, `WORKER_CONCURRENCY=50` |
+| Hookrelay | production build (`NODE_ENV=production`), `LOG_LEVEL=warn`, `WORKER_CONCURRENCY=50`, `INGEST_RATE_LIMIT_PER_SECOND=0` |
 | Load | [k6](https://k6.io) 2.4 ([`loadtest/ingest.js`](../loadtest/ingest.js)): `POST /v1/events`, about 150-byte payloads, one endpoint subscribed |
 | Receiver | [`loadtest/sink.ts`](../loadtest/sink.ts): answers 200 immediately and records end-to-end latency (now minus the envelope's `timestamp`, i.e. accepted -> delivered) |
 
 `LOG_LEVEL=warn` turns off per-request access logs, so the measurement isn't
 dominated by writing log lines to a file.
+
+`INGEST_RATE_LIMIT_PER_SECOND=0` turns off the per-application ingestion limit
+(100 events/s by default; it didn't exist when these numbers were taken). The
+test sends as one application, so with the limit on it would measure the
+limiter: k6 would see 429s above 100 req/s. Export it before starting the API
+(`loadtest/cluster.ts` forks its processes from its own environment).
 
 ## Results
 
@@ -67,6 +73,7 @@ endpoint row (commit `fbdcfd3`).
 ```bash
 docker compose up -d && npm run build
 export NODE_ENV=production LOG_LEVEL=warn WORKER_CONCURRENCY=50 ALLOW_PRIVATE_URLS=true
+export INGEST_RATE_LIMIT_PER_SECOND=0
 node loadtest/sink.ts &                         # receiver on :4100
 API_PROCESSES=4 node loadtest/cluster.ts &      # or: node dist/main.js
 node dist/worker.js & node dist/worker.js &
