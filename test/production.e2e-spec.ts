@@ -1,3 +1,9 @@
+import { Agent } from 'undici';
+import { DeliveryProcessor } from '../src/delivery/delivery.processor.js';
+import {
+  TELEGRAM_AGENT,
+  WEBHOOK_AGENT,
+} from '../src/delivery/webhook-agents.js';
 import { HealthController } from '../src/health/health.controller.js';
 import { MockReceiver } from './helpers/mock-receiver.js';
 import {
@@ -134,6 +140,37 @@ describe('Production readiness', () => {
         await receiver.close();
         await flushTestRedis();
       }
+    });
+
+    it('closes its HTTP agents, and only after the queue worker has finished its jobs', async () => {
+      await flushTestRedis();
+      // close() waits for requests in flight but refuses new ones, so closing
+      // before the queue worker has drained would fail a send about to start.
+      const webhookAgent = new Agent();
+      const telegramAgent = new Agent();
+      const worker = await createTestWorker((b) =>
+        b
+          .overrideProvider(WEBHOOK_AGENT)
+          .useValue(webhookAgent)
+          .overrideProvider(TELEGRAM_AGENT)
+          .useValue(telegramAgent),
+      );
+      const queueWorker = worker.get(DeliveryProcessor).worker;
+      const stopQueueWorker = queueWorker.close.bind(queueWorker);
+      let closedWhenQueueWorkerStopped: boolean[] = [];
+      queueWorker.close = async (force) => {
+        await stopQueueWorker(force); // returns once its in-flight jobs are done
+        closedWhenQueueWorkerStopped = [
+          webhookAgent.closed,
+          telegramAgent.closed,
+        ];
+      };
+
+      await worker.close(); // what SIGTERM triggers
+      await flushTestRedis();
+
+      expect(closedWhenQueueWorkerStopped).toEqual([false, false]);
+      expect([webhookAgent.closed, telegramAgent.closed]).toEqual([true, true]);
     });
   });
 });

@@ -5,7 +5,12 @@ import {
   ServerResponse,
 } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { MAX_STORED_RESPONSE_BYTES, sendWebhook } from './http-sender.js';
+import { Agent } from 'undici';
+import {
+  describeError,
+  MAX_STORED_RESPONSE_BYTES,
+  sendWebhook,
+} from './http-sender.js';
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => void;
 
@@ -14,6 +19,7 @@ describe('sendWebhook', () => {
   let handler: Handler;
   let url: string;
   let received: { headers: IncomingMessage['headers']; body: string }[];
+  let dispatcher: Agent;
 
   beforeAll(async () => {
     server = createServer((req, res) => {
@@ -28,6 +34,7 @@ describe('sendWebhook', () => {
       server.listen(0, '127.0.0.1', resolve),
     );
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/hook`;
+    dispatcher = new Agent({ allowH2: false });
   });
 
   beforeEach(() => {
@@ -35,6 +42,7 @@ describe('sendWebhook', () => {
   });
 
   afterAll(async () => {
+    await dispatcher.close();
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
   });
@@ -45,6 +53,7 @@ describe('sendWebhook', () => {
       headers: { 'content-type': 'application/json', 'webhook-id': 'evt_1' },
       body: '{"hello":"world"}',
       timeoutMs,
+      dispatcher,
     });
 
   it('POSTs the body and headers and records status, body and timing', async () => {
@@ -113,24 +122,28 @@ describe('sendWebhook', () => {
       headers: {},
       body: '{}',
       timeoutMs: 1000,
+      dispatcher,
     });
     expect(result.statusCode).toBeNull();
     expect(result.error).toMatch(/^ECONNREFUSED/);
   });
 
-  it('names the error even when several addresses were tried (localhost = ::1 and 127.0.0.1)', async () => {
-    const probe = createServer();
-    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
-    const { port } = probe.address() as AddressInfo;
-    await new Promise((resolve) => probe.close(resolve));
-
-    const result = await sendWebhook({
-      url: `http://localhost:${port}/hook`,
-      headers: {},
-      body: '{}',
-      timeoutMs: 1000,
-    });
-    expect(result.error).toMatch(/^ECONNREFUSED: \S/); // not just "ECONNREFUSED:"
+  it('names the error even when several addresses were tried (localhost = ::1 and 127.0.0.1)', () => {
+    // What Node raises when every address of a name is refused, and what fetch
+    // wraps as `cause`. Built by hand because inside Jest's sandbox undici
+    // swaps Node's own AggregateError for a bare Error (its instanceof check
+    // fails across realms); in a real process the shape below is what arrives.
+    const refused = (address: string) =>
+      Object.assign(new Error(`connect ECONNREFUSED ${address}:4000`), {
+        code: 'ECONNREFUSED',
+      });
+    const aggregate = Object.assign(
+      new AggregateError([refused('::1'), refused('127.0.0.1')]),
+      { code: 'ECONNREFUSED' },
+    );
+    expect(
+      describeError(new TypeError('fetch failed', { cause: aggregate }), 1000),
+    ).toBe('ECONNREFUSED: connect ECONNREFUSED ::1:4000'); // not just "ECONNREFUSED:"
   });
 
   it('does not follow redirects', async () => {

@@ -1,5 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type { Dispatcher } from 'undici';
 import { isUniqueViolation } from '../common/prisma-errors.js';
 import { EnvironmentVariables } from '../config/env.validation.js';
 import { Prisma } from '../generated/prisma/client.js';
@@ -22,6 +23,7 @@ import { buildRequestBody } from './envelope.js';
 import { SendResult, sendWebhook } from './http-sender.js';
 import { nextRetryDelayMs, parseRetrySchedule } from './retry-policy.js';
 import { telegramSendMessage } from './telegram.js';
+import { TELEGRAM_AGENT, WEBHOOK_AGENT } from './webhook-agents.js';
 
 export const USER_AGENT =
   'Hookrelay/0.1 (+https://github.com/Ziyadin23/Hookrelay)';
@@ -92,6 +94,8 @@ export class DeliveryAttemptService {
     private readonly queue: DeliveryQueue,
     private readonly rateLimiter: TokenBucket,
     private readonly urlPolicy: UrlPolicy,
+    @Inject(WEBHOOK_AGENT) private readonly webhookAgent: Dispatcher,
+    @Inject(TELEGRAM_AGENT) private readonly telegramAgent: Dispatcher,
     config: ConfigService<EnvironmentVariables, true>,
   ) {
     this.timeoutMs = config.get('DELIVERY_TIMEOUT_MS', { infer: true });
@@ -184,6 +188,7 @@ export class DeliveryAttemptService {
         body,
         timeoutMs: this.timeoutMs,
         headers: { 'content-type': 'application/json' },
+        dispatcher: this.telegramAgent,
       });
       return { result, blocked: false };
     }
@@ -227,6 +232,7 @@ export class DeliveryAttemptService {
         'user-agent': USER_AGENT,
         ...webhookHeaders(signingSecrets(endpoint), event.id, body),
       },
+      dispatcher: this.webhookAgent,
     });
     return { result, blocked: false };
   }
