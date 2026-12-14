@@ -225,4 +225,47 @@ describe('Deleting an endpoint while a request is using it', () => {
       expect(await queuedDeliveryIds()).toEqual([]);
     });
   });
+
+  describe('POST /v1/events/:id/replay', () => {
+    it('replays to the failed endpoints that still exist', async () => {
+      const doomed = await createEndpoint();
+      const kept = await createEndpoint();
+      const eventId = (await postEvent().expect(202)).body.id;
+      // Both deliveries are dead-lettered, as the worker leaves them after the
+      // last retry. The jobs from ingestion are not wanted in the queue below.
+      await ctx.prisma.delivery.updateMany({
+        data: {
+          status: 'FAILED',
+          nextAttemptAt: null,
+          completedAt: new Date(),
+        },
+      });
+      await queue.drain(true);
+
+      const deletion = await holdEndpointDelete(doomed.id);
+      const replaying = ctx
+        .http()
+        .post(`/v1/events/${eventId}/replay`)
+        .set(auth)
+        .then((res) => res);
+      await waitForBlockedQuery(ctx.prisma); // it has read both, and waits to insert their replays
+      deletion.commit();
+      await deletion.done;
+
+      const res = await replaying;
+      expect(res.status).toBe(202);
+      // The deleted endpoint is neither replayed nor reported as "disabled".
+      expect(res.body).toEqual({
+        data: [
+          expect.objectContaining({
+            endpointId: kept.id,
+            status: 'PENDING',
+            isReplay: true,
+          }),
+        ],
+        skippedDisabledEndpointIds: [],
+      });
+      expect(await queuedDeliveryIds()).toEqual([res.body.data[0].id]);
+    });
+  });
 });

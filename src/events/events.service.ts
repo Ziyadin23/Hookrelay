@@ -322,7 +322,15 @@ export class EventsService {
    * The failed delivery and its attempts stay as history. Disabled endpoints
    * are skipped and listed, since a delivery to them would fail immediately.
    */
-  async replayFailed(applicationId: string, eventId: string) {
+  replayFailed(applicationId: string, eventId: string) {
+    // One of those endpoints may be deleted while this runs. Everything is read
+    // again on the retry, so the deleted one (and its deliveries) is just gone.
+    return this.retryOnceIfEndpointDeleted(applicationId, () =>
+      this.replayFailedOnce(applicationId, eventId),
+    );
+  }
+
+  private async replayFailedOnce(applicationId: string, eventId: string) {
     const event = await this.get(applicationId, eventId);
     const latestByEndpoint = new Map<
       string,
