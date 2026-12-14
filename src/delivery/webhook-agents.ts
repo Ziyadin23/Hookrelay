@@ -1,4 +1,6 @@
 import { Agent } from 'undici';
+import type { Resolver } from '../security/dns-resolver.js';
+import { createGuardedLookup } from '../security/guarded-lookup.js';
 
 /** Injection token: the Agent that sends to customers' endpoints. */
 export const WEBHOOK_AGENT = Symbol('WEBHOOK_AGENT');
@@ -13,12 +15,31 @@ export const TELEGRAM_AGENT = Symbol('TELEGRAM_AGENT');
  */
 const AGENT_OPTIONS = { allowH2: false };
 
-/** The connection pool for customers' endpoints, created once per worker. */
-export function createWebhookAgent(): Agent {
-  return new Agent(AGENT_OPTIONS);
+/**
+ * The connection pool for customers' endpoints, created once per worker.
+ *
+ * Unless private addresses are allowed (local development), its sockets resolve
+ * host names through the guarded lookup: private addresses are refused, and
+ * the connection goes to the very addresses that were checked. Nothing else
+ * resolves the name, so DNS rebinding has no second lookup to hijack.
+ */
+export function createWebhookAgent(
+  allowPrivate: boolean,
+  resolve: Resolver,
+): Agent {
+  return allowPrivate
+    ? new Agent(AGENT_OPTIONS)
+    : new Agent({
+        ...AGENT_OPTIONS,
+        connect: { lookup: createGuardedLookup(resolve) },
+      });
 }
 
-/** The connection pool for Telegram, created once per worker. */
+/**
+ * The connection pool for Telegram. TELEGRAM_API_URL is set by the operator,
+ * not by an API user, so it is trusted and unguarded (it may legitimately be a
+ * self-hosted Bot API server on a private network).
+ */
 export function createTelegramAgent(): Agent {
   return new Agent(AGENT_OPTIONS);
 }

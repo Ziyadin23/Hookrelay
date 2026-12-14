@@ -89,3 +89,48 @@ describe('UrlPolicy.assertAllowed (save-time check)', () => {
     expect(dns.asked).toEqual([]);
   });
 });
+
+describe('UrlPolicy.assertIpLiteralAllowed (send-time check)', () => {
+  it.each([
+    'http://127.0.0.1:8080/hook',
+    'http://[::1]/hook',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://[::ffff:10.0.0.5]/',
+    'http://2130706433/', // 127.0.0.1, which is how the URL parser reads it
+    'http://0x7f.1/',
+  ])('refuses %s without asking DNS', (url) => {
+    const dns = dnsAnswering('93.184.215.14');
+    const policy = policyWith(dns.resolve);
+    expect(() => policy.assertIpLiteralAllowed(url)).toThrow(BlockedUrlError);
+    expect(() => policy.assertIpLiteralAllowed(url)).toThrow(
+      /^URL resolves to a private or reserved address \(/,
+    );
+    expect(dns.asked).toEqual([]);
+  });
+
+  it('accepts a public IP literal', () => {
+    const policy = policyWith(dnsAnswering().resolve);
+    expect(() =>
+      policy.assertIpLiteralAllowed('https://93.184.215.14/hook'),
+    ).not.toThrow();
+    expect(() =>
+      policy.assertIpLiteralAllowed('https://[2606:2800:21f:cb07::1]/hook'),
+    ).not.toThrow();
+  });
+
+  it('leaves a host name alone, even one that means loopback: the connection checks it', () => {
+    const dns = dnsAnswering('127.0.0.1');
+    const policy = policyWith(dns.resolve);
+    expect(() =>
+      policy.assertIpLiteralAllowed('http://localhost:4000/hook'),
+    ).not.toThrow();
+    expect(dns.asked).toEqual([]);
+  });
+
+  it('checks nothing when private URLs are allowed', () => {
+    const policy = policyWith(dnsAnswering().resolve, true);
+    expect(() =>
+      policy.assertIpLiteralAllowed('http://127.0.0.1:4000/hook'),
+    ).not.toThrow();
+  });
+});

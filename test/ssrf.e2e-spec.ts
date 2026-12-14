@@ -1,9 +1,13 @@
 import { TestingModule } from '@nestjs/testing';
+import type { LookupFunction } from 'node:net';
+import { Agent } from 'undici';
+import { WEBHOOK_AGENT } from '../src/delivery/webhook-agents.js';
+import { DNS_RESOLVER } from '../src/security/dns-resolver.js';
 import {
-  BlockedUrlError,
-  UnresolvableHostError,
-  UrlPolicy,
-} from '../src/security/url-policy.js';
+  BLOCKED_ADDRESS_CODE,
+  createGuardedLookup,
+} from '../src/security/guarded-lookup.js';
+import { BlockedUrlError, UrlPolicy } from '../src/security/url-policy.js';
 import { dnsNotFound, FakeDns } from './helpers/fake-dns.js';
 import { MockReceiver } from './helpers/mock-receiver.js';
 import { strictUrlPolicy, strictWithDns } from './helpers/strict-url-policy.js';
@@ -47,6 +51,14 @@ describe('SSRF guard', () => {
     await receiver.close();
     await flushTestRedis();
   });
+
+  /** Written straight into the DB: as if it was saved before its DNS (or our rules) changed. */
+  async function storeEndpoint(url: string) {
+    const app = await api.prisma.application.findFirstOrThrow();
+    return api.prisma.endpoint.create({
+      data: { applicationId: app.id, url, secret: 'whsec_dGVzdA==' },
+    });
+  }
 
   const postEvent = () =>
     api
@@ -218,33 +230,80 @@ describe('SSRF guard', () => {
       ]);
     },
   );
+
+  it('connects only to the address it checked: DNS rebinding cannot redirect a delivery', async () => {
+    // The attacker's DNS answers "public" to the guard...
+    dns.answer = ['192.0.2.1']; // TEST-NET-1: not on the block list, and never routable
+    // ...while the name itself means this machine. `localhost` stands in for a
+    // rebinding name's second answer: a sender that resolves the name again
+    // (instead of connecting to the address the guard checked) lands on the receiver.
+    const port = new URL(receiver.url).port;
+    const endpoint = await storeEndpoint(`http://localhost:${port}/hook`);
+
+    await postEvent();
+    const delivery = await waitFor(() => settledDelivery(endpoint.id), {
+      timeoutMs: 15_000,
+    });
+
+    expect(receiver.requests).toHaveLength(0);
+    // 192.0.2.1 is public, so nothing is blocked: it is just unreachable, and
+    // retried like any other network failure.
+    expect(delivery.status).toBe('FAILED');
+    expect(delivery.attempts).toHaveLength(4);
+    for (const attempt of delivery.attempts) {
+      expect(attempt).toMatchObject({
+        outcome: 'RETRYABLE_FAILURE',
+        statusCode: null,
+        error: expect.not.stringMatching(/^Blocked/),
+      });
+    }
+    // The name was resolved once per attempt, and by nobody else.
+    expect(dns.asked).toEqual(Array(4).fill('localhost'));
+  });
 });
 
 /**
- * The outcome follows the kind of error the URL policy throws, not the words
- * in its message: a DNS failure whose text happens to start with "Blocked:"
- * is still retryable, and a block with any wording is still permanent.
+ * The outcome follows the kind of refusal, not the words in its message: a DNS
+ * failure whose text happens to start with "Blocked:" is still retryable, and a
+ * block with any wording is still permanent, whether the URL policy or the
+ * connection refused it.
  */
 describe('SSRF guard outcome does not depend on message text', () => {
   let api: TestContext;
   let worker: TestingModule;
   let auth: { Authorization: string };
-  let policyError: Error;
+  const dns = new FakeDns();
+  /** What the URL policy's check of an IP literal throws, if a test sets it. */
+  let policyRefusal: Error | undefined;
+  /** What the agent's connections fail with, if a test sets it. Else: the real guarded lookup. */
+  let connectionRefusal: Error | undefined;
 
   beforeAll(async () => {
     await flushTestRedis();
-    const throwing = {
-      assertAllowed: () => Promise.reject(policyError),
-    } as unknown as UrlPolicy;
-    api = await createTestApp((b) =>
-      b.overrideProvider(UrlPolicy).useValue(strictUrlPolicy()),
-    );
+    const policy = strictUrlPolicy(dns.resolve);
+    policy.assertIpLiteralAllowed = () => {
+      if (policyRefusal) throw policyRefusal;
+    };
+    const guarded = createGuardedLookup(dns.resolve);
+    const lookup: LookupFunction = (hostname, options, callback) =>
+      connectionRefusal
+        ? callback(connectionRefusal, [])
+        : guarded(hostname, options, callback);
+    api = await createTestApp((b) => strictWithDns(b, dns.resolve));
     worker = await createTestWorker((b) =>
-      b.overrideProvider(UrlPolicy).useValue(throwing),
+      b
+        .overrideProvider(DNS_RESOLVER)
+        .useValue(dns.resolve)
+        .overrideProvider(UrlPolicy)
+        .useValue(policy)
+        .overrideProvider(WEBHOOK_AGENT)
+        .useValue(new Agent({ allowH2: false, connect: { lookup } })),
     );
   });
   beforeEach(async () => {
     await resetDatabase(api.prisma, worker);
+    policyRefusal = connectionRefusal = undefined;
+    dns.reset();
     auth = appAuth((await createApplication(api)).apiKey);
   });
   afterAll(async () => {
@@ -279,7 +338,9 @@ describe('SSRF guard outcome does not depend on message text', () => {
   }
 
   it('retries a DNS failure even if its message starts with "Blocked:"', async () => {
-    policyError = new UnresolvableHostError('Blocked: lookalike DNS failure');
+    dns.answer = Object.assign(new Error('Blocked: lookalike DNS failure'), {
+      code: 'ENOTFOUND',
+    });
     const attempts = await deliverAndGetAttempts();
     expect(attempts).toHaveLength(4);
     for (const attempt of attempts) {
@@ -287,8 +348,22 @@ describe('SSRF guard outcome does not depend on message text', () => {
     }
   });
 
-  it('dead-letters a block immediately, whatever its message says', async () => {
-    policyError = new BlockedUrlError('reworded without the usual prefix');
+  it('dead-letters a refusal by the URL policy immediately, whatever its message says', async () => {
+    policyRefusal = new BlockedUrlError('reworded without the usual prefix');
+    const attempts = await deliverAndGetAttempts();
+    expect(attempts).toEqual([
+      expect.objectContaining({
+        outcome: 'PERMANENT_FAILURE',
+        error: 'Blocked: reworded without the usual prefix',
+      }),
+    ]);
+  });
+
+  it('dead-letters a refusal by the connection immediately, whatever its message says', async () => {
+    connectionRefusal = Object.assign(
+      new Error('reworded without the usual prefix'),
+      { code: BLOCKED_ADDRESS_CODE },
+    );
     const attempts = await deliverAndGetAttempts();
     expect(attempts).toEqual([
       expect.objectContaining({

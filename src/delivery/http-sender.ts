@@ -1,4 +1,5 @@
 import { type Dispatcher, fetch, type Response } from 'undici';
+import { findBlockedAddressError } from '../security/guarded-lookup.js';
 
 export const MAX_STORED_RESPONSE_BYTES = 1024;
 
@@ -8,9 +9,10 @@ export interface SendRequest {
   body: string;
   timeoutMs: number;
   /**
-   * The connection pool (an undici Agent) the request goes through. Always
-   * passed, never the process-wide default, so which pool a request uses is
-   * visible at the call site.
+   * The connection pool (an undici Agent) the request goes through. It decides
+   * how the host name is resolved, which is where the SSRF guard sits: see
+   * createGuardedLookup. Always passed, never the process-wide default, so what
+   * is guarded is visible at the call site.
    */
   dispatcher: Dispatcher;
 }
@@ -23,6 +25,23 @@ export interface SendResult {
   /** First 1 KB of the response, for debugging in the dashboard. */
   responseBody: string | null;
   error: string | null;
+  /**
+   * The SSRF guard refused the address the host resolves to, so nothing was
+   * sent. Only ever set to true, and decided by the refusal's code, never by
+   * the text of `error`. A private address won't become public by retrying.
+   */
+  blocked?: true;
+}
+
+/** An attempt the SSRF guard refused: it never left. */
+export function blockedResult(message: string, responseTimeMs = 0): SendResult {
+  return {
+    statusCode: null,
+    responseTimeMs,
+    responseBody: null,
+    error: storableText(`Blocked: ${message}`),
+    blocked: true,
+  };
 }
 
 /**
@@ -52,6 +71,8 @@ export async function sendWebhook(request: SendRequest): Promise<SendResult> {
       error: null,
     };
   } catch (error) {
+    const block = findBlockedAddressError(error);
+    if (block) return blockedResult(block.message, elapsed());
     return {
       statusCode: null,
       responseTimeMs: elapsed(),

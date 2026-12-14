@@ -2,6 +2,8 @@ import { Inject, Module, OnApplicationShutdown } from '@nestjs/common';
 import type { Dispatcher } from 'undici';
 import { QueueModule } from '../queue/queue.module.js';
 import { TokenBucket } from '../rate-limit/token-bucket.js';
+import { DNS_RESOLVER, type Resolver } from '../security/dns-resolver.js';
+import { UrlPolicy } from '../security/url-policy.js';
 import { DeliveryAttemptService } from './delivery-attempt.service.js';
 import { DeliveryProcessor } from './delivery.processor.js';
 import { MaintenanceProcessor } from './maintenance.processor.js';
@@ -26,7 +28,12 @@ import {
     RetentionService,
     MaintenanceProcessor,
     RetentionProcessor,
-    { provide: WEBHOOK_AGENT, useFactory: createWebhookAgent },
+    {
+      provide: WEBHOOK_AGENT,
+      inject: [UrlPolicy, DNS_RESOLVER],
+      useFactory: (urlPolicy: UrlPolicy, resolve: Resolver) =>
+        createWebhookAgent(urlPolicy.allowPrivate, resolve),
+    },
     { provide: TELEGRAM_AGENT, useFactory: createTelegramAgent },
   ],
   exports: [DeliveryAttemptService, Reconciler],
