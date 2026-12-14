@@ -35,6 +35,27 @@ describe('validateEnv', () => {
       { ENDPOINT_DISABLE_THRESHOLD: '0' },
       'ENDPOINT_DISABLE_THRESHOLD',
     ],
+    [
+      'negative INGEST_RATE_LIMIT_PER_SECOND',
+      { INGEST_RATE_LIMIT_PER_SECOND: '-1' },
+      'INGEST_RATE_LIMIT_PER_SECOND',
+    ],
+    [
+      'fractional INGEST_RATE_LIMIT_PER_SECOND',
+      { INGEST_RATE_LIMIT_PER_SECOND: '1.5' },
+      'INGEST_RATE_LIMIT_PER_SECOND',
+    ],
+    [
+      'non-numeric INGEST_RATE_LIMIT_PER_SECOND',
+      { INGEST_RATE_LIMIT_PER_SECOND: 'fast' },
+      'INGEST_RATE_LIMIT_PER_SECOND',
+    ],
+    // 0 turns the limit off, so a blank value must not be read as 0.
+    [
+      'blank INGEST_RATE_LIMIT_PER_SECOND',
+      { INGEST_RATE_LIMIT_PER_SECOND: '' },
+      'INGEST_RATE_LIMIT_PER_SECOND',
+    ],
   ])('rejects %s', (_label, override, field) => {
     expect(() => validateEnv({ ...valid, ...override })).toThrow(field);
   });
@@ -63,6 +84,18 @@ describe('validateEnv', () => {
     expect(() => validateEnv({ ...valid, EVENT_RETENTION_DAYS: '0' })).toThrow(
       'EVENT_RETENTION_DAYS',
     );
+  });
+
+  it('defaults INGEST_RATE_LIMIT_PER_SECOND to 100 and accepts 0, which turns the limit off', () => {
+    expect(validateEnv(valid).INGEST_RATE_LIMIT_PER_SECOND).toBe(100);
+    expect(
+      validateEnv({ ...valid, INGEST_RATE_LIMIT_PER_SECOND: '25' })
+        .INGEST_RATE_LIMIT_PER_SECOND,
+    ).toBe(25);
+    expect(
+      validateEnv({ ...valid, INGEST_RATE_LIMIT_PER_SECOND: '0' })
+        .INGEST_RATE_LIMIT_PER_SECOND,
+    ).toBe(0);
   });
 
   it('lists every problem at once', () => {

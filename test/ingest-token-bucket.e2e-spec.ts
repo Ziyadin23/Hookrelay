@@ -1,0 +1,172 @@
+import { ConfigService } from '@nestjs/config';
+import { Redis } from 'ioredis';
+import { randomUUID } from 'node:crypto';
+import type { EnvironmentVariables } from '../src/config/env.validation.js';
+import { IngestRateLimiter } from '../src/rate-limit/ingest-rate-limiter.js';
+import { flushTestRedis } from './helpers/test-redis.js';
+import { TEST_ENV } from './test-env.js';
+import { waitFor } from './helpers/wait-for.js';
+
+/**
+ * The ingestion token bucket (a Lua script) against a real Redis. The script
+ * reads Redis's own clock, which a test can't fake, so some tests write the
+ * bucket as it would have been at another moment instead of sleeping.
+ */
+describe('Ingestion token bucket (real Redis)', () => {
+  let redis: Redis;
+
+  beforeAll(async () => {
+    await flushTestRedis();
+    redis = new Redis(TEST_ENV.REDIS_URL);
+  });
+  afterAll(async () => {
+    await redis.quit();
+    await flushTestRedis();
+  });
+
+  const limiterFor = (ratePerSecond: number) =>
+    new IngestRateLimiter(redis, {
+      get: () => ratePerSecond,
+    } as unknown as ConfigService<EnvironmentVariables, true>);
+
+  const keyOf = (applicationId: string) => `hookrelay:ingest:${applicationId}`;
+
+  /** Sets the bucket as it was: `tokens` left at `ts` (epoch ms, Redis's clock). */
+  const setBucket = (applicationId: string, tokens: number, ts: number) =>
+    redis.hset(
+      keyOf(applicationId),
+      'tokens',
+      String(tokens),
+      'ts',
+      String(ts),
+    );
+
+  /** `count` takes in a row; the answers in order. */
+  const takes = async (
+    limiter: IngestRateLimiter,
+    applicationId: string,
+    count: number,
+  ) => {
+    const answers: number[] = [];
+    for (let i = 0; i < count; i++) {
+      answers.push(await limiter.tryTake(applicationId));
+    }
+    return answers;
+  };
+
+  it('lets a new application send a burst of `rate` events at once, then refuses', async () => {
+    const answers = await takes(limiterFor(3), randomUUID(), 4);
+
+    expect(answers.slice(0, 3)).toEqual([0, 0, 0]);
+    // An empty bucket makes a token in 1/3 s. The answer is in ms.
+    expect(answers[3]).toBeGreaterThan(0);
+    expect(answers[3]).toBeLessThanOrEqual(334);
+  });
+
+  it('refills at `rate` tokens per second', async () => {
+    const limiter = limiterFor(2);
+    const applicationId = randomUUID();
+    await setBucket(applicationId, 0, Date.now() - 600); // 0.6 s: 1.2 tokens
+
+    const [first, second] = await takes(limiter, applicationId, 2);
+
+    expect(first).toBe(0);
+    // 0.2 tokens left, so 0.8 more are needed: 400 ms at 2 per second.
+    expect(second).toBeGreaterThan(300);
+    expect(second).toBeLessThanOrEqual(400);
+  });
+
+  it('never holds more than one second of tokens, however long the application was idle', async () => {
+    const limiter = limiterFor(3);
+    const applicationId = randomUUID();
+    await setBucket(applicationId, 0, Date.now() - 60_000); // empty a minute ago
+
+    const answers = await takes(limiter, applicationId, 4);
+
+    expect(answers.slice(0, 3)).toEqual([0, 0, 0]);
+    expect(answers[3]).toBeGreaterThan(0);
+  });
+
+  describe('a refusal takes nothing (the bucket never goes into debt)', () => {
+    it('changes nothing in Redis', async () => {
+      const limiter = limiterFor(3);
+      const applicationId = randomUUID();
+      // A quarter of a token, stamped in the future so no time passes for it.
+      await setBucket(applicationId, 0.25, Date.now() + 3_600_000);
+      const before = await redis.hgetall(keyOf(applicationId));
+
+      const answers = await Promise.all(
+        Array.from({ length: 100 }, () => limiter.tryTake(applicationId)),
+      );
+
+      expect(new Set(answers)).toEqual(new Set([250])); // 0.75 token at 3/s
+      expect(await redis.hgetall(keyOf(applicationId))).toEqual(before);
+    });
+
+    it('so hammering an empty bucket does not push the next token further away', async () => {
+      const limiter = limiterFor(3);
+      const applicationId = randomUUID();
+      await takes(limiter, applicationId, 3); // empty
+      expect(await limiter.tryTake(applicationId)).toBeGreaterThan(0);
+
+      // The delivery bucket would reserve a slot for each of these 300, which
+      // here would be the next 100 seconds.
+      await Promise.all(
+        Array.from({ length: 300 }, () => limiter.tryTake(applicationId)),
+      );
+
+      const startedAt = Date.now();
+      await waitFor(async () => (await limiter.tryTake(applicationId)) === 0, {
+        timeoutMs: 3000,
+      });
+      // A token takes at most 334 ms to appear; the rest is polling slack.
+      expect(Date.now() - startedAt).toBeLessThan(1000);
+      // ...and it was one token: refusals did not store any.
+      expect(await limiter.tryTake(applicationId)).toBeGreaterThan(0);
+    });
+  });
+
+  it('is not thrown off by a clock that stepped backwards', async () => {
+    const limiter = limiterFor(3);
+    const applicationId = randomUUID();
+    // Stamped an hour ahead of Redis's clock, as after a backwards clock step.
+    await setBucket(applicationId, 0, Date.now() + 3_600_000);
+
+    // The wait for one token at 3 per second, not an hour.
+    expect(await limiter.tryTake(applicationId)).toBe(334);
+  });
+
+  it('keeps one bucket per application', async () => {
+    const limiter = limiterFor(2);
+    const [a, b] = [randomUUID(), randomUUID()];
+
+    const refused = (await takes(limiter, a, 3)).map((wait) => wait > 0);
+    expect(refused).toEqual([false, false, true]);
+    expect(await limiter.tryTake(b)).toBe(0); // b has its own full bucket
+
+    // Its own key prefix, so it can't collide with the delivery buckets
+    // (hookrelay:ratelimit:<endpointId>).
+    expect(await redis.exists(keyOf(a), keyOf(b))).toBe(2);
+  });
+
+  it('expires an idle bucket, so applications that went quiet leave no keys behind', async () => {
+    const applicationId = randomUUID();
+    await limiterFor(3).tryTake(applicationId);
+
+    const ttlMs = await redis.pttl(keyOf(applicationId));
+    expect(ttlMs).toBeGreaterThan(0);
+    // Longer than the one second an empty bucket needs to refill, so a missing
+    // key always means a full bucket.
+    expect(ttlMs).toBeGreaterThan(1000);
+    expect(ttlMs).toBeLessThanOrEqual(2000);
+  });
+
+  it('with the limit at 0 never touches Redis', async () => {
+    const applicationId = randomUUID();
+
+    expect(await takes(limiterFor(0), applicationId, 10)).toEqual(
+      Array(10).fill(0),
+    );
+    expect(await redis.exists(keyOf(applicationId))).toBe(0);
+  });
+});

@@ -12,7 +12,7 @@ import { SecurityModule } from './security/security.module.js';
     ConfigModule,
     LoggingModule.forRoot('worker'),
     PrismaModule,
-    RedisModule,
+    RedisModule.forRoot('consumer'),
     SecurityModule,
     DeliveryWorkerModule,
   ],

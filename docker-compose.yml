@@ -52,6 +52,7 @@ services:
       ADMIN_API_KEY: ${ADMIN_API_KEY:?set ADMIN_API_KEY in .env}
       ALLOW_PRIVATE_URLS: ${ALLOW_PRIVATE_URLS:-false}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      INGEST_RATE_LIMIT_PER_SECOND: ${INGEST_RATE_LIMIT_PER_SECOND:-100}
     ports:
       - '3000:3000'
     depends_on: &app-deps
