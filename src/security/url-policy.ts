@@ -1,16 +1,17 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { EnvironmentVariables } from '../config/env.validation.js';
+import { DNS_RESOLVER, type Resolver } from './dns-resolver.js';
+import { blockedAddressMessage } from './guarded-lookup.js';
 import { isPrivateAddress } from './private-address.js';
 
 export class BlockedUrlError extends Error {}
 
 /**
- * The host didn't resolve, so we can't tell whether it is safe. Still refused
- * (a BlockedUrlError), but unlike a private address this is often temporary:
- * a delivery that hits it is retried, not dead-lettered.
+ * The host didn't resolve, so the save-time check can't tell whether it is
+ * safe and refuses it (a BlockedUrlError). Only that check throws this. At send
+ * time a DNS failure is an ordinary network error: the delivery is retried.
  */
 export class UnresolvableHostError extends BlockedUrlError {}
 
@@ -19,37 +20,72 @@ export class UnresolvableHostError extends BlockedUrlError {}
  * without this they could point an endpoint at http://169.254.169.254/ (cloud
  * credentials) or an internal admin service and read the reply in the attempt log.
  *
- * Checked twice: when an endpoint is saved, and again right before each send,
- * because DNS can change after the endpoint was created.
+ * Two layers, and only the second one is a guarantee:
  *
- * Known gap: fetch resolves the name again when connecting, so a DNS server
- * that answers differently the second time ("DNS rebinding") could still slip
- * through. Closing that needs pinning the connection to the checked IP.
+ * 1. When an endpoint is saved (`assertAllowed`): an early, friendly 400 for the
+ *    API user. It resolves the host name and refuses private addresses, but it
+ *    can only be advice. DNS can change after the endpoint is saved, and a
+ *    hostile DNS server can answer this lookup one way and the next one
+ *    another ("DNS rebinding").
+ * 2. When a delivery connects: the worker sends through an HTTP agent whose
+ *    sockets resolve the host name themselves, through `createGuardedLookup`.
+ *    It refuses private addresses and connects to exactly the addresses it
+ *    checked. The name is resolved once, inside the connection, so there is no
+ *    second lookup for a DNS server to answer differently: what was checked is
+ *    what is used. An IP-literal URL has nothing to resolve, so it never
+ *    reaches that lookup; the worker judges it up front with
+ *    `assertIpLiteralAllowed`.
+ *
+ * ALLOW_PRIVATE_URLS=true (local development) turns both layers off.
  */
 @Injectable()
 export class UrlPolicy {
   readonly allowPrivate: boolean;
 
-  constructor(config: ConfigService<EnvironmentVariables, true>) {
+  constructor(
+    config: ConfigService<EnvironmentVariables, true>,
+    @Inject(DNS_RESOLVER) private readonly resolve: Resolver,
+  ) {
     this.allowPrivate = config.get('ALLOW_PRIVATE_URLS', { infer: true });
   }
 
-  /** Throws BlockedUrlError if any address the URL's host resolves to is private. */
+  /**
+   * The save-time check. Throws BlockedUrlError if any address the URL's host
+   * resolves to is private, and UnresolvableHostError if it doesn't resolve.
+   */
   async assertAllowed(url: string): Promise<void> {
     if (this.allowPrivate) return;
-    const host = new URL(url).hostname.replace(/^\[|\]$/g, ''); // [::1] -> ::1
-    const addresses = isIP(host)
-      ? [host]
-      : await lookup(host, { all: true })
-          .then((results) => results.map((r) => r.address))
-          .catch(() => {
-            throw new UnresolvableHostError(`Could not resolve host "${host}"`);
-          });
-    const bad = addresses.find(isPrivateAddress);
-    if (bad) {
-      throw new BlockedUrlError(
-        `URL resolves to a private or reserved address (${bad})`,
-      );
+    const host = hostnameOf(url);
+    const addresses = isIP(host) ? [host] : await this.resolveAll(host);
+    assertPublic(addresses);
+  }
+
+  /**
+   * The part of the send-time check the guarded connection cannot do: an IP
+   * literal is never looked up, so it is judged as written, without DNS. Host
+   * names pass; the connection checks those when it resolves them.
+   */
+  assertIpLiteralAllowed(url: string): void {
+    if (this.allowPrivate) return;
+    const host = hostnameOf(url);
+    if (isIP(host)) assertPublic([host]);
+  }
+
+  private async resolveAll(host: string): Promise<string[]> {
+    try {
+      const results = await this.resolve(host, { all: true });
+      return results.map((result) => result.address);
+    } catch {
+      throw new UnresolvableHostError(`Could not resolve host "${host}"`);
     }
   }
+}
+
+function hostnameOf(url: string): string {
+  return new URL(url).hostname.replace(/^\[|\]$/g, ''); // [::1] -> ::1
+}
+
+function assertPublic(addresses: string[]): void {
+  const bad = addresses.find(isPrivateAddress);
+  if (bad) throw new BlockedUrlError(blockedAddressMessage(bad));
 }

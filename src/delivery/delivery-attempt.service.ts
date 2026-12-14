@@ -1,5 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type { Dispatcher } from 'undici';
 import { isUniqueViolation } from '../common/prisma-errors.js';
 import { EnvironmentVariables } from '../config/env.validation.js';
 import { Prisma } from '../generated/prisma/client.js';
@@ -11,17 +12,14 @@ import {
 import { PrismaService } from '../prisma/prisma.service.js';
 import { DeliveryQueue } from '../queue/delivery-queue.js';
 import { TokenBucket } from '../rate-limit/token-bucket.js';
-import {
-  BlockedUrlError,
-  UnresolvableHostError,
-  UrlPolicy,
-} from '../security/url-policy.js';
+import { BlockedUrlError, UrlPolicy } from '../security/url-policy.js';
 import { webhookHeaders } from '../signing/signature.js';
 import { classify } from './classify.js';
 import { buildRequestBody } from './envelope.js';
-import { SendResult, sendWebhook } from './http-sender.js';
+import { blockedResult, SendResult, sendWebhook } from './http-sender.js';
 import { nextRetryDelayMs, parseRetrySchedule } from './retry-policy.js';
 import { telegramSendMessage } from './telegram.js';
+import { TELEGRAM_AGENT, WEBHOOK_AGENT } from './webhook-agents.js';
 
 export const USER_AGENT =
   'Hookrelay/0.1 (+https://github.com/Ziyadin23/Hookrelay)';
@@ -92,6 +90,8 @@ export class DeliveryAttemptService {
     private readonly queue: DeliveryQueue,
     private readonly rateLimiter: TokenBucket,
     private readonly urlPolicy: UrlPolicy,
+    @Inject(WEBHOOK_AGENT) private readonly webhookAgent: Dispatcher,
+    @Inject(TELEGRAM_AGENT) private readonly telegramAgent: Dispatcher,
     config: ConfigService<EnvironmentVariables, true>,
   ) {
     this.timeoutMs = config.get('DELIVERY_TIMEOUT_MS', { infer: true });
@@ -134,9 +134,9 @@ export class DeliveryAttemptService {
       if (waitMs > 0) throw new RateLimitedError(waitMs);
     }
 
-    const { result, blocked } = await this.send(delivery);
+    const result = await this.send(delivery);
     // A URL blocked by the SSRF guard won't become allowed by retrying.
-    const outcome = blocked
+    const outcome = result.blocked
       ? AttemptOutcome.PERMANENT_FAILURE
       : classify(result);
     const recorded = await this.record(
@@ -163,62 +163,44 @@ export class DeliveryAttemptService {
   }
 
   /**
-   * `blocked` is set from the kind of error the URL policy threw, not from the
-   * recorded error text, so rewording a message can't change the outcome.
+   * `result.blocked` is set from the kind of refusal (the URL policy's error,
+   * or the guarded connection's error code), not from the recorded error text,
+   * so rewording a message can't change the outcome.
    */
-  private async send(
-    delivery: DeliveryWithRelations,
-  ): Promise<{ result: SendResult; blocked: boolean }> {
+  private async send(delivery: DeliveryWithRelations): Promise<SendResult> {
     const { event, endpoint } = delivery;
     if (endpoint.type === EndpointType.TELEGRAM) {
       // Same pipeline (retries, dead-letter, attempt log); different request.
       // No signature: Telegram authenticates us by the bot token in the URL.
+      // The URL is the operator's, not an API user's: no SSRF guard.
       const { url, body } = telegramSendMessage(
         this.telegramApiUrl,
         endpoint.telegramBotToken ?? '',
         endpoint.telegramChatId ?? '',
         event,
       );
-      const result = await sendWebhook({
+      return sendWebhook({
         url,
         body,
         timeoutMs: this.timeoutMs,
         headers: { 'content-type': 'application/json' },
+        dispatcher: this.telegramAgent,
       });
-      return { result, blocked: false };
     }
 
     const url = endpoint.url ?? '';
     try {
-      await this.urlPolicy.assertAllowed(url);
+      // A host NAME is checked by the webhook agent when its connection
+      // resolves it (the one and only resolution: see UrlPolicy). An IP
+      // literal never reaches that lookup, so it is judged here.
+      this.urlPolicy.assertIpLiteralAllowed(url);
     } catch (error) {
       if (!(error instanceof BlockedUrlError)) throw error;
-      // DNS trouble is a network error like any other: retryable. Still not
-      // sent, since fetch would resolve again and might get a private address.
-      if (error instanceof UnresolvableHostError) {
-        return {
-          result: {
-            statusCode: null,
-            responseTimeMs: 0,
-            responseBody: null,
-            error: error.message,
-          },
-          blocked: false,
-        };
-      }
-      return {
-        result: {
-          statusCode: null,
-          responseTimeMs: 0,
-          responseBody: null,
-          error: `Blocked: ${error.message}`,
-        },
-        blocked: true,
-      };
+      return blockedResult(error.message);
     }
 
     const body = buildRequestBody(event);
-    const result = await sendWebhook({
+    return sendWebhook({
       url,
       body,
       timeoutMs: this.timeoutMs,
@@ -227,8 +209,8 @@ export class DeliveryAttemptService {
         'user-agent': USER_AGENT,
         ...webhookHeaders(signingSecrets(endpoint), event.id, body),
       },
+      dispatcher: this.webhookAgent,
     });
-    return { result, blocked: false };
   }
 
   private decide(outcome: AttemptOutcome, attemptNumber: number): Decision {

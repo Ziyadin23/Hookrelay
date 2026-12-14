@@ -1,3 +1,6 @@
+import { type Dispatcher, fetch, type Response } from 'undici';
+import { findBlockedAddressError } from '../security/guarded-lookup.js';
+
 export const MAX_STORED_RESPONSE_BYTES = 1024;
 
 export interface SendRequest {
@@ -5,6 +8,13 @@ export interface SendRequest {
   headers: Record<string, string>;
   body: string;
   timeoutMs: number;
+  /**
+   * The connection pool (an undici Agent) the request goes through. It decides
+   * how the host name is resolved, which is where the SSRF guard sits: see
+   * createGuardedLookup. Always passed, never the process-wide default, so what
+   * is guarded is visible at the call site.
+   */
+  dispatcher: Dispatcher;
 }
 
 /** What happened on the wire. Never throws: every outcome is data to record. */
@@ -15,10 +25,27 @@ export interface SendResult {
   /** First 1 KB of the response, for debugging in the dashboard. */
   responseBody: string | null;
   error: string | null;
+  /**
+   * The SSRF guard refused the address the host resolves to, so nothing was
+   * sent. Only ever set to true, and decided by the refusal's code, never by
+   * the text of `error`. A private address won't become public by retrying.
+   */
+  blocked?: true;
+}
+
+/** An attempt the SSRF guard refused: it never left. */
+export function blockedResult(message: string, responseTimeMs = 0): SendResult {
+  return {
+    statusCode: null,
+    responseTimeMs,
+    responseBody: null,
+    error: storableText(`Blocked: ${message}`),
+    blocked: true,
+  };
 }
 
 /**
- * POSTs one webhook with Node's built-in fetch.
+ * POSTs one webhook with undici's fetch, through the given Agent.
  * - The timeout covers the whole exchange, including reading the response.
  * - Redirects are not followed (redirect: 'manual'); a 3xx is recorded as is.
  *   Following redirects would let an endpoint bounce us to an address we
@@ -34,6 +61,7 @@ export async function sendWebhook(request: SendRequest): Promise<SendResult> {
       body: request.body,
       redirect: 'manual',
       signal: AbortSignal.timeout(request.timeoutMs),
+      dispatcher: request.dispatcher,
     });
     const responseBody = await readStart(response, MAX_STORED_RESPONSE_BYTES);
     return {
@@ -43,6 +71,8 @@ export async function sendWebhook(request: SendRequest): Promise<SendResult> {
       error: null,
     };
   } catch (error) {
+    const block = findBlockedAddressError(error);
+    if (block) return blockedResult(block.message, elapsed());
     return {
       statusCode: null,
       responseTimeMs: elapsed(),
@@ -99,9 +129,9 @@ interface ErrorLike {
 /**
  * Turns fetch's errors into a short, readable reason. Reads properties instead
  * of using `instanceof Error`, which is false for errors from another JS realm
- * (e.g. Node's fetch seen from inside Jest's sandbox).
+ * (e.g. Node's own network errors seen from inside Jest's sandbox).
  */
-function describeError(error: unknown, timeoutMs: number): string {
+export function describeError(error: unknown, timeoutMs: number): string {
   if (typeof error !== 'object' || error === null) return String(error);
   const { name, message, cause } = error as ErrorLike;
   if (name === 'TimeoutError') return `Timeout after ${timeoutMs}ms`;
