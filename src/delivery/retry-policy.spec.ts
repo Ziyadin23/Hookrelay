@@ -1,4 +1,5 @@
 import {
+  busyRetryDelayMs,
   maxAttempts,
   nextRetryDelayMs,
   parseDuration,
@@ -63,6 +64,46 @@ describe('nextRetryDelayMs (full jitter)', () => {
     expect(mean).toBeLessThan(180_000);
     // ...and they don't cluster: every tenth of the window gets some.
     const buckets = new Set(delays.map((d) => Math.floor(d / 30_000)));
+    expect(buckets.size).toBe(10);
+  });
+});
+
+describe('busyRetryDelayMs (an endpoint at its concurrency limit)', () => {
+  it('waits between a quarter of the delivery timeout and the whole timeout', () => {
+    expect(busyRetryDelayMs(10_000, () => 0)).toBe(2_500);
+    expect(busyRetryDelayMs(10_000, () => 0.5)).toBe(6_250);
+    expect(busyRetryDelayMs(10_000, () => 0.999999)).toBe(9_999);
+  });
+
+  it('never re-checks sooner than a quarter timeout, even for the shortest allowed timeout', () => {
+    // DELIVERY_TIMEOUT_MS is at least 100, so a waiting job is never told to come
+    // back in a few milliseconds: that would be a busy loop against Redis.
+    expect(busyRetryDelayMs(100, () => 0)).toBe(25);
+    for (const timeoutMs of [100, 1_000, 10_000, 60_000]) {
+      const delays = Array.from({ length: 2_000 }, () =>
+        busyRetryDelayMs(timeoutMs),
+      );
+      expect(Math.min(...delays)).toBeGreaterThanOrEqual(timeoutMs / 4);
+      expect(Math.max(...delays)).toBeLessThanOrEqual(timeoutMs);
+    }
+  });
+
+  it('returns whole milliseconds', () => {
+    expect(Number.isInteger(busyRetryDelayMs(1_001, () => 0.123456))).toBe(
+      true,
+    );
+  });
+
+  it('spreads waiting jobs out instead of waking them together', () => {
+    const delays = Array.from({ length: 2_000 }, () =>
+      busyRetryDelayMs(10_000),
+    );
+    // Uniform over [2500, 10000): the average sits near the middle, 6250.
+    const mean = delays.reduce((a, b) => a + b, 0) / delays.length;
+    expect(mean).toBeGreaterThan(5_800);
+    expect(mean).toBeLessThan(6_700);
+    // ...and every tenth of the window gets some.
+    const buckets = new Set(delays.map((d) => Math.floor((d - 2_500) / 750)));
     expect(buckets.size).toBe(10);
   });
 });

@@ -36,6 +36,35 @@ export function nextRetryDelayMs(
   return Math.floor(random() * scheduled);
 }
 
+/**
+ * How long a job waits before it checks again, after finding its endpoint at
+ * the concurrency limit (ENDPOINT_MAX_CONCURRENCY). A uniformly random delay
+ * between a quarter of the delivery timeout and the whole timeout.
+ *
+ * - The ceiling is the timeout because that is the longest a slot can be held:
+ *   a send ends by then, and its lease expires a few seconds after. Waiting
+ *   longer than that can't find the endpoint any freer.
+ * - The floor keeps it from spinning. A saturated endpoint with a big backlog
+ *   has thousands of jobs waiting, and each check costs a Postgres read and a
+ *   Redis call. Unlike the full jitter of retries (0 up to the delay, see
+ *   ADR 0004), a delay near zero would make a job re-check at once, so the
+ *   window starts at a quarter timeout: at most four checks per timeout per
+ *   job, however many are waiting.
+ * - The randomness spreads the waiting jobs across the window instead of
+ *   waking them together, so they don't all race for the same free slot.
+ *
+ * The cost is up to a timeout of extra latency for a job whose endpoint freed
+ * up early. That only happens to an endpoint that is already saturated, and
+ * it is the price of not holding a worker slot while waiting.
+ */
+export function busyRetryDelayMs(
+  timeoutMs: number,
+  random: () => number = Math.random,
+): number {
+  const floor = timeoutMs / 4;
+  return Math.floor(floor + random() * (timeoutMs - floor));
+}
+
 /** Total attempts the schedule allows: the immediate one plus one per delay. */
 export function maxAttempts(schedule: readonly number[]): number {
   return schedule.length + 1;
