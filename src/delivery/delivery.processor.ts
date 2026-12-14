@@ -7,6 +7,7 @@ import { DELIVERY_QUEUE, DeliveryJobData } from '../queue/queue.constants.js';
 import {
   AttemptResult,
   DeliveryAttemptService,
+  EndpointBusyError,
   RateLimitedError,
 } from './delivery-attempt.service.js';
 
@@ -47,6 +48,14 @@ export class DeliveryProcessor
         // take a second one. DelayedError tells BullMQ it was rescheduled, not
         // failed, so it uses up neither a BullMQ retry nor a delivery attempt.
         await job.updateData({ ...job.data, rateLimitReserved: true });
+        await job.moveToDelayed(Date.now() + error.retryInMs, token);
+        throw new DelayedError();
+      }
+      if (error instanceof EndpointBusyError) {
+        // The endpoint is at its concurrency limit. Put the job back to look
+        // again later, the same way, but leave its data alone: this bounce took
+        // no rate-limit token, and one the job already holds (rateLimitReserved)
+        // must stay marked, or it would take a second.
         await job.moveToDelayed(Date.now() + error.retryInMs, token);
         throw new DelayedError();
       }

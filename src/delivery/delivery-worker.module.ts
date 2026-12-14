@@ -1,6 +1,7 @@
 import { Inject, Module, OnApplicationShutdown } from '@nestjs/common';
 import type { Dispatcher } from 'undici';
 import { QueueModule } from '../queue/queue.module.js';
+import { EndpointConcurrencyLimiter } from '../rate-limit/endpoint-concurrency-limiter.js';
 import { TokenBucket } from '../rate-limit/token-bucket.js';
 import { DNS_RESOLVER, type Resolver } from '../security/dns-resolver.js';
 import { UrlPolicy } from '../security/url-policy.js';
@@ -24,6 +25,7 @@ import {
     DeliveryAttemptService,
     DeliveryProcessor,
     TokenBucket,
+    EndpointConcurrencyLimiter,
     Reconciler,
     RetentionService,
     MaintenanceProcessor,

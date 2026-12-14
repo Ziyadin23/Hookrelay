@@ -11,18 +11,36 @@ import {
 } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { DeliveryQueue } from '../queue/delivery-queue.js';
+import { EndpointConcurrencyLimiter } from '../rate-limit/endpoint-concurrency-limiter.js';
 import { TokenBucket } from '../rate-limit/token-bucket.js';
 import { BlockedUrlError, UrlPolicy } from '../security/url-policy.js';
 import { webhookHeaders } from '../signing/signature.js';
 import { classify } from './classify.js';
 import { buildRequestBody } from './envelope.js';
 import { blockedResult, SendResult, sendWebhook } from './http-sender.js';
-import { nextRetryDelayMs, parseRetrySchedule } from './retry-policy.js';
+import {
+  busyRetryDelayMs,
+  nextRetryDelayMs,
+  parseRetrySchedule,
+} from './retry-policy.js';
 import { telegramSendMessage } from './telegram.js';
 import { TELEGRAM_AGENT, WEBHOOK_AGENT } from './webhook-agents.js';
 
 export const USER_AGENT =
   'Hookrelay/0.1 (+https://github.com/Ziyadin23/Hookrelay)';
+
+/**
+ * How far past the delivery timeout the lease on an endpoint's slot runs. A send
+ * ends by the timeout, so the lease only has to outlast it, but the timeout is
+ * measured from when the request starts, not from when the slot was taken, and
+ * a busy event loop can fire a timer late. If the lease ended while its send was
+ * still running, the slot would be given to another job and the endpoint would
+ * briefly have more attempts in flight than the limit.
+ *
+ * It is also the longest a slot can be lost when a worker dies mid-send, so it
+ * is kept to a few seconds.
+ */
+export const LEASE_MARGIN_MS = 5_000;
 
 /** What happened to one job. Returned (and logged) rather than thrown. */
 export type AttemptResult =
@@ -51,6 +69,18 @@ export class RateLimitedError extends Error {
   }
 }
 
+/**
+ * The endpoint already has ENDPOINT_MAX_CONCURRENCY attempts in flight. Not a
+ * failure and not an attempt: nothing was sent, and no rate-limit token was
+ * taken for this. The processor puts the job back in the queue to look again
+ * after `retryInMs`.
+ */
+export class EndpointBusyError extends Error {
+  constructor(readonly retryInMs: number) {
+    super(`Endpoint busy, retry in ${retryInMs}ms`);
+  }
+}
+
 /** Thrown inside the transaction to roll it back when another run got there first. */
 class AlreadyRecordedError extends Error {}
 
@@ -68,19 +98,25 @@ interface Decision {
  * Makes ONE delivery attempt. Safe to run twice for the same attempt:
  *
  * 1. Postgres says whether this attempt is still due. If not, do nothing.
- * 2. Send the signed request. (A crash after this line means the job reruns and
+ * 2. Take the endpoint's limits (see `sendWithinLimits`): a slot, so that no
+ *    more than ENDPOINT_MAX_CONCURRENCY attempts to one endpoint are in flight
+ *    at once, and a rate-limit token if the endpoint has a rate limit. If
+ *    either must wait, nothing is sent and no attempt is used: the job is put
+ *    back in the queue to run later (EndpointBusyError, RateLimitedError).
+ * 3. Send the signed request. (A crash after this line means the job reruns and
  *    sends again: that is at-least-once delivery, and why receivers dedupe on
- *    webhook-id.)
- * 3. Record the attempt and move the delivery forward in ONE transaction. The
+ *    webhook-id.) The slot is given back as soon as the send is over.
+ * 4. Record the attempt and move the delivery forward in ONE transaction. The
  *    (deliveryId, attemptNumber) unique constraint and the attemptCount check
  *    guarantee the attempt is recorded once, however many runs reach this point.
- * 4. Only after the commit, enqueue the next attempt if there is one. If that
+ * 5. Only after the commit, enqueue the next attempt if there is one. If that
  *    enqueue is lost, the reconciler finds the overdue PENDING delivery.
  */
 @Injectable()
 export class DeliveryAttemptService {
   private readonly logger = new Logger(DeliveryAttemptService.name);
   private readonly timeoutMs: number;
+  private readonly maxConcurrency: number;
   private readonly retrySchedule: number[];
   private readonly disableThreshold: number;
   private readonly telegramApiUrl: string;
@@ -89,12 +125,16 @@ export class DeliveryAttemptService {
     private readonly prisma: PrismaService,
     private readonly queue: DeliveryQueue,
     private readonly rateLimiter: TokenBucket,
+    private readonly concurrency: EndpointConcurrencyLimiter,
     private readonly urlPolicy: UrlPolicy,
     @Inject(WEBHOOK_AGENT) private readonly webhookAgent: Dispatcher,
     @Inject(TELEGRAM_AGENT) private readonly telegramAgent: Dispatcher,
     config: ConfigService<EnvironmentVariables, true>,
   ) {
     this.timeoutMs = config.get('DELIVERY_TIMEOUT_MS', { infer: true });
+    this.maxConcurrency = config.get('ENDPOINT_MAX_CONCURRENCY', {
+      infer: true,
+    });
     this.retrySchedule = parseRetrySchedule(
       config.get('RETRY_SCHEDULE', { infer: true }),
     );
@@ -125,16 +165,11 @@ export class DeliveryAttemptService {
       return 'skipped';
     }
 
-    const { rateLimitPerSecond } = delivery.endpoint;
-    if (rateLimitPerSecond && !rateLimitReserved) {
-      const waitMs = await this.rateLimiter.take(
-        delivery.endpointId,
-        rateLimitPerSecond,
-      );
-      if (waitMs > 0) throw new RateLimitedError(waitMs);
-    }
-
-    const result = await this.send(delivery);
+    const result = await this.sendWithinLimits(
+      delivery,
+      attemptNumber,
+      rateLimitReserved,
+    );
     // A URL blocked by the SSRF guard won't become allowed by retrying.
     const outcome = result.blocked
       ? AttemptOutcome.PERMANENT_FAILURE
@@ -160,6 +195,87 @@ export class DeliveryAttemptService {
       'delivery attempt',
     );
     return recorded;
+  }
+
+  /**
+   * Takes the endpoint's slot and rate-limit token, sends, and gives the slot
+   * back. Throws EndpointBusyError or RateLimitedError, before anything is sent,
+   * when the job has to wait; the processor puts it back in the queue.
+   *
+   * The order is what keeps a job that is put back from wasting or doubling a
+   * rate-limit token, or leaking a slot:
+   *
+   * 1. The slot comes first. If the endpoint is full, nothing has been spent:
+   *    no token was taken, so putting the job back costs the rate limiter
+   *    nothing, however many times it comes back. (With the token first, a
+   *    job would spend one on a send that doesn't happen, and the moment the
+   *    token was reserved for would pass while the job waits for a slot.)
+   * 2. Then the token. If the bucket says wait, the job sleeps until its
+   *    reserved token exists, and must not hold the slot meanwhile, so the
+   *    `finally` gives it back before the error reaches the processor. When
+   *    the job wakes it asks for a slot again.
+   * 3. A job that wakes from a rate-limit wait already holds its token
+   *    (`rateLimitReserved`): it takes a slot but no second token. A job put
+   *    back for a full endpoint is not touched by this, so it keeps the flag
+   *    it came with and still never takes a second token.
+   * 4. The slot is given back as soon as the send is over, before the attempt
+   *    is recorded in Postgres, so a slow database doesn't hold up the
+   *    endpoint's next attempt.
+   *
+   * If Redis fails while taking the slot or the token, the error is not caught:
+   * the job fails, BullMQ retries it, and the reconciler covers the rest. That
+   * is what a failing token bucket has always done here. Failing to give the
+   * slot back is different: the send already happened, so it is logged and the
+   * lease is left to expire by itself.
+   */
+  private async sendWithinLimits(
+    delivery: DeliveryWithRelations,
+    attemptNumber: number,
+    rateLimitReserved: boolean,
+  ): Promise<SendResult> {
+    const { id: deliveryId, endpointId, endpoint } = delivery;
+    const lease = await this.concurrency.tryAcquire(
+      endpointId,
+      this.maxConcurrency,
+      this.timeoutMs + LEASE_MARGIN_MS,
+    );
+    if (lease === null) {
+      const retryInMs = busyRetryDelayMs(this.timeoutMs);
+      // Debug, not warn: a saturated endpoint with a backlog does this a lot.
+      this.logger.debug(
+        { deliveryId, endpointId, attempt: attemptNumber, retryInMs },
+        'endpoint at its concurrency limit, job put back',
+      );
+      throw new EndpointBusyError(retryInMs);
+    }
+    try {
+      if (endpoint.rateLimitPerSecond && !rateLimitReserved) {
+        const waitMs = await this.rateLimiter.take(
+          endpointId,
+          endpoint.rateLimitPerSecond,
+        );
+        if (waitMs > 0) throw new RateLimitedError(waitMs);
+      }
+      return await this.send(delivery);
+    } finally {
+      await this.releaseSlot(deliveryId, endpointId, lease);
+    }
+  }
+
+  /** Never throws: an unreleased lease expires by itself (see LEASE_MARGIN_MS). */
+  private async releaseSlot(
+    deliveryId: string,
+    endpointId: string,
+    lease: string,
+  ): Promise<void> {
+    try {
+      await this.concurrency.release(endpointId, lease);
+    } catch (error) {
+      this.logger.warn(
+        { deliveryId, endpointId, error: String(error) },
+        'could not give back an endpoint slot; its lease will expire by itself',
+      );
+    }
   }
 
   /**
