@@ -23,12 +23,17 @@ import type { Response } from 'express';
 import { ApiKeyGuard } from '../auth/api-key.guard.js';
 import type { AuthenticatedApplication } from '../auth/authenticated-request.js';
 import { CurrentApplication } from '../auth/current-application.decorator.js';
+import { ResourceIdPipe } from '../common/resource-id.pipe.js';
 import { IngestRateLimitGuard } from '../rate-limit/ingest-rate-limit.guard.js';
 import { CreateEventDto, ListEventsQueryDto } from './dto/event.dto.js';
 import { EventBody } from './event-body.js';
 import { EventsService } from './events.service.js';
 
 const MAX_IDEMPOTENCY_KEY_LENGTH = 255;
+
+/** A malformed ID in the path is a 404, like an unknown one. */
+const eventIdPipe = new ResourceIdPipe('Event');
+const endpointIdPipe = new ResourceIdPipe('Endpoint');
 
 @ApiTags('events')
 @ApiBearerAuth('app')
@@ -116,7 +121,7 @@ export class EventsController {
   @Get(':id')
   get(
     @CurrentApplication() app: AuthenticatedApplication,
-    @Param('id') id: string,
+    @Param('id', eventIdPipe) id: string,
   ) {
     return this.events.get(app.id, id);
   }
@@ -126,7 +131,7 @@ export class EventsController {
   @HttpCode(202)
   replayFailed(
     @CurrentApplication() app: AuthenticatedApplication,
-    @Param('id') id: string,
+    @Param('id', eventIdPipe) id: string,
   ) {
     return this.events.replayFailed(app.id, id);
   }
@@ -135,8 +140,8 @@ export class EventsController {
   @HttpCode(202)
   replayToEndpoint(
     @CurrentApplication() app: AuthenticatedApplication,
-    @Param('id') id: string,
-    @Param('endpointId') endpointId: string,
+    @Param('id', eventIdPipe) id: string,
+    @Param('endpointId', endpointIdPipe) endpointId: string,
   ) {
     return this.events.replayToEndpoint(app.id, id, endpointId);
   }
@@ -144,7 +149,7 @@ export class EventsController {
   @Get(':id/attempts')
   listAttempts(
     @CurrentApplication() app: AuthenticatedApplication,
-    @Param('id') id: string,
+    @Param('id', eventIdPipe) id: string,
   ) {
     return this.events.listAttempts(app.id, id);
   }

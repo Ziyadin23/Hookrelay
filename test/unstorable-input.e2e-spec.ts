@@ -1,3 +1,4 @@
+import type { Test as Request } from 'supertest';
 import { canonicalJson } from './helpers/canonical-json.js';
 import {
   adminAuth,
@@ -342,6 +343,202 @@ describe('Input Postgres cannot store', () => {
             .expect(400);
         }
       });
+    });
+  });
+
+  describe('a malformed ID in the path', () => {
+    /** Nothing that can be an ID of ours. Already URL-encoded, ready to go into a path. */
+    const MALFORMED_IDS: [string, string][] = [
+      ['a NUL', '%00'],
+      ['a NUL inside a plausible ID', `c${'a'.repeat(10)}%00${'a'.repeat(13)}`],
+      ['several NULs', '%00%00%00'],
+      ['an encoded slash', 'a%2Fb'],
+      ['a dot', 'a.b'],
+      ['an encoded percent sign', '%25'],
+      ['an SQL fragment', encodeURIComponent("' OR 1=1 --")],
+      ['a space', '%20'],
+      ['non-ASCII text', encodeURIComponent('日本語')],
+      ['an emoji', encodeURIComponent('🚀')],
+      ['a very long ID', 'a'.repeat(5000)],
+    ];
+
+    /** Well-formed, and nothing has it: how an ID that does not exist looks. */
+    const UNKNOWN_ID = `c${'0'.repeat(24)}`;
+
+    /** Plausible IDs that nothing has: they take the normal way to a 404. */
+    const UNKNOWN_IDS = [
+      UNKNOWN_ID,
+      'c123',
+      `c${'a'.repeat(25)}`,
+      `c${'A'.repeat(24)}`,
+      '3f2504e0-4f89-11d3-9a0c-0305e82c3301',
+      'does-not-exist',
+      'row01',
+    ];
+
+    type Call = (ids: { id: string; endpointId: string }) => Request;
+    interface Route {
+      label: string;
+      /** Which of the two IDs in the route is the one under test. */
+      param: 'id' | 'endpointId';
+      call: Call;
+    }
+    const route = (
+      label: string,
+      param: Route['param'],
+      call: Call,
+    ): Route => ({ label, param, call });
+
+    const http = () => ctx.http();
+    const app = (request: Request) => request.set(auth);
+    const admin = (request: Request) => request.set(adminAuth);
+
+    // Every route with an ID in its path: events, endpoints, applications
+    // (admin), replays included.
+    const routes: Route[] = [
+      route('GET /v1/events/:id', 'id', ({ id }) =>
+        app(http().get(`/v1/events/${id}`)),
+      ),
+      route('GET /v1/events/:id/attempts', 'id', ({ id }) =>
+        app(http().get(`/v1/events/${id}/attempts`)),
+      ),
+      route('POST /v1/events/:id/replay', 'id', ({ id }) =>
+        app(http().post(`/v1/events/${id}/replay`)),
+      ),
+      route(
+        'POST /v1/events/:id/endpoints/:endpointId/replay (the event ID)',
+        'id',
+        ({ id, endpointId }) =>
+          app(http().post(`/v1/events/${id}/endpoints/${endpointId}/replay`)),
+      ),
+      route(
+        'POST /v1/events/:id/endpoints/:endpointId/replay (the endpoint ID)',
+        'endpointId',
+        ({ id, endpointId }) =>
+          app(http().post(`/v1/events/${id}/endpoints/${endpointId}/replay`)),
+      ),
+      route('GET /v1/endpoints/:id', 'id', ({ id }) =>
+        app(http().get(`/v1/endpoints/${id}`)),
+      ),
+      route('GET /v1/endpoints/:id/secret', 'id', ({ id }) =>
+        app(http().get(`/v1/endpoints/${id}/secret`)),
+      ),
+      route('POST /v1/endpoints/:id/secret/rotate', 'id', ({ id }) =>
+        app(http().post(`/v1/endpoints/${id}/secret/rotate`)),
+      ),
+      route('GET /v1/endpoints/:id/deliveries', 'id', ({ id }) =>
+        app(http().get(`/v1/endpoints/${id}/deliveries`)),
+      ),
+      route('PATCH /v1/endpoints/:id', 'id', ({ id }) =>
+        app(http().patch(`/v1/endpoints/${id}`)).send({ enabled: false }),
+      ),
+      route('DELETE /v1/endpoints/:id', 'id', ({ id }) =>
+        app(http().delete(`/v1/endpoints/${id}`)),
+      ),
+      route('GET /v1/applications/:id', 'id', ({ id }) =>
+        admin(http().get(`/v1/applications/${id}`)),
+      ),
+      route('PATCH /v1/applications/:id', 'id', ({ id }) =>
+        admin(http().patch(`/v1/applications/${id}`)).send({ name: 'Renamed' }),
+      ),
+      route('POST /v1/applications/:id/rotate-key', 'id', ({ id }) =>
+        admin(http().post(`/v1/applications/${id}/rotate-key`)),
+      ),
+      route('DELETE /v1/applications/:id', 'id', ({ id }) =>
+        admin(http().delete(`/v1/applications/${id}`)),
+      ),
+    ];
+
+    /** The IDs of real resources, for the part of a route that is not under test. */
+    let real: { id: string; endpointId: string };
+
+    beforeEach(async () => {
+      const endpointId = (
+        await ctx
+          .http()
+          .post('/v1/endpoints')
+          .set(auth)
+          .send({ url: 'http://127.0.0.1:4000/hook' })
+          .expect(201)
+      ).body.id;
+      const eventId = (await postEvent(eventBody('{}')).expect(202)).body.id;
+      real = { id: eventId, endpointId };
+    });
+
+    it.each(routes.map((route) => [route.label, route] as const))(
+      '%s answers 404, like an ID that does not exist',
+      async (_label, route) => {
+        const answers: string[] = [];
+        for (const [what, malformed] of MALFORMED_IDS) {
+          const res = await route.call({ ...real, [route.param]: malformed });
+          if (res.status !== 404) answers.push(`${what}: ${res.status}`);
+        }
+        expect(answers).toEqual([]);
+
+        // The same status as an ID that is plausible and unknown.
+        for (const unknown of UNKNOWN_IDS) {
+          const res = await route.call({ ...real, [route.param]: unknown });
+          expect(res.status).toBe(404);
+        }
+      },
+    );
+
+    it('is answered 401 first, without credentials: the ID is not looked at', async () => {
+      await ctx.http().get('/v1/events/%00').expect(401);
+      await ctx.http().delete('/v1/endpoints/%00').expect(401);
+      await ctx.http().get('/v1/applications/%00').expect(401);
+      await ctx
+        .http()
+        .get('/v1/applications/%00')
+        .set(auth) // an application's key is not the admin key
+        .expect(401);
+    });
+
+    it('does not touch what is stored', async () => {
+      await ctx.http().post(`/v1/events/%00/replay`).set(auth).expect(404);
+      await ctx.http().delete('/v1/endpoints/%00').set(auth).expect(404);
+      expect(await ctx.prisma.endpoint.count()).toBe(1);
+      expect(await ctx.prisma.delivery.count()).toBe(1);
+    });
+
+    it('still serves every route for the IDs the service makes', async () => {
+      const { id: applicationId } = await createApplication(ctx, 'Another');
+      const ok = async (request: Request, status = 200) =>
+        expect((await request).status).toBe(status);
+
+      await ok(app(http().get(`/v1/events/${real.id}`)));
+      await ok(app(http().get(`/v1/events/${real.id}/attempts`)));
+      await ok(app(http().post(`/v1/events/${real.id}/replay`)), 202);
+      await ok(
+        app(
+          http().post(
+            `/v1/events/${real.id}/endpoints/${real.endpointId}/replay`,
+          ),
+        ),
+        409, // the first delivery is still pending: it got as far as the route
+      );
+      await ok(app(http().get(`/v1/endpoints/${real.endpointId}`)));
+      await ok(app(http().get(`/v1/endpoints/${real.endpointId}/secret`)));
+      await ok(
+        app(http().post(`/v1/endpoints/${real.endpointId}/secret/rotate`)),
+      );
+      await ok(app(http().get(`/v1/endpoints/${real.endpointId}/deliveries`)));
+      await ok(
+        app(http().patch(`/v1/endpoints/${real.endpointId}`)).send({
+          enabled: false,
+        }),
+      );
+      await ok(admin(http().get(`/v1/applications/${applicationId}`)));
+      await ok(
+        admin(http().patch(`/v1/applications/${applicationId}`)).send({
+          name: 'Renamed',
+        }),
+      );
+      await ok(
+        admin(http().post(`/v1/applications/${applicationId}/rotate-key`)),
+      );
+      await ok(admin(http().delete(`/v1/applications/${applicationId}`)), 204);
+      await ok(app(http().delete(`/v1/endpoints/${real.endpointId}`)), 204);
     });
   });
 });

@@ -15,12 +15,16 @@ import { ApiKeyGuard } from '../auth/api-key.guard.js';
 import type { AuthenticatedApplication } from '../auth/authenticated-request.js';
 import { CurrentApplication } from '../auth/current-application.decorator.js';
 import { PaginationQueryDto } from '../common/pagination.js';
+import { ResourceIdPipe } from '../common/resource-id.pipe.js';
 import {
   CreateEndpointDto,
   ListDeliveriesQueryDto,
   UpdateEndpointDto,
 } from './dto/endpoint.dto.js';
 import { EndpointsService } from './endpoints.service.js';
+
+/** A malformed ID in the path is a 404, like an unknown one. */
+const endpointIdPipe = new ResourceIdPipe('Endpoint');
 
 @ApiTags('endpoints')
 @ApiBearerAuth('app')
@@ -48,7 +52,7 @@ export class EndpointsController {
   @Get(':id')
   get(
     @CurrentApplication() app: AuthenticatedApplication,
-    @Param('id') id: string,
+    @Param('id', endpointIdPipe) id: string,
   ) {
     return this.endpoints.get(app.id, id);
   }
@@ -56,7 +60,7 @@ export class EndpointsController {
   @Get(':id/secret')
   getSecret(
     @CurrentApplication() app: AuthenticatedApplication,
-    @Param('id') id: string,
+    @Param('id', endpointIdPipe) id: string,
   ) {
     return this.endpoints.getSecret(app.id, id);
   }
@@ -65,7 +69,7 @@ export class EndpointsController {
   @HttpCode(200)
   rotateSecret(
     @CurrentApplication() app: AuthenticatedApplication,
-    @Param('id') id: string,
+    @Param('id', endpointIdPipe) id: string,
   ) {
     return this.endpoints.rotateSecret(app.id, id);
   }
@@ -73,7 +77,7 @@ export class EndpointsController {
   @Get(':id/deliveries')
   listDeliveries(
     @CurrentApplication() app: AuthenticatedApplication,
-    @Param('id') id: string,
+    @Param('id', endpointIdPipe) id: string,
     @Query() query: ListDeliveriesQueryDto,
   ) {
     return this.endpoints.listDeliveries(app.id, id, query);
@@ -82,7 +86,7 @@ export class EndpointsController {
   @Patch(':id')
   update(
     @CurrentApplication() app: AuthenticatedApplication,
-    @Param('id') id: string,
+    @Param('id', endpointIdPipe) id: string,
     @Body() dto: UpdateEndpointDto,
   ) {
     return this.endpoints.update(app.id, id, dto);
@@ -92,7 +96,7 @@ export class EndpointsController {
   @HttpCode(204)
   async remove(
     @CurrentApplication() app: AuthenticatedApplication,
-    @Param('id') id: string,
+    @Param('id', endpointIdPipe) id: string,
   ): Promise<void> {
     await this.endpoints.remove(app.id, id);
   }
