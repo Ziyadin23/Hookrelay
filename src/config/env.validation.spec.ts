@@ -1,3 +1,7 @@
+import dotenv from 'dotenv';
+import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { NodeEnv, validateEnv } from './env.validation.js';
 
 const valid = {
@@ -102,5 +106,84 @@ describe('validateEnv', () => {
     expect(() => validateEnv({})).toThrow(
       /DATABASE_URL[\s\S]*REDIS_URL[\s\S]*ADMIN_API_KEY/,
     );
+  });
+});
+
+/**
+ * `cp .env.example .env` and forgetting to edit it must not start a service
+ * whose admin key everybody can read in the repository.
+ */
+describe('validateEnv: the ADMIN_API_KEY placeholder', () => {
+  const generateKeyCommand = `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`;
+
+  it.each([
+    [
+      'as shipped in .env.example',
+      'change-me-to-a-long-random-string-at-least-32-chars',
+    ],
+    ['in capitals', 'CHANGE-ME-TO-A-LONG-RANDOM-STRING-AT-LEAST-32-CHARS'],
+    ['in mixed case', `Change-Me-${'x'.repeat(32)}`],
+  ])('rejects the placeholder %s', (_label, key) => {
+    expect(() => validateEnv({ ...valid, ADMIN_API_KEY: key })).toThrow(
+      /ADMIN_API_KEY[^\n]*change-me/,
+    );
+  });
+
+  it('tells you how to generate a real key', () => {
+    expect(() =>
+      validateEnv({ ...valid, ADMIN_API_KEY: `change-me-${'x'.repeat(32)}` }),
+    ).toThrow(generateKeyCommand);
+  });
+
+  it('does not call a missing key a placeholder', () => {
+    expect(() => validateEnv({ ...valid, ADMIN_API_KEY: undefined })).toThrow(
+      'ADMIN_API_KEY must be at least 32 characters',
+    );
+    expect(() =>
+      validateEnv({ ...valid, ADMIN_API_KEY: undefined }),
+    ).not.toThrow(/placeholder/);
+  });
+
+  it('only refuses a key that starts with the placeholder', () => {
+    const key = `my-change-me-${'x'.repeat(32)}`;
+    expect(validateEnv({ ...valid, ADMIN_API_KEY: key }).ADMIN_API_KEY).toBe(
+      key,
+    );
+  });
+
+  it('accepts a key generated with the command it recommends', () => {
+    const key = randomBytes(32).toString('base64url'); // what the command prints
+    expect(validateEnv({ ...valid, ADMIN_API_KEY: key }).ADMIN_API_KEY).toBe(
+      key,
+    );
+  });
+
+  describe('.env.example, as read by the same parser the app uses', () => {
+    const example = dotenv.parse(
+      readFileSync(
+        fileURLToPath(new URL('../../.env.example', import.meta.url)),
+      ),
+    );
+
+    it('is refused as shipped, for its admin key and nothing else', () => {
+      let message = '';
+      try {
+        validateEnv(example);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+
+      expect(message).toMatch(/- ADMIN_API_KEY:/);
+      expect(message.match(/^ {2}- /gm)).toHaveLength(1);
+    });
+
+    it('is accepted once the admin key is replaced', () => {
+      const env = validateEnv({
+        ...example,
+        ADMIN_API_KEY: randomBytes(32).toString('base64url'),
+      });
+
+      expect(env.NODE_ENV).toBe(NodeEnv.Development);
+    });
   });
 });
