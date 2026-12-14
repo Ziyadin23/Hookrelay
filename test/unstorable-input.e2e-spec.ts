@@ -1,4 +1,6 @@
 import type { Test as Request } from 'supertest';
+import { EventsService } from '../src/events/events.service.js';
+import { PrismaService } from '../src/prisma/prisma.service.js';
 import { canonicalJson } from './helpers/canonical-json.js';
 import {
   adminAuth,
@@ -32,6 +34,9 @@ describe('Input Postgres cannot store', () => {
     await ctx.app.close();
     await flushTestRedis();
   });
+
+  /** Well-formed, and nothing has it: how an ID that does not exist looks. */
+  const UNKNOWN_ID = `c${'0'.repeat(24)}`;
 
   /** Raw JSON text, so that escapes such as \u0000 and \ud800 reach the server as sent. */
   const postEvent = (rawBody: string, headers: Record<string, string> = {}) =>
@@ -362,9 +367,6 @@ describe('Input Postgres cannot store', () => {
       ['a very long ID', 'a'.repeat(5000)],
     ];
 
-    /** Well-formed, and nothing has it: how an ID that does not exist looks. */
-    const UNKNOWN_ID = `c${'0'.repeat(24)}`;
-
     /** Plausible IDs that nothing has: they take the normal way to a 404. */
     const UNKNOWN_IDS = [
       UNKNOWN_ID,
@@ -539,6 +541,74 @@ describe('Input Postgres cannot store', () => {
       );
       await ok(admin(http().delete(`/v1/applications/${applicationId}`)), 204);
       await ok(app(http().delete(`/v1/endpoints/${real.endpointId}`)), 204);
+    });
+  });
+
+  describe('the safety net, for what validation misses', () => {
+    let netCtx: TestContext;
+    let netAuth: { Authorization: string };
+    let applicationId = '';
+
+    beforeAll(async () => {
+      // Every route below answers with a real query that Postgres refuses, as
+      // if a validation rule were missing, so the errors are the real ones.
+      netCtx = await createTestApp((builder) =>
+        builder.overrideProvider(EventsService).useFactory({
+          inject: [PrismaService],
+          factory: (prisma: PrismaService) => {
+            const createEvent = (payload: object) =>
+              prisma.event.create({
+                data: { applicationId, eventType: 'a.b', payload },
+              });
+            return {
+              // 22021: a NUL in text (Prisma code P2039)
+              get: () => prisma.event.findFirst({ where: { id: '\u0000' } }),
+              // 22P05: a NUL in jsonb (P2039)
+              listAttempts: () => createEvent({ k: 'a\u0000b' }),
+              // 22P02: an unpaired surrogate in jsonb (P2007)
+              replayFailed: () => createEvent({ k: '\ud800' }),
+              // 23503: a foreign key violation, which is the server's problem
+              list: () =>
+                prisma.delivery.create({
+                  data: { eventId: UNKNOWN_ID, endpointId: UNKNOWN_ID },
+                }),
+            };
+          },
+        }),
+      );
+    });
+    // After the suite-wide beforeEach, which empties the tables.
+    beforeEach(async () => {
+      const application = await createApplication(netCtx, 'Safety net');
+      applicationId = application.id;
+      netAuth = appAuth(application.apiKey);
+    });
+    afterAll(async () => {
+      await netCtx.app.close();
+    });
+
+    it.each([
+      ['a NUL in text', 'get', `/v1/events/${UNKNOWN_ID}`],
+      ['a NUL in jsonb', 'get', `/v1/events/${UNKNOWN_ID}/attempts`],
+      [
+        'an unpaired surrogate in jsonb',
+        'post',
+        `/v1/events/${UNKNOWN_ID}/replay`,
+      ],
+    ] as const)(
+      'answers 400, not 500, when Postgres refuses %s',
+      async (_label, method, path) => {
+        const res = await netCtx.http()[method](path).set(netAuth).expect(400);
+        expect(res.body).toEqual({
+          statusCode: 400,
+          error: 'Bad Request',
+          message: 'The request contains a value that cannot be stored',
+        });
+      },
+    );
+
+    it('still answers 500 for a database error that is not about the input', async () => {
+      await netCtx.http().get('/v1/events').set(netAuth).expect(500);
     });
   });
 });
