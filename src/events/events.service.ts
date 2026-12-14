@@ -376,8 +376,16 @@ export class EventsService {
         'A delivery of this event to this endpoint is already in progress',
       );
     }
-    const [delivery] = await this.createReplays(eventId, [endpointId]);
-    return delivery;
+    try {
+      const [delivery] = await this.createReplays(eventId, [endpointId]);
+      return delivery;
+    } catch (error) {
+      // Deleted since the check above: the same answer as for an unknown one.
+      if (isForeignKeyViolation(error, DELIVERY_ENDPOINT_FKEY)) {
+        throw new NotFoundException('Endpoint not found');
+      }
+      throw error;
+    }
   }
 
   private async createReplays(eventId: string, endpointIds: string[]) {

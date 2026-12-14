@@ -193,4 +193,36 @@ describe('Deleting an endpoint while a request is using it', () => {
       });
     });
   });
+
+  describe('POST /v1/events/:id/endpoints/:endpointId/replay', () => {
+    it('answers 404, like for an endpoint that never existed, and queues nothing', async () => {
+      // Replaying also backfills an endpoint added after the event, so no
+      // earlier delivery gets in the way.
+      const eventId = (await postEvent().expect(202)).body.id;
+      const doomed = await createEndpoint();
+      const replayPath = (endpointId: string) =>
+        `/v1/events/${eventId}/endpoints/${endpointId}/replay`;
+      const neverExisted = await ctx
+        .http()
+        .post(replayPath('no-such-endpoint'))
+        .set(auth)
+        .expect(404);
+
+      const deletion = await holdEndpointDelete(doomed.id);
+      const replaying = ctx
+        .http()
+        .post(replayPath(doomed.id))
+        .set(auth)
+        .then((res) => res);
+      await waitForBlockedQuery(ctx.prisma); // it has checked the endpoint, and waits to insert the replay
+      deletion.commit();
+      await deletion.done;
+
+      const res = await replaying;
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual(neverExisted.body);
+      expect(await ctx.prisma.delivery.count()).toBe(0);
+      expect(await queuedDeliveryIds()).toEqual([]);
+    });
+  });
 });
