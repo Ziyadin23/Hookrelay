@@ -22,6 +22,9 @@ export const IDEMPOTENCY_WINDOW_MS = 24 * 60 * 60 * 1000;
 /** How long a request waits for the first-attempt jobs to be queued. */
 const ENQUEUE_DEADLINE_MS = 1000;
 
+/** The foreign key from a delivery to its endpoint (violated if the endpoint is gone). */
+const DELIVERY_ENDPOINT_FKEY = 'deliveries_endpoint_id_fkey';
+
 const eventSelect = {
   id: true,
   eventType: true,
@@ -77,15 +80,19 @@ export class EventsService {
 
     let created: { event: EventView; deliveryIds: string[] };
     try {
-      created = await this.insertWithDeliveries(
-        applicationId,
-        dto,
-        fingerprint,
-        idempotencyKey,
+      created = await this.retryOnceIfEndpointDeleted(applicationId, () =>
+        this.insertWithDeliveries(
+          applicationId,
+          dto,
+          fingerprint,
+          idempotencyKey,
+        ),
       );
     } catch (error) {
       // Two requests with the same key raced past the lookup above. The unique
       // constraint let exactly one insert win; treat it like any key hit.
+      // (Also true for the retry above: the failed first run released the key,
+      // so another request may have taken it by then.)
       if (idempotencyKey && isUniqueViolation(error)) {
         const winner = await this.findByIdempotencyKey(
           applicationId,
@@ -127,6 +134,37 @@ export class EventsService {
       );
     }
     return { event, replayed: true };
+  }
+
+  /**
+   * An endpoint can be deleted after a request has read it but before the
+   * request inserts its delivery. Postgres then rejects that INSERT on the
+   * foreign key, and the caller gets a 500 for a valid request. So run
+   * `attempt` once more: the deleted endpoint is gone from the new read.
+   *
+   * Retrying rather than locking the endpoint rows (`SELECT ... FOR SHARE`):
+   * a share lock writes to every endpoint row on every event, the hot-row
+   * contention the load test found, while the retry costs nothing unless the
+   * race happens. Only once, because a second violation would take another
+   * delete in the same instant; that one surfaces as an error as before.
+   *
+   * `attempt` must leave nothing behind when it fails (a transaction that
+   * rolled back, or one failed statement), so that running it again is safe.
+   */
+  private async retryOnceIfEndpointDeleted<T>(
+    applicationId: string,
+    attempt: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await attempt();
+    } catch (error) {
+      if (!isForeignKeyViolation(error, DELIVERY_ENDPOINT_FKEY)) throw error;
+      this.logger.log(
+        { applicationId },
+        'endpoint deleted while in use; retrying once',
+      );
+      return attempt();
+    }
   }
 
   /**
