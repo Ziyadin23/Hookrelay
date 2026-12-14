@@ -60,6 +60,37 @@ describe('validateEnv', () => {
       { INGEST_RATE_LIMIT_PER_SECOND: '' },
       'INGEST_RATE_LIMIT_PER_SECOND',
     ],
+    // Every endpoint needs at least one slot, or it could never be delivered to.
+    [
+      'zero ENDPOINT_MAX_CONCURRENCY',
+      { ENDPOINT_MAX_CONCURRENCY: '0' },
+      'ENDPOINT_MAX_CONCURRENCY',
+    ],
+    [
+      'negative ENDPOINT_MAX_CONCURRENCY',
+      { ENDPOINT_MAX_CONCURRENCY: '-3' },
+      'ENDPOINT_MAX_CONCURRENCY',
+    ],
+    [
+      'fractional ENDPOINT_MAX_CONCURRENCY',
+      { ENDPOINT_MAX_CONCURRENCY: '2.5' },
+      'ENDPOINT_MAX_CONCURRENCY',
+    ],
+    [
+      'non-numeric ENDPOINT_MAX_CONCURRENCY',
+      { ENDPOINT_MAX_CONCURRENCY: 'many' },
+      'ENDPOINT_MAX_CONCURRENCY',
+    ],
+    [
+      'blank ENDPOINT_MAX_CONCURRENCY',
+      { ENDPOINT_MAX_CONCURRENCY: '' },
+      'ENDPOINT_MAX_CONCURRENCY',
+    ],
+    [
+      'whitespace-only ENDPOINT_MAX_CONCURRENCY',
+      { ENDPOINT_MAX_CONCURRENCY: '  ' },
+      'ENDPOINT_MAX_CONCURRENCY',
+    ],
   ])('rejects %s', (_label, override, field) => {
     expect(() => validateEnv({ ...valid, ...override })).toThrow(field);
   });
@@ -100,6 +131,18 @@ describe('validateEnv', () => {
       validateEnv({ ...valid, INGEST_RATE_LIMIT_PER_SECOND: '0' })
         .INGEST_RATE_LIMIT_PER_SECOND,
     ).toBe(0);
+  });
+
+  it('defaults ENDPOINT_MAX_CONCURRENCY to 5 and reads it from a string', () => {
+    expect(validateEnv(valid).ENDPOINT_MAX_CONCURRENCY).toBe(5);
+    expect(
+      validateEnv({ ...valid, ENDPOINT_MAX_CONCURRENCY: '1' })
+        .ENDPOINT_MAX_CONCURRENCY,
+    ).toBe(1);
+    expect(
+      validateEnv({ ...valid, ENDPOINT_MAX_CONCURRENCY: '20' })
+        .ENDPOINT_MAX_CONCURRENCY,
+    ).toBe(20);
   });
 
   it('lists every problem at once', () => {
