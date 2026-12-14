@@ -1,7 +1,12 @@
-import { Inject, Injectable } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnApplicationBootstrap,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { isIP } from 'node:net';
-import { EnvironmentVariables } from '../config/env.validation.js';
+import { EnvironmentVariables, NodeEnv } from '../config/env.validation.js';
 import { DNS_RESOLVER, type Resolver } from './dns-resolver.js';
 import { blockedAddressMessage } from './guarded-lookup.js';
 import { isPrivateAddress } from './private-address.js';
@@ -36,17 +41,38 @@ export class UnresolvableHostError extends BlockedUrlError {}
  *    reaches that lookup; the worker judges it up front with
  *    `assertIpLiteralAllowed`.
  *
- * ALLOW_PRIVATE_URLS=true (local development) turns both layers off.
+ * ALLOW_PRIVATE_URLS=true (local development) turns both layers off. Production
+ * may use it too (a self-hosted install can deliver to internal services on
+ * purpose), but every process then warns about it at startup.
  */
 @Injectable()
-export class UrlPolicy {
+export class UrlPolicy implements OnApplicationBootstrap {
+  private readonly logger = new Logger(UrlPolicy.name);
   readonly allowPrivate: boolean;
+  private readonly production: boolean;
 
   constructor(
     config: ConfigService<EnvironmentVariables, true>,
     @Inject(DNS_RESOLVER) private readonly resolve: Resolver,
   ) {
     this.allowPrivate = config.get('ALLOW_PRIVATE_URLS', { infer: true });
+    this.production =
+      config.get('NODE_ENV', { infer: true }) === NodeEnv.Production;
+  }
+
+  /**
+   * Runs once when a process starts. The API and the worker both import
+   * SecurityModule, so both say it. `.env.example` sets ALLOW_PRIVATE_URLS=true
+   * and the Docker images run with NODE_ENV=production, so a copied `.env` is
+   * easy to ship by accident: the warning is what makes it visible.
+   */
+  onApplicationBootstrap(): void {
+    if (this.allowPrivate && this.production) {
+      this.logger.warn(
+        { setting: 'ALLOW_PRIVATE_URLS' },
+        'SSRF protection is OFF: ALLOW_PRIVATE_URLS=true in production lets API users point endpoints at private and internal addresses (cloud metadata, internal services). Set it to false unless delivering to internal services is intended.',
+      );
+    }
   }
 
   /**

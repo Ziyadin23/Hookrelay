@@ -1,8 +1,11 @@
-import type { ConfigService } from '@nestjs/config';
+import { jest } from '@jest/globals';
+import { Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Test } from '@nestjs/testing';
 import type { LookupAddress } from 'node:dns';
 import { isIP } from 'node:net';
 import type { EnvironmentVariables } from '../config/env.validation.js';
-import type { Resolver } from './dns-resolver.js';
+import { DNS_RESOLVER, type Resolver } from './dns-resolver.js';
 import {
   BlockedUrlError,
   UnresolvableHostError,
@@ -132,5 +135,62 @@ describe('UrlPolicy.assertIpLiteralAllowed (send-time check)', () => {
     expect(() =>
       policy.assertIpLiteralAllowed('http://127.0.0.1:4000/hook'),
     ).not.toThrow();
+  });
+});
+
+/**
+ * ALLOW_PRIVATE_URLS=true switches the SSRF guard off. That is fine for local
+ * development and for a self-hosted install that delivers to internal services on
+ * purpose, so production may use it too, but it must never be a surprise: the
+ * process says so once at startup. The API and the worker both import
+ * SecurityModule, which provides UrlPolicy, so both say it.
+ */
+describe('UrlPolicy at startup', () => {
+  let warn: ReturnType<typeof jest.spyOn>;
+
+  beforeEach(() => {
+    warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    warn.mockRestore();
+  });
+
+  /** Boots just the policy, the way Nest does, with the settings a process would have read. */
+  const boot = async (settings: {
+    NODE_ENV: string;
+    ALLOW_PRIVATE_URLS: boolean;
+  }) => {
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        UrlPolicy,
+        { provide: DNS_RESOLVER, useValue: dnsAnswering().resolve },
+        {
+          provide: ConfigService,
+          useValue: { get: (key: keyof typeof settings) => settings[key] },
+        },
+      ],
+    }).compile();
+    await moduleRef.init();
+    await moduleRef.close();
+  };
+
+  it('warns once that SSRF protection is off when private URLs are allowed in production', async () => {
+    await boot({ NODE_ENV: 'production', ALLOW_PRIVATE_URLS: true });
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0])).toContain('SSRF protection is OFF');
+    expect(String(warn.mock.calls[0])).toContain('ALLOW_PRIVATE_URLS=true');
+  });
+
+  it('stays quiet in development, where .env.example turns private URLs on', async () => {
+    await boot({ NODE_ENV: 'development', ALLOW_PRIVATE_URLS: true });
+
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('stays quiet in production when private URLs are not allowed', async () => {
+    await boot({ NODE_ENV: 'production', ALLOW_PRIVATE_URLS: false });
+
+    expect(warn).not.toHaveBeenCalled();
   });
 });
