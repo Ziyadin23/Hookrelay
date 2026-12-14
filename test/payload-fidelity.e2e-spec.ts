@@ -1,4 +1,8 @@
+import { TestingModule } from '@nestjs/testing';
+import { Webhook } from 'standardwebhooks';
+import { verifyWebhook } from '../src/signing/signature.js';
 import { canonicalJson } from './helpers/canonical-json.js';
+import { MockReceiver } from './helpers/mock-receiver.js';
 import {
   appAuth,
   createApplication,
@@ -7,6 +11,8 @@ import {
   TestContext,
 } from './helpers/test-app.js';
 import { flushTestRedis } from './helpers/test-redis.js';
+import { createTestWorker } from './helpers/test-worker.js';
+import { waitFor } from './helpers/wait-for.js';
 
 /**
  * #41: the payload is stored, fingerprinted and delivered exactly as JSON.parse
@@ -15,18 +21,25 @@ import { flushTestRedis } from './helpers/test-redis.js';
  */
 describe('Payload fidelity', () => {
   let ctx: TestContext;
+  let worker: TestingModule;
+  let receiver: MockReceiver;
   let auth: { Authorization: string };
 
   beforeAll(async () => {
     await flushTestRedis();
+    receiver = await MockReceiver.start();
     ctx = await createTestApp();
+    worker = await createTestWorker();
   });
   beforeEach(async () => {
-    await resetDatabase(ctx.prisma);
+    await resetDatabase(ctx.prisma, worker);
+    receiver.reset();
     auth = appAuth((await createApplication(ctx)).apiKey);
   });
   afterAll(async () => {
+    await worker.close();
     await ctx.app.close();
+    await receiver.close();
     await flushTestRedis();
   });
 
@@ -54,8 +67,7 @@ describe('Payload fidelity', () => {
 
   /**
    * The special keys at the top level, nested twice, inside an array and inside
-   * an array in an array. Raw JSON text, because an object literal cannot carry
-   * an own `__proto__` key (it would set the prototype instead).
+   * an array in an array. Raw JSON text, so it reaches the server as written.
    */
   const payloadText = `{${members('top')},"plain":1,"nested":{${members('nested')},"deeper":{${members('deeper')}}},"list":[{${members('in-array')}},[{${members('array-in-array')}}]]}`;
 
@@ -94,6 +106,53 @@ describe('Payload fidelity', () => {
         .set(auth)
         .expect(200);
       expect(canonicalJson(read.body.payload)).toBe(canonicalJson(sent));
+    });
+  });
+
+  describe('delivery', () => {
+    const createEndpoint = async () =>
+      (
+        await ctx
+          .http()
+          .post('/v1/endpoints')
+          .set(auth)
+          .send({ url: `${receiver.url}/hook` })
+          .expect(201)
+      ).body as { id: string; secret: string };
+
+    /** Waits until the event's only delivery is finished, then returns it. */
+    const finishedDelivery = (eventId: string) =>
+      waitFor(async () => {
+        const delivery = await ctx.prisma.delivery.findFirst({
+          where: { eventId, status: { not: 'PENDING' } },
+        });
+        return delivery ?? undefined;
+      });
+
+    it('delivers the payload exactly as sent, under a signature that verifies', async () => {
+      const endpoint = await createEndpoint();
+      const sent: unknown = JSON.parse(payloadText);
+
+      const event = (await post(eventBody(payloadText)).expect(202)).body;
+      expect((await finishedDelivery(event.id)).status).toBe('SUCCEEDED');
+
+      expect(receiver.requests).toHaveLength(1);
+      const { headers, rawBody } = receiver.requests[0];
+      // The receiver checks the signature over the exact bytes it got, then parses them.
+      const verified = verifyWebhook(endpoint.secret, headers, rawBody) as {
+        id: string;
+        data: unknown;
+      };
+      expect(
+        new Webhook(endpoint.secret).verify(
+          rawBody,
+          headers as Record<string, string>,
+        ),
+      ).toBeDefined();
+      expect(verified.id).toBe(event.id);
+      expect(canonicalJson(verified.data)).toBe(canonicalJson(sent));
+      expect(rawBody).toContain('"constructor":"top-0"');
+      expect(rawBody).toContain('"prototype":"top-1"');
     });
   });
 
