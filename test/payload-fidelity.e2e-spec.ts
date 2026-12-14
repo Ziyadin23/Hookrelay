@@ -17,7 +17,9 @@ import { waitFor } from './helpers/wait-for.js';
 /**
  * #41: the payload is stored, fingerprinted and delivered exactly as JSON.parse
  * produced it. Keys that share a name with a member of Object.prototype used to
- * vanish on the way in (with a 202 and no error anywhere).
+ * vanish on the way in (with a 202 and no error anywhere). The one exception,
+ * by design, is `__proto__`: Prisma cannot store it, so it is refused with a
+ * 400 (see unstorable-input.e2e-spec.ts) instead of vanishing.
  */
 describe('Payload fidelity', () => {
   let ctx: TestContext;

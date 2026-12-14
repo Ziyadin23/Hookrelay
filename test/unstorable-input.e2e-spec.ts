@@ -76,6 +76,21 @@ describe('Input Postgres cannot store', () => {
         '{"\\ud83d":1}',
         'the key "\\ud83d" of payload contains an unpaired surrogate (U+D83D), which cannot be stored',
       ],
+      [
+        'a "__proto__" key at the top level',
+        '{"__proto__":{"polluted":true},"ok":1}',
+        'the key "__proto__" of payload is not allowed',
+      ],
+      [
+        'a "__proto__" key nested',
+        '{"a":{"b":{"__proto__":"x"}}}',
+        'the key "__proto__" of payload.a.b is not allowed',
+      ],
+      [
+        'a "__proto__" key in an object inside an array',
+        '{"list":[{"fine":1},{"__proto__":[1]}]}',
+        'the key "__proto__" of payload.list[1] is not allowed',
+      ],
     ])(
       'answers 400 for %s, and says where',
       async (_label, payload, message) => {
@@ -95,6 +110,29 @@ describe('Input Postgres cannot store', () => {
 
       await postEvent(eventBody('{"k":"fixed"}'), headers).expect(202);
       expect(await ctx.prisma.event.count()).toBe(1);
+    });
+
+    it('refuses a "__proto__" key instead of storing the payload without it, and pollutes no prototype', async () => {
+      // Prisma cannot store that key (it would drop it silently), and it is the
+      // classic prototype-pollution key for a receiver that merges the data.
+      const objectPrototypeBefore = Object.getOwnPropertyNames(
+        Object.prototype,
+      ).sort();
+
+      for (const payload of [
+        '{"__proto__":{"polluted":true}}',
+        '{"a":{"__proto__":{"__proto__":{"deep":true}}}}',
+        '{"list":[{"__proto__":[1]}],"constructor":{"prototype":{"polluted":true}}}',
+      ]) {
+        await postEvent(eventBody(payload)).expect(400);
+      }
+
+      expect(await ctx.prisma.event.count()).toBe(0);
+      expect(Object.getOwnPropertyNames(Object.prototype).sort()).toEqual(
+        objectPrototypeBefore,
+      );
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+      expect(([] as unknown as Record<string, unknown>).deep).toBeUndefined();
     });
 
     it('accepts text that looks risky but is storable, and returns it unchanged', async () => {

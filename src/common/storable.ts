@@ -1,12 +1,19 @@
 /**
- * What Postgres cannot store, found before it reaches Postgres. Without these
- * checks the database refuses the value, the request answers 500, and a
- * producer that retries on 5xx sends the same event forever.
+ * What cannot be stored as it was sent, found before it reaches Postgres.
+ * Without these checks the database refuses the value and the request answers
+ * 500, or the value is silently changed on the way in. A producer that retries
+ * on 5xx sends the same event forever.
  *
  *  - U+0000 (NUL) is refused by `text` (22021) and by `jsonb` strings and keys
  *    (22P05).
  *  - An unpaired surrogate (half of an emoji, say) is refused by `jsonb`
  *    (22P02). `text` takes it, but as U+FFFD: silently another character.
+ *  - A key named `__proto__`. JSON.parse makes it a key like any other, but
+ *    Prisma copies an object with `copy[key] = value`, which for that key sets
+ *    the copy's prototype: the key would vanish from the stored event. It has
+ *    no use in a webhook payload anyway, and it is the classic
+ *    prototype-pollution key for a receiver that merges the data into an
+ *    object.
  *
  * We reject such input instead of cleaning it: what the producer sent is what
  * we store, sign and deliver, or it is not accepted at all.
@@ -52,11 +59,12 @@ interface Visit {
  * as a sentence for the producer, or undefined if it is fine:
  *
  *  - nested more than MAX_JSON_DEPTH levels deep,
- *  - a string or an object key that `describeUnstorableText` refuses.
+ *  - a string or an object key that `describeUnstorableText` refuses,
+ *  - an object key named `__proto__`.
  *
  * `name` is what the value is called in the message (`payload`).
  *
- * One walk checks both, and it has to be safe on the worst input, a document
+ * One walk checks them all, and it has to be safe on the worst input, a document
  * nested hundreds of thousands of levels deep (a 256 KB body is enough): so it
  * keeps its own stack instead of recursing, and it stops at the first
  * container that is too deep without looking below it.
@@ -87,6 +95,9 @@ export function findJsonProblem(
       ? current.map((child, index) => [index, child])
       : Object.entries(current);
     for (const [key] of entries) {
+      if (key === '__proto__') {
+        return `the key "__proto__" of ${pathOf(visit, name)} is not allowed`;
+      }
       const found =
         typeof key === 'string' ? describeUnstorableText(key) : undefined;
       if (found) {

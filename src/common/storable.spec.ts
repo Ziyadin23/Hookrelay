@@ -155,6 +155,44 @@ describe('findJsonProblem', () => {
     });
   });
 
+  describe('a "__proto__" key', () => {
+    // JSON.parse makes it a key of the object. An object literal would set the
+    // object's prototype instead, so these documents are parsed from text.
+    const parse = (text: string): unknown => JSON.parse(text);
+
+    it.each([
+      ['at the top level', '{"__proto__":{"a":1},"ok":1}', 'payload'],
+      ['nested', '{"a":{"b":{"__proto__":1}}}', 'payload.a.b'],
+      [
+        'in an object inside an array',
+        '{"list":[{"fine":1},{"__proto__":[]}]}',
+        'payload.list[1]',
+      ],
+      [
+        'in an object inside an array inside an array',
+        '{"list":[[{"__proto__":null}]]}',
+        'payload.list[0][0]',
+      ],
+      ['whatever its value', '{"__proto__":"text"}', 'payload'],
+    ])('is refused %s', (_label, text, where) => {
+      expect(findJsonProblem(parse(text), 'payload')).toBe(
+        `the key "__proto__" of ${where} is not allowed`,
+      );
+    });
+
+    it('is the key that is refused, not text that merely holds the word', () => {
+      const document = {
+        a: '__proto__',
+        list: ['__proto__'],
+        __proto__x: 1,
+        x__proto__: 2,
+        __PROTO__: 3,
+        '__proto__ ': 4,
+      };
+      expect(findJsonProblem(document, 'payload')).toBeUndefined();
+    });
+  });
+
   describe('text Postgres cannot store', () => {
     it.each([
       ['a string at the top level', 'a\u0000b', 'payload'],

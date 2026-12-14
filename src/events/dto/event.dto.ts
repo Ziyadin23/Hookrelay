@@ -8,7 +8,7 @@ export class CreateEventDto {
   })
   eventType: string;
 
-  /** Any JSON object. Delivered to receivers as `data`, exactly as sent. At most 64 levels deep; no string or key may contain U+0000 (NUL) or an unpaired surrogate. */
+  /** Any JSON object. Delivered to receivers as `data`, exactly as sent. At most 64 levels deep; no string or key may contain U+0000 (NUL) or an unpaired surrogate, and no key may be "__proto__". */
   // Validated by EventBodyPipe, not by the global ValidationPipe, which would
   // drop keys from it. class-validator only checks the decorators below.
   @IsObject()
