@@ -5,6 +5,7 @@ import { SubmitButton } from '@/components/SubmitButton';
 import { api } from '@/lib/api';
 import { destination, relativeTime } from '@/lib/format';
 import { orNotFound } from '@/lib/load';
+import { nextPageHref } from '@/lib/pager';
 import type { DeliveryStatus } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -137,7 +138,11 @@ export default async function EndpointPage({
       {deliveries.nextCursor && (
         <p className="pager">
           <Link
-            href={`/endpoints/${id}?${new URLSearchParams({ ...(status ? { status } : {}), cursor: deliveries.nextCursor })}`}
+            href={nextPageHref(
+              `/endpoints/${id}`,
+              { status },
+              deliveries.nextCursor,
+            )}
           >
             Older →
           </Link>

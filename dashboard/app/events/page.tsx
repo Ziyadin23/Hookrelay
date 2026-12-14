@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { Badge } from '@/components/Badge';
 import { api } from '@/lib/api';
 import { relativeTime } from '@/lib/format';
+import { nextPageHref } from '@/lib/pager';
 
 export const dynamic = 'force-dynamic';
 
@@ -80,9 +81,7 @@ export default async function EventsPage({
 
       {page.nextCursor && (
         <p className="pager">
-          <Link
-            href={`/events?${new URLSearchParams({ ...(type ? { type } : {}), cursor: page.nextCursor })}`}
-          >
+          <Link href={nextPageHref('/events', { type }, page.nextCursor)}>
             Older events →
           </Link>
         </p>
