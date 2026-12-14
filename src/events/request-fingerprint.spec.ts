@@ -48,6 +48,27 @@ describe('requestFingerprint', () => {
     expect(requestFingerprint('t', { id: 1, extra: null })).not.toBe(base);
   });
 
+  describe.each(['constructor', 'prototype', 'toString'])(
+    'a key named "%s"',
+    (key) => {
+      // JSON.parse, so the payload is what a request body parses to.
+      const withKey = (value: string, nest: (inner: string) => string) =>
+        JSON.parse(nest(`{${JSON.stringify(key)}:${JSON.stringify(value)}}`));
+      const nests: [string, (inner: string) => string][] = [
+        ['at the top level', (inner) => inner],
+        ['nested', (inner) => `{"a":{"b":${inner}}}`],
+        ['in an array', (inner) => `{"a":[1,${inner}]}`],
+      ];
+
+      it.each(nests)('is part of the fingerprint %s', (_where, nest) => {
+        const a = requestFingerprint('t', withKey('x', nest));
+        expect(requestFingerprint('t', withKey('x', nest))).toBe(a);
+        expect(requestFingerprint('t', withKey('y', nest))).not.toBe(a);
+        expect(requestFingerprint('t', JSON.parse(nest('{}')))).not.toBe(a);
+      });
+    },
+  );
+
   it('cannot be fooled by moving text between the type and the payload', () => {
     expect(requestFingerprint('a', { b: 1 })).not.toBe(
       requestFingerprint('a{"b":1}', {}),
