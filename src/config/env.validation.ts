@@ -11,6 +11,7 @@ import {
   Min,
   MinLength,
   validateSync,
+  ValidateBy,
 } from 'class-validator';
 
 export enum NodeEnv {
@@ -52,8 +53,29 @@ export class EnvironmentVariables {
   @Matches(/^rediss?:\/\//, { message: 'REDIS_URL must be a redis:// URL' })
   REDIS_URL: string;
 
+  /**
+   * The key for /v1/applications. `.env.example` ships a placeholder that starts
+   * with "change-me" and is long enough to pass the length check, so a forgotten
+   * edit would run with an admin key anyone can read in the repository. The
+   * placeholder rule only judges strings: a missing key is already reported by
+   * the two rules above it, and isn't "the placeholder".
+   */
   @IsString()
   @MinLength(32, { message: 'ADMIN_API_KEY must be at least 32 characters' })
+  @ValidateBy(
+    {
+      name: 'isNotPlaceholder',
+      validator: {
+        validate: (value: unknown) =>
+          typeof value !== 'string' || !/^change-me/i.test(value),
+      },
+    },
+    {
+      message:
+        'ADMIN_API_KEY must not start with "change-me": that is the placeholder from .env.example, and everyone can read it. ' +
+        `Generate a real key with: node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`,
+    },
+  )
   ADMIN_API_KEY: string;
 
   /** How long the worker waits for a receiver before giving up on an attempt. */
