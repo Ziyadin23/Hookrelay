@@ -77,6 +77,21 @@ describe('Input Postgres cannot store', () => {
         'the key "\\ud83d" of payload contains an unpaired surrogate (U+D83D), which cannot be stored',
       ],
       [
+        'a number too large to represent',
+        '{"price":1e999}',
+        'payload.price is a number too large to represent',
+      ],
+      [
+        'a negative number too large to represent, in an array',
+        '{"items":[1,-1e999]}',
+        'payload.items[1] is a number too large to represent',
+      ],
+      [
+        'a number too large to represent, deep in objects and arrays',
+        '{"a":{"b":[{"c":2e400}]}}',
+        'payload.a.b[0].c is a number too large to represent',
+      ],
+      [
         'a "__proto__" key at the top level',
         '{"__proto__":{"polluted":true},"ok":1}',
         'the key "__proto__" of payload is not allowed',
@@ -133,6 +148,15 @@ describe('Input Postgres cannot store', () => {
       );
       expect(({} as Record<string, unknown>).polluted).toBeUndefined();
       expect(([] as unknown as Record<string, unknown>).deep).toBeUndefined();
+    });
+
+    it('accepts the numbers JSON can hold, however large or small', async () => {
+      const payload =
+        '{"max":1.7976931348623157e308,"min":5e-324,"negativeZero":-0,"long":12345678901234567890,"tiny":1e-999,"list":[0,-1.5e300]}';
+      const res = await postEvent(eventBody(payload)).expect(202);
+      expect(canonicalJson(res.body.payload)).toBe(
+        canonicalJson(JSON.parse(payload)),
+      );
     });
 
     it('accepts text that looks risky but is storable, and returns it unchanged', async () => {

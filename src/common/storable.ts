@@ -14,6 +14,9 @@
  *    no use in a webhook payload anyway, and it is the classic
  *    prototype-pollution key for a receiver that merges the data into an
  *    object.
+ *  - A number that is out of range (`1e999`). JSON.parse reads it as
+ *    Infinity, and JSON.stringify writes Infinity as `null`: the event would be
+ *    stored, signed and delivered with another value than the one sent.
  *
  * We reject such input instead of cleaning it: what the producer sent is what
  * we store, sign and deliver, or it is not accepted at all.
@@ -60,7 +63,8 @@ interface Visit {
  *
  *  - nested more than MAX_JSON_DEPTH levels deep,
  *  - a string or an object key that `describeUnstorableText` refuses,
- *  - an object key named `__proto__`.
+ *  - an object key named `__proto__`,
+ *  - a number that is not finite (`1e999`).
  *
  * `name` is what the value is called in the message (`payload`).
  *
@@ -78,13 +82,8 @@ export function findJsonProblem(
     const visit = pending.pop() as Visit;
     const current = visit.value;
 
-    if (typeof current === 'string') {
-      const found = describeUnstorableText(current);
-      if (found) {
-        return `${pathOf(visit, name)} contains ${found}, which cannot be stored`;
-      }
-      continue;
-    }
+    const leaf = leafProblem(current);
+    if (leaf) return `${pathOf(visit, name)} ${leaf}`;
     if (typeof current !== 'object' || current === null) continue;
 
     if (visit.depth > MAX_JSON_DEPTH) {
@@ -108,8 +107,7 @@ export function findJsonProblem(
     // Pushed backwards, so the first child is the next one visited.
     for (let index = entries.length - 1; index >= 0; index--) {
       const [key, child] = entries[index];
-      // Numbers, booleans and null have nothing to check.
-      if (typeof child === 'string' || (typeof child === 'object' && child)) {
+      if (needsLook(child)) {
         pending.push({
           value: child,
           parent: visit,
@@ -120,6 +118,33 @@ export function findJsonProblem(
     }
   }
   return undefined;
+}
+
+/**
+ * What is wrong with a string or a number, as the rest of a sentence that
+ * starts with where it is ("<path> contains ..."), or undefined if nothing is.
+ */
+function leafProblem(leaf: unknown): string | undefined {
+  if (typeof leaf === 'string') {
+    const found = describeUnstorableText(leaf);
+    return found && `contains ${found}, which cannot be stored`;
+  }
+  if (typeof leaf === 'number' && !Number.isFinite(leaf)) {
+    return 'is a number too large to represent';
+  }
+  return undefined;
+}
+
+/**
+ * Whether a value in a container has to be visited. Booleans, null and
+ * ordinary numbers have nothing to check, and are left out.
+ */
+function needsLook(child: unknown): boolean {
+  return (
+    typeof child === 'string' ||
+    (typeof child === 'object' && child !== null) ||
+    (typeof child === 'number' && !Number.isFinite(child))
+  );
 }
 
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;

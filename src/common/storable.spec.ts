@@ -193,6 +193,46 @@ describe('findJsonProblem', () => {
     });
   });
 
+  describe('a number JSON cannot hold', () => {
+    // JSON.parse reads a literal that is out of range, such as 1e999, as
+    // Infinity, and JSON.stringify writes Infinity as null: the receiver would
+    // get another value than the one that was sent.
+    it.each([
+      ['at the top level', { n: Infinity }, 'payload.n'],
+      ['when it is negative', { n: -Infinity }, 'payload.n'],
+      ['in an array', { list: [1, 2, Infinity] }, 'payload.list[2]'],
+      [
+        'deep in objects and arrays',
+        { a: [{ b: { c: [0, -Infinity] } }] },
+        'payload.a[0].b.c[1]',
+      ],
+    ])('is refused %s', (_label, value, path) => {
+      expect(findJsonProblem(value, 'payload')).toBe(
+        `${path} is a number too large to represent`,
+      );
+    });
+
+    it('is what JSON.parse makes of an out-of-range literal', () => {
+      expect(findJsonProblem(JSON.parse('{"price":1e999}'), 'payload')).toBe(
+        'payload.price is a number too large to represent',
+      );
+    });
+
+    it.each([
+      [0],
+      [-0],
+      [1.5],
+      [-1e300],
+      [Number.MAX_VALUE],
+      [Number.MIN_VALUE],
+      [2 ** 53 + 2],
+      [JSON.parse('12345678901234567890') as number], // loses precision, but is finite
+      [Number('1e-999')],
+    ])('accepts the number %p, which JSON can hold', (n) => {
+      expect(findJsonProblem({ n, list: [n] }, 'payload')).toBeUndefined();
+    });
+  });
+
   describe('text Postgres cannot store', () => {
     it.each([
       ['a string at the top level', 'a\u0000b', 'payload'],

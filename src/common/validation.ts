@@ -18,8 +18,9 @@ export function OptionalNotNull(): PropertyDecorator {
 /**
  * For a free-form JSON object that goes into a `jsonb` column: refuses what
  * cannot be stored as it was sent (a NUL or an unpaired surrogate in any
- * string or key, a `__proto__` key) and a document nested more than
- * MAX_JSON_DEPTH levels deep, and names the place. See `findJsonProblem`. A value that is not an object or an array is
+ * string or key, a `__proto__` key, a number out of range) and a document
+ * nested more than MAX_JSON_DEPTH levels deep, and names the place. See
+ * `findJsonProblem`. A value that is not an object or an array is
  * left to the type decorator next to it (@IsObject()), so it is reported once.
  */
 export function IsStorableJson(options?: ValidationOptions): PropertyDecorator {
