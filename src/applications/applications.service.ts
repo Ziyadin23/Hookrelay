@@ -45,7 +45,7 @@ export class ApplicationsService {
   async list(query: PaginationQueryDto): Promise<Page<ApplicationView>> {
     const rows = await this.prisma.application.findMany({
       select: applicationSelect,
-      ...pageArgs(query),
+      ...pageArgs(query, {}), // every application: this list is admin-only
     });
     return toPage(rows, query.limit);
   }

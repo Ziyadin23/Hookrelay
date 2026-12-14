@@ -72,7 +72,10 @@ function query(params: Record<string, string | undefined>): string {
 }
 
 export const api = {
-  listEndpoints: () => request<Page<Endpoint>>('/v1/endpoints?limit=100'),
+  listEndpoints: (params: { cursor?: string } = {}) =>
+    request<Page<Endpoint>>(
+      `/v1/endpoints${query({ limit: '100', ...params })}`,
+    ),
   getEndpoint: (id: string) => request<Endpoint>(`/v1/endpoints/${id}`),
   listEndpointDeliveries: (
     id: string,

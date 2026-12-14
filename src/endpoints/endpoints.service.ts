@@ -106,9 +106,8 @@ export class EndpointsService {
     query: PaginationQueryDto,
   ): Promise<Page<EndpointView>> {
     const rows = await this.prisma.endpoint.findMany({
-      where: { applicationId },
       select: endpointSelect,
-      ...pageArgs(query),
+      ...pageArgs(query, { applicationId }),
     });
     return toPage(rows, query.limit);
   }
@@ -213,9 +212,8 @@ export class EndpointsService {
   ) {
     await this.get(applicationId, id);
     const rows = await this.prisma.delivery.findMany({
-      where: { endpointId: id, status: query.status },
       select: deliverySelect,
-      ...pageArgs(query),
+      ...pageArgs(query, { endpointId: id, status: query.status }),
     });
     const page = toPage(rows, query.limit);
     return {

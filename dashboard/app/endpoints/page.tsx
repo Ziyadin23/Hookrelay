@@ -4,11 +4,17 @@ import { Badge } from '@/components/Badge';
 import { SubmitButton } from '@/components/SubmitButton';
 import { api } from '@/lib/api';
 import { destination } from '@/lib/format';
+import { nextPageHref } from '@/lib/pager';
 
 export const dynamic = 'force-dynamic';
 
-export default async function EndpointsPage() {
-  const endpoints = await api.listEndpoints();
+export default async function EndpointsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ cursor?: string }>;
+}) {
+  const { cursor } = await searchParams;
+  const endpoints = await api.listEndpoints({ cursor });
 
   return (
     <>
@@ -85,6 +91,14 @@ export default async function EndpointsPage() {
             ))}
           </tbody>
         </table>
+      )}
+
+      {endpoints.nextCursor && (
+        <p className="pager">
+          <Link href={nextPageHref('/endpoints', {}, endpoints.nextCursor)}>
+            Older endpoints →
+          </Link>
+        </p>
       )}
     </>
   );
