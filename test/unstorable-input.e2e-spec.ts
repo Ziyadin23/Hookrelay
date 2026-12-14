@@ -1,5 +1,6 @@
 import { canonicalJson } from './helpers/canonical-json.js';
 import {
+  adminAuth,
   appAuth,
   createApplication,
   createTestApp,
@@ -208,5 +209,139 @@ describe('Input Postgres cannot store', () => {
         ]);
       },
     );
+  });
+
+  describe('free-text fields', () => {
+    const NUL_MESSAGE = (field: string) =>
+      `${field} contains a NUL character (U+0000), which cannot be stored`;
+    const SURROGATE_MESSAGE = (field: string) =>
+      `${field} contains an unpaired surrogate (U+D83D), which cannot be stored`;
+    /** An emoji cut in half, as when text is shortened by code units. */
+    const cutOffEmoji = 'launch 🚀'.slice(0, -1);
+
+    const createEndpoint = (body: Record<string, unknown>) =>
+      ctx
+        .http()
+        .post('/v1/endpoints')
+        .set(auth)
+        .send({ url: 'http://127.0.0.1:4000/hook', ...body });
+
+    describe('an application name', () => {
+      it.each([
+        ['a NUL', 'Acme\u0000Corp', NUL_MESSAGE('name')],
+        ['a cut-off emoji', cutOffEmoji, SURROGATE_MESSAGE('name')],
+      ])('refuses %s with 400 when creating', async (_label, name, message) => {
+        const res = await ctx
+          .http()
+          .post('/v1/applications')
+          .set(adminAuth)
+          .send({ name })
+          .expect(400);
+        expect(res.body.message).toEqual([message]);
+      });
+
+      it.each([
+        ['a NUL', 'Acme\u0000Corp', NUL_MESSAGE('name')],
+        ['a cut-off emoji', cutOffEmoji, SURROGATE_MESSAGE('name')],
+      ])('refuses %s with 400 when renaming', async (_label, name, message) => {
+        const { id } = await createApplication(ctx, 'Before');
+        const res = await ctx
+          .http()
+          .patch(`/v1/applications/${id}`)
+          .set(adminAuth)
+          .send({ name })
+          .expect(400);
+        expect(res.body.message).toEqual([message]);
+        const unchanged = await ctx
+          .http()
+          .get(`/v1/applications/${id}`)
+          .set(adminAuth)
+          .expect(200);
+        expect(unchanged.body.name).toBe('Before');
+      });
+
+      it('takes any storable name, emoji included', async () => {
+        const res = await ctx
+          .http()
+          .post('/v1/applications')
+          .set(adminAuth)
+          .send({ name: 'Ünï 日本 🚀' })
+          .expect(201);
+        expect(res.body.name).toBe('Ünï 日本 🚀');
+      });
+    });
+
+    describe('an endpoint', () => {
+      it.each([
+        ['a NUL', 'for the\u0000billing team', NUL_MESSAGE('description')],
+        ['a cut-off emoji', cutOffEmoji, SURROGATE_MESSAGE('description')],
+      ])(
+        'refuses a description with %s (400)',
+        async (_label, description, message) => {
+          const created = await createEndpoint({ description }).expect(400);
+          expect(created.body.message).toEqual([message]);
+
+          const { id } = (await createEndpoint({}).expect(201)).body;
+          const patched = await ctx
+            .http()
+            .patch(`/v1/endpoints/${id}`)
+            .set(auth)
+            .send({ description })
+            .expect(400);
+          expect(patched.body.message).toEqual([message]);
+          expect(await ctx.prisma.endpoint.count()).toBe(1);
+        },
+      );
+
+      it('refuses a url with a NUL (400), which the URL validator lets through', async () => {
+        const url = 'http://127.0.0.1:4000/hook\u0000x';
+        const created = await createEndpoint({ url }).expect(400);
+        expect(created.body.message).toEqual([NUL_MESSAGE('url')]);
+
+        const { id } = (await createEndpoint({}).expect(201)).body;
+        const patched = await ctx
+          .http()
+          .patch(`/v1/endpoints/${id}`)
+          .set(auth)
+          .send({ url })
+          .expect(400);
+        expect(patched.body.message).toEqual([NUL_MESSAGE('url')]);
+      });
+
+      it('still takes an emoji in a description, and null to clear it', async () => {
+        const { id, description } = (
+          await createEndpoint({ description: 'Alerts 🚀' }).expect(201)
+        ).body;
+        expect(description).toBe('Alerts 🚀');
+        const cleared = await ctx
+          .http()
+          .patch(`/v1/endpoints/${id}`)
+          .set(auth)
+          .send({ description: null })
+          .expect(200);
+        expect(cleared.body.description).toBeNull();
+      });
+
+      it('cannot be given a NUL through the fields that a pattern already pins down', async () => {
+        const botToken = '123456789:AAHkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+        const telegram = (chatId: string, token = botToken) => ({
+          type: 'TELEGRAM',
+          telegram: { botToken: token, chatId },
+        });
+        for (const body of [
+          telegram('-100123\u0000'),
+          telegram('@channel\u0000'),
+          telegram('-100123', `${botToken}\u0000`),
+          { eventTypes: ['order.paid\u0000'] },
+        ]) {
+          await ctx
+            .http()
+            .post('/v1/endpoints')
+            .set(auth)
+            .send(body)
+            .expect(400);
+        }
+      });
+    });
   });
 });

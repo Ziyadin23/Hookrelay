@@ -4,7 +4,7 @@ import {
   ValidationArguments,
   ValidationOptions,
 } from 'class-validator';
-import { findJsonProblem } from './storable.js';
+import { describeUnstorableText, findJsonProblem } from './storable.js';
 
 /**
  * For PATCH bodies: the field may be omitted, but if present it is validated,
@@ -36,6 +36,29 @@ export function IsStorableJson(options?: ValidationOptions): PropertyDecorator {
           problemWith(value, args?.property ?? 'value') === undefined,
         defaultMessage: (args?: ValidationArguments) =>
           problemWith(args?.value, args?.property ?? 'value') ?? '',
+      },
+    },
+    options,
+  );
+}
+
+/**
+ * For a string that goes into a Postgres `text` column and is not already
+ * pinned down by a pattern: refuses a NUL, which the database rejects (the
+ * request would answer 500), and an unpaired surrogate, which it would turn
+ * into U+FFFD without a word. Anything else is left to the other decorators,
+ * so it is reported once. See `describeUnstorableText`.
+ */
+export function IsStorableText(options?: ValidationOptions): PropertyDecorator {
+  const problemWith = (value: unknown) =>
+    typeof value === 'string' ? describeUnstorableText(value) : undefined;
+  return ValidateBy(
+    {
+      name: 'isStorableText',
+      validator: {
+        validate: (value: unknown) => problemWith(value) === undefined,
+        defaultMessage: (args?: ValidationArguments) =>
+          `${args?.property ?? 'value'} contains ${problemWith(args?.value)}, which cannot be stored`,
       },
     },
     options,
