@@ -8,7 +8,9 @@ export class CreateEventDto {
   })
   eventType: string;
 
-  /** Any JSON object. Delivered to receivers as `data`. */
+  /** Any JSON object. Delivered to receivers as `data`, exactly as sent. */
+  // Validated by EventBodyPipe, not by the global ValidationPipe, which would
+  // drop keys from it. class-validator only checks the decorators below.
   @IsObject()
   payload: Record<string, unknown>;
 }

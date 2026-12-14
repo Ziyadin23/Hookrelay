@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  Body,
   Controller,
   Get,
   Headers,
@@ -14,6 +13,7 @@ import {
 import {
   ApiAcceptedResponse,
   ApiBearerAuth,
+  ApiBody,
   ApiHeader,
   ApiOkResponse,
   ApiTags,
@@ -25,6 +25,7 @@ import type { AuthenticatedApplication } from '../auth/authenticated-request.js'
 import { CurrentApplication } from '../auth/current-application.decorator.js';
 import { IngestRateLimitGuard } from '../rate-limit/ingest-rate-limit.guard.js';
 import { CreateEventDto, ListEventsQueryDto } from './dto/event.dto.js';
+import { EventBody } from './event-body.js';
 import { EventsService } from './events.service.js';
 
 const MAX_IDEMPOTENCY_KEY_LENGTH = 255;
@@ -46,6 +47,8 @@ export class EventsController {
    */
   @Post()
   @UseGuards(IngestRateLimitGuard) // after the class-level ApiKeyGuard
+  // The body is read by @EventBody(), which the OpenAPI generator can't see.
+  @ApiBody({ type: CreateEventDto })
   // Swagger documents a default 201 only while a route has no response decorator
   // at all, and this route never answers 201: so the real ones are listed.
   @ApiAcceptedResponse({
@@ -79,7 +82,7 @@ export class EventsController {
   })
   async create(
     @CurrentApplication() app: AuthenticatedApplication,
-    @Body() dto: CreateEventDto,
+    @EventBody() dto: CreateEventDto,
     @Headers('idempotency-key') idempotencyKey: string | undefined,
     @Res({ passthrough: true }) res: Response,
   ) {
