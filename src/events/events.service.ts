@@ -286,9 +286,8 @@ export class EventsService {
     Page<EventView & { deliveryCounts: Record<DeliveryStatus, number> }>
   > {
     const rows = await this.prisma.event.findMany({
-      where: { applicationId, eventType: query.eventType },
       select: { ...eventSelect, deliveries: { select: { status: true } } },
-      ...pageArgs(query),
+      ...pageArgs(query, { applicationId, eventType: query.eventType }),
     });
     const page = toPage(rows, query.limit);
     return {
