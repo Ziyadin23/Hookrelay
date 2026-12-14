@@ -10,6 +10,11 @@ import { createHash } from 'node:crypto';
  * would not match one of the same request. Keys are sorted instead, so
  * `{a:1,b:2}` and `{b:2,a:1}` are the same request. Array order is kept, since
  * it is meaningful.
+ *
+ * It recurses, so the payload must already have passed `findJsonProblem`
+ * (at most MAX_JSON_DEPTH levels deep): a payload thousands of levels deep
+ * would overflow the stack here. EventBodyPipe sees to that, before anything
+ * else touches the payload.
  */
 export function requestFingerprint(
   eventType: string,

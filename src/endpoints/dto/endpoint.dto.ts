@@ -19,6 +19,7 @@ import {
 import { PaginationQueryDto } from '../../common/pagination.js';
 import {
   EVENT_TYPE_PATTERN,
+  IsStorableText,
   OptionalNotNull,
 } from '../../common/validation.js';
 import { DeliveryStatus, EndpointType } from '../../generated/prisma/enums.js';
@@ -62,6 +63,7 @@ export class CreateEndpointDto {
   @ValidateIf((dto: CreateEndpointDto) => !isTelegram(dto))
   @IsUrl(URL_OPTIONS)
   @MaxLength(2048)
+  @IsStorableText() // IsUrl accepts a NUL
   url?: string;
 
   /** Required for TELEGRAM endpoints. */
@@ -74,6 +76,7 @@ export class CreateEndpointDto {
   @IsOptional()
   @IsString()
   @MaxLength(500)
+  @IsStorableText()
   description?: string;
 
   /** Omit or send [] to receive every event type. */
@@ -99,6 +102,7 @@ export class UpdateEndpointDto {
   @OptionalNotNull()
   @IsUrl(URL_OPTIONS)
   @MaxLength(2048)
+  @IsStorableText()
   url?: string;
 
   /** TELEGRAM endpoints only: replaces token and chat ID together. */
@@ -111,6 +115,7 @@ export class UpdateEndpointDto {
   @IsOptional()
   @IsString()
   @MaxLength(500)
+  @IsStorableText()
   description?: string | null;
 
   @OptionalNotNull()

@@ -30,3 +30,38 @@ export function isForeignKeyViolation(
   )?.cause;
   return cause?.constraint?.index === constraint;
 }
+
+/** The part of a Prisma error that `postgresSqlState` reads. */
+interface DriverErrorShape {
+  meta?: { driverAdapterError?: { cause?: { originalCode?: unknown } } };
+}
+
+/**
+ * The SQLSTATE of the Postgres error behind a Prisma error (`22P05`), or
+ * undefined if there is none: an error Prisma raises itself, like its
+ * client-side transaction timeout (P2028), has no database error behind it.
+ *
+ * With Prisma 7 and @prisma/adapter-pg the SQLSTATE is always at
+ * `meta.driverAdapterError.cause.originalCode`, whatever Prisma calls the
+ * error: P2039 for a query, P2010 for a raw query, P2007 for a value the
+ * adapter has a kind of its own for (an unpaired surrogate in jsonb). So
+ * Prisma's own code says nothing; see delivery/db-timeout.ts, which reads it
+ * the same way. Only properties are read, no `instanceof`, since an error can
+ * come from another realm (inside Jest's sandbox, say).
+ */
+export function postgresSqlState(error: unknown): string | undefined {
+  const sqlState = (error as DriverErrorShape | null | undefined)?.meta
+    ?.driverAdapterError?.cause?.originalCode;
+  return typeof sqlState === 'string' ? sqlState : undefined;
+}
+
+/**
+ * True for a Postgres "data exception" (SQLSTATE class 22): the database
+ * refused a value it was given, e.g. a NUL in text (22021) or jsonb (22P05),
+ * an unpaired surrogate in jsonb (22P02), a number out of range (22003) or a
+ * string too long (22001). Input is the cause, not the server.
+ */
+export function isDataException(error: unknown): boolean {
+  const sqlState = postgresSqlState(error);
+  return sqlState !== undefined && /^22[0-9A-Z]{3}$/.test(sqlState);
+}

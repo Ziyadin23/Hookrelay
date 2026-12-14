@@ -13,11 +13,15 @@ import {
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { AdminGuard } from '../auth/admin.guard.js';
 import { PaginationQueryDto } from '../common/pagination.js';
+import { ResourceIdPipe } from '../common/resource-id.pipe.js';
 import { ApplicationsService } from './applications.service.js';
 import {
   CreateApplicationDto,
   UpdateApplicationDto,
 } from './dto/application.dto.js';
+
+/** A malformed ID in the path is a 404, like an unknown one. */
+const applicationIdPipe = new ResourceIdPipe('Application');
 
 /** Tenant management. Admin-only: an app's own key can't create the app. */
 @ApiTags('applications')
@@ -38,24 +42,27 @@ export class ApplicationsController {
   }
 
   @Get(':id')
-  get(@Param('id') id: string) {
+  get(@Param('id', applicationIdPipe) id: string) {
     return this.applications.get(id);
   }
 
   @Patch(':id')
-  update(@Param('id') id: string, @Body() dto: UpdateApplicationDto) {
+  update(
+    @Param('id', applicationIdPipe) id: string,
+    @Body() dto: UpdateApplicationDto,
+  ) {
     return this.applications.update(id, dto);
   }
 
   @Post(':id/rotate-key')
   @HttpCode(200)
-  rotateKey(@Param('id') id: string) {
+  rotateKey(@Param('id', applicationIdPipe) id: string) {
     return this.applications.rotateKey(id);
   }
 
   @Delete(':id')
   @HttpCode(204)
-  async remove(@Param('id') id: string): Promise<void> {
+  async remove(@Param('id', applicationIdPipe) id: string): Promise<void> {
     await this.applications.remove(id);
   }
 }
