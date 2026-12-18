@@ -150,5 +150,3 @@ plain version is fine.
 
 `test/list-indexes.e2e-spec.ts` checks `pg_indexes` for the three index names and their
 column order, so a schema clean-up can't drop them quietly.
-</parameter>
-</invoke>
