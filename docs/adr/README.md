@@ -12,3 +12,6 @@ what it costs.
 | [0005](0005-one-job-per-attempt.md) | One job per attempt, scheduled by our code |
 | [0006](0006-api-key-hashing.md) | API keys hashed with SHA-256, not bcrypt |
 | [0007](0007-cursor-pagination.md) | Cursor pagination |
+| [0008](0008-endpoint-concurrency-leases.md) | Limit in-flight attempts per endpoint with leases in Redis |
+| [0009](0009-ssrf-dns-pinning.md) | Connect to the address the SSRF guard checked (DNS pinning) |
+| [0010](0010-ingest-rate-limit-fail-open.md) | The ingestion rate limit fails open |
