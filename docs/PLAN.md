@@ -283,7 +283,7 @@ JSON, and authenticate with `Authorization: Bearer <key>`.
 | GET | `/v1/endpoints/:id/deliveries` | app | `?status=FAILED` = this endpoint's dead-letter view *(addition, Phase 3)* |
 | PATCH | `/v1/endpoints/:id` | app | url, description, eventTypes, enabled, rateLimitPerSecond. Re-enabling clears `disabledReason` and resets the failure counter |
 | DELETE | `/v1/endpoints/:id` | app | |
-| POST | `/v1/events` | app | `Idempotency-Key` header. `202` new, `200` + `Idempotent-Replayed: true` repeat |
+| POST | `/v1/events` | app | `Idempotency-Key` header. `202` new, `200` + `Idempotent-Replayed: true` repeat, `429` + `Retry-After` over the application's ingestion limit *(addition, hardening)* |
 | GET | `/v1/events` | app | Paginated, `?eventType=` filter |
 | GET | `/v1/events/:id` | app | Event plus per-endpoint delivery status |
 | GET | `/v1/events/:id/attempts` | app | Full attempt history (for the dashboard) |
@@ -300,14 +300,33 @@ keys (`hr_<base64url 32 bytes>`) for everything else. *(Open question 2.)*
 Another tenant's resource returns **404, not 403**, so callers can't even find out
 that it exists.
 
-**Pagination is cursor-based:** `?limit=50&cursor=<id>` returns
+*Added in hardening (#42):* an ID in the path that can't be one of ours (anything
+but 1 to 64 letters, digits, `_` and `-`) is a 404 too, without asking the
+database. Asking it was worse than useless: an ID with a NUL in it makes Postgres
+fail, and that used to answer 500.
+
+**Pagination is cursor-based:** `?limit=50&cursor=<nextCursor>` returns
 `{ data, nextCursor }`, ordered by `createdAt desc, id desc`. Offset pagination
 (`?page=3`) gets slower as the table grows, and it skips or repeats rows when new
 events arrive between page loads. Events are an append-heavy table, which is
 exactly where offset pagination breaks.
 
+*Changed in hardening (#45):* the cursor was first the `id` of the last row, and
+it is now an opaque position, the `(createdAt, id)` of the last row. With a row
+id, a cursor whose row had been deleted found no position, and the list ended
+early while rows remained. A position doesn't need its row. A malformed cursor is
+a 400. See [ADR 0007](adr/0007-cursor-pagination.md).
+
 **Event validation:** `eventType` matches `^[a-zA-Z0-9_.-]{1,100}$`, the payload is
 any JSON object, and the request body is capped at 256 KB.
+
+*Added in hardening (#41, #42):* the payload is kept exactly as sent. It is read
+by `@EventBody()` and not by the global `ValidationPipe`, which treats the body as
+a graph of DTOs and drops keys such as `constructor`. Input Postgres can't store
+is refused with a 400 that says where, not cleaned up: nesting deeper than 64
+levels, a NUL or an unpaired surrogate in a string or key, a `__proto__` key, a
+number out of range such as `1e999`. A 5xx would make a producer retry the same
+event for ever.
 
 ---
 
@@ -315,7 +334,8 @@ any JSON object, and the request body is capped at 256 KB.
 
 ### 5.1 Ingestion: `POST /v1/events`
 
-1. Auth → validate.
+1. Auth → take a token from the application's ingestion bucket (`429` over the
+   limit, see below) → validate.
 2. **In one DB transaction:** insert the `Event` and a `Delivery` row for every
    enabled endpoint of this app that subscribes to the type
    (`eventTypes` is empty or contains it).
@@ -333,6 +353,24 @@ Fan-out happens in the API transaction, not in a separate "fan-out job", because
 it's just a few inserts, and doing it atomically with the event means there's never
 an event without its deliveries.
 
+*Added in hardening (#38):* **an ingestion rate limit per application.** One
+application with a runaway retry loop could use up all of the API's capacity. A
+token bucket per application (Redis, one Lua script, the same shape as §5.6)
+allows `INGEST_RATE_LIMIT_PER_SECOND` events a second (default 100, also the burst
+size, `0` = off). Over it, the API answers `429` with `Retry-After`. Unlike the
+delivery bucket it never goes into debt, because an HTTP request can't wait for a
+reserved slot. It **fails open**: if Redis errors or takes more than 100 ms, the
+event is accepted, because ingestion has to work without Redis (the paragraph
+above). See [ADR 0010](adr/0010-ingest-rate-limit-fail-open.md).
+
+*Added in hardening (#43, #55):* **deletes during ingestion.** An endpoint can be
+deleted between the transaction's read of the endpoints and its insert of their
+deliveries. The insert then fails on the foreign key, so the transaction runs once
+more (the deleted endpoint is gone from the new read). The alternative,
+`SELECT … FOR SHARE` on the endpoint rows, writes to every endpoint row on every
+event: the hot row the load test found. If the whole application was deleted in
+the meantime, the answer is 401, like an unknown key.
+
 ### 5.2 Worker: one BullMQ job = one attempt
 
 Queue `deliveries`, job ID `${deliveryId}_${attemptNumber}`. BullMQ ignores a job
@@ -344,8 +382,11 @@ process({ deliveryId, attemptNumber }):
   if delivery.status != PENDING or delivery.attemptCount != attemptNumber - 1:
       return                                    # stale/duplicate job → no-op
   if endpoint disabled: mark FAILED ("endpoint disabled"); return
-  if rate limiter has no token: move job to delayed (+wait); stop  # not an attempt
+  take an endpoint slot (a Redis lease, at most ENDPOINT_MAX_CONCURRENCY at once):
+      none free: move job to delayed (random T/4 .. T); stop       # not an attempt
+  if rate limiter has no token: give slot back; move job to delayed (+wait); stop  # not an attempt
   result = send signed request (10s timeout)
+  give the slot back                            # before recording, not after
   outcome = classify(result)
   ONE TRANSACTION:
       insert DeliveryAttempt(deliveryId, attemptNumber, ...)   # unique constraint
@@ -365,12 +406,31 @@ process({ deliveryId, attemptNumber }):
 | After the HTTP call, before the DB commit | Job reruns and **sends again** | Receiver may get a duplicate (that's at-least-once). Attempt recorded once |
 | After the DB commit, before enqueuing the retry | No job exists, but the DB says PENDING with `nextAttemptAt` in the past | Reconciler re-enqueues |
 | Two workers somehow run the same attempt | The second commit hits the unique constraint / optimistic lock and rolls back | Recorded once |
+| While holding an endpoint's slot *(added in hardening)* | The slot is a lease that expires on its own, `DELIVERY_TIMEOUT_MS` + 5s after it was taken | The endpoint is short of a slot for at most that long |
 
 This table is also the answer to **"why not exactly-once?"** There's always a gap
 between "receiver processed it" and "we know it did". If we crash in that gap, we
 must either resend (risking a duplicate) or not (risking a loss). We pick the
 duplicate, and receivers deduplicate on `webhook-id`, which is the event ID and
 stays the same across retries.
+
+*Added in hardening (#44):* the **slot comes before the rate-limit token**, and it
+is **given back as soon as the send is over, before the attempt is recorded**. (`T`
+above is `DELIVERY_TIMEOUT_MS`.)
+
+- With the slot first, a job that finds the endpoint full has spent nothing, so
+  being put back again and again costs the rate limiter nothing. With the token
+  first, the job would spend one on a send that doesn't happen.
+- A job told to wait for a token gives its slot back first, so nobody sleeps on a
+  slot. When it wakes it asks for a slot again, and it keeps its reserved token
+  (`rateLimitReserved`): it takes a slot but no second token.
+- Releasing before recording means a slow database can't hold up the endpoint's
+  next attempt.
+- If Redis fails while taking the slot, the job fails and BullMQ retries it, like
+  a failing token bucket. If giving the slot back fails, it is only logged: the
+  lease expires by itself.
+
+See §5.9 for the lease itself and [ADR 0008](adr/0008-endpoint-concurrency-leases.md).
 
 ### 5.3 Response classification
 
@@ -381,8 +441,15 @@ stays the same across retries.
 | other 4xx | PERMANENT (the receiver rejected it, and retrying won't help) |
 | 3xx | PERMANENT, redirects not followed *(open question 4)* |
 
-We use Node 22's built-in `fetch` with `AbortSignal.timeout(10_000)` and
-`redirect: 'manual'`, so no HTTP library is needed.
+We use `fetch` with `AbortSignal.timeout(10_000)` and `redirect: 'manual'`.
+
+*Changed in hardening (#37):* Phase 0 used Node 22's built-in `fetch`, "so no HTTP
+library is needed". But a built-in `fetch` connection can't be told how to resolve
+the host name, and the SSRF guard needs exactly that (§10). Requests now go through
+`fetch` and an `Agent` from `undici`, the library Node's `fetch` is built on. The
+`Agent`'s `connect.lookup` resolves the name once and refuses private addresses, so
+the connection goes only to addresses that were checked. undici 8 needs Node 22.19
+or newer, so `engines` says so. See [ADR 0009](adr/0009-ssrf-dns-pinning.md).
 
 ### 5.4 Retry schedule with full jitter
 
@@ -413,6 +480,12 @@ the oldest 500 rows every tick let such a backlog hide the deliveries that reall
 lost their job. Now the reconciler asks BullMQ whether each job exists, re-adds only
 the missing ones, and pages through the overdue rows with a `(next_attempt_at, id)`
 cursor. One tick reads at most 20 batches, and the next tick continues from there.
+
+*Changed in hardening (#40):* the job scheduler itself lives only in Redis, so a
+Redis wipe took the reconciler with it, at the moment it was needed most. Every
+worker now creates the reconcile and cleanup schedulers at startup and checks again
+every 60s (`JobSchedulerKeeper`), re-creating one that went missing and logging a
+warning. A scheduler that exists is left alone.
 
 ### 5.6 Per-endpoint rate limiting: Redis token bucket
 
@@ -455,6 +528,32 @@ When a delivery ends as FAILED, we atomically increment
 SUCCEEDED delivery resets the counter to 0. This counts failed *events*
 (deliveries), not individual attempts, as the spec says.
 
+### 5.9 Per-endpoint concurrency limit: leases in Redis
+
+*Added in hardening (#44).* All deliveries share one queue, and a job holds a worker
+slot until the receiver answers or the 10s timeout runs out. A receiver that accepts
+connections and never answers holds a slot for the whole timeout on every attempt, so
+a burst of events for it makes every other application's deliveries wait behind it.
+In the end-to-end test (5 worker slots, a 2s timeout, 12 events for a hung receiver), an event
+for a healthy receiver took 3,955 ms. With the limit it takes about 40 ms.
+
+`ENDPOINT_MAX_CONCURRENCY` (default 5) caps how many attempts to one endpoint are in
+flight at once, counted across every worker. The slots are **leases** in a Redis
+sorted set, `hookrelay:inflight:{endpointId}`: each member is a unique token, and its
+score is the time the lease expires, by Redis's clock. One Lua script drops the
+expired leases, refuses if the limit is reached, and otherwise adds one (one script
+for the same reason as §5.6: two workers must not both take the last slot). Giving a
+slot back is a single `ZREM`. A lease lasts the delivery timeout plus 5s, so a worker
+that crashes mid-send costs the endpoint a slot for a while, but never for good, as a
+plain `INCR` / `DECR` counter would.
+
+A job that finds its endpoint full isn't failed and uses no attempt. It is moved to
+delayed, like the rate-limit wait, for a random time between a quarter of the timeout
+and the whole timeout, and then looks again. The price: waiting jobs poll, an
+endpoint's throughput is about the limit divided by its response time, and waiting
+jobs get slots in no particular order. See
+[ADR 0008](adr/0008-endpoint-concurrency-leases.md).
+
 ---
 
 ## 6. Configuration (`.env.example`)
@@ -464,7 +563,7 @@ NODE_ENV=development
 PORT=3000
 DATABASE_URL=postgresql://hookrelay:hookrelay@localhost:5432/hookrelay
 REDIS_URL=redis://localhost:6379
-ADMIN_API_KEY=change-me-to-a-long-random-string
+ADMIN_API_KEY=change-me-to-a-long-random-string-at-least-32-chars   # a placeholder: startup refuses it
 RETRY_SCHEDULE=5s,5m,30m,2h,5h,10h
 DELIVERY_TIMEOUT_MS=10000
 ENDPOINT_DISABLE_THRESHOLD=5
@@ -475,6 +574,15 @@ LOG_LEVEL=info
 These are validated at boot with `class-validator`, the same library Nest already
 uses for request DTOs, so we have one validation library rather than two. A bad
 value crashes startup with a clear message instead of failing later.
+
+*Changed in hardening (#47):* the placeholder key in `.env.example` is long enough to
+pass the length check, so `cp .env.example .env` followed by a forgotten edit used to
+run with an admin key that anyone can read in the repository. Startup now refuses a
+key that starts with `change-me`.
+
+This is the Phase 0 list. Later phases added `ALLOW_PRIVATE_URLS`,
+`EVENT_RETENTION_DAYS`, `INGEST_RATE_LIMIT_PER_SECOND` and `ENDPOINT_MAX_CONCURRENCY`;
+`.env.example` is the current list.
 
 ---
 
@@ -488,7 +596,7 @@ value crashes startup with a clear message instead of failing later.
 | Queue | BullMQ 6 + `@nestjs/bullmq` | Per spec; delayed jobs, stalled-job recovery, job schedulers |
 | Validation | class-validator / class-transformer | Nest default |
 | Health | Hand-written controller (~40 lines) | Terminus 12 changed its API and would only replace about 40 lines |
-| HTTP out | Node built-in `fetch` | No dependency needed |
+| HTTP out | `fetch` + `Agent` from `undici` | The built-in `fetch` can't be told how to resolve a host name, and the SSRF guard needs that (§5.3). Phase 0 used the built-in one, with no dependency |
 | Tests | Jest + Supertest | Per spec |
 | Lint/format | oxlint (type-aware) + Prettier | Nest 12's default (it replaced ESLint) |
 | Logging | `nestjs-pino` (Phase 4) | Structured JSON, request IDs |
@@ -534,8 +642,9 @@ Changes made during Phase 2:
 13. **Phase 2 doesn't retry yet:** the first failed attempt ends the delivery as
     FAILED. Outcomes are already classified as RETRYABLE or PERMANENT, so Phase 3
     only has to act on them.
-14. **Node's `fetch` refuses "bad ports"** (1, 25, ...) by itself: a small extra SSRF
-    protection that comes free.
+14. **`fetch` refuses "bad ports"** (1, 25, ...) by itself: a small extra SSRF
+    protection that comes free. (Still true since #37: undici's `fetch`, which sends
+    our requests now, has the same list.)
 
 Changes made during Phase 3:
 
@@ -576,22 +685,68 @@ Changes made during Phase 6:
     to measure scaling on one machine; production scales with containers.
 25. **Fixed during load testing:** the endpoint failure-streak reset is now
     conditional (see LOAD_TEST.md).
-26. **The Phase 4 retention job was built late** (issue #10): hourly `cleanup` job on the `maintenance` queue, `EVENT_RETENTION_DAYS`, batched deletes, events with a PENDING delivery are kept.
+26. **The Phase 4 retention job was built late** (issue #10): hourly `cleanup` job
+    (first on the `maintenance` queue, and since #25 on its own `retention` queue,
+    see 27), `EVENT_RETENTION_DAYS`, batched deletes, events with a PENDING delivery
+    are kept.
+
+Changes made during hardening (after Phase 6):
+
+27. **The retention purge has its own `retention` queue** (#25). The maintenance
+    worker runs one job at a time, so a long purge delayed every reconcile tick
+    behind it.
+28. **The API's Redis connections have no offline queue** (#26, #38), set with
+    `enableOfflineQueue: false`. A command sent while Redis is down is rejected at
+    once, instead of waiting in memory for minutes and being sent as a burst later.
+    The worker keeps the default: its token bucket needs an answer.
+29. **Postgres enforces the purge's limits** (#32, #36). Batches of 100 events;
+    `FOR UPDATE SKIP LOCKED`, so an event that is locked at that moment (a replay
+    being inserted) is skipped until the next run; `SET LOCAL lock_timeout` (1s) and
+    `statement_timeout` (15s), because Prisma's transaction timeout is only a
+    client-side timer and leaves the locks held. A batch that times out is retried
+    at half the size.
+30. **HTTP out uses `undici`** (#37, §5.3, [ADR 0009](adr/0009-ssrf-dns-pinning.md)).
+    The SSRF guard moved into the connection, so DNS rebinding no longer works.
+    Node 22.19 or newer.
+31. **An ingestion rate limit per application** (#38, §5.1,
+    [ADR 0010](adr/0010-ingest-rate-limit-fail-open.md)). It fails open.
+32. **A concurrency limit per endpoint** (#44, §5.9,
+    [ADR 0008](adr/0008-endpoint-concurrency-leases.md)).
+33. **The reconcile and cleanup schedulers re-create themselves** after Redis loses
+    its data (#40, §5.5).
+34. **The cursor is an opaque keyset position** (#45, §4,
+    [ADR 0007](adr/0007-cursor-pagination.md)).
+35. **Payloads are kept as sent, and input that can't be stored is refused**
+    (#41, #42, §4). A path ID that can't be ours is a 404. A Postgres data exception
+    (SQLSTATE class 22) that gets past validation answers 400, not 500.
+36. **Deletes while a request runs** (#43, #55, #58, §5.1). Ingestion and the replay
+    of failed endpoints retry once when an endpoint is deleted in between. A replay
+    to one endpoint that was just deleted answers 404, and a deleted application
+    answers 401. A replay no longer lists a just-deleted endpoint as disabled.
+37. **Startup checks** (#47): a placeholder admin key is refused, and a warning is
+    logged when `ALLOW_PRIVATE_URLS=true` runs with `NODE_ENV=production`.
+38. **Indexes for the list filters** (#57), measured first:
+    [perf/list-filter-indexes.md](perf/list-filter-indexes.md).
 
 ## 9. Known limitations (to go in the README)
 
 - Signing secrets aren't encrypted at rest.
-- No per-application rate limit on ingestion.
 - Telegram bot tokens are stored unencrypted, like endpoint secrets.
 - The dashboard has no login: anyone who can reach it acts as its application.
   Run it on a private network or behind your own auth proxy.
-- SSRF: the guard checks DNS on save and before each send, but `fetch` resolves
-  the name again when it connects, so DNS rebinding could get past it. Closing
-  this needs pinning the connection to the checked IP.
 - Two replay requests for the same event at the same moment can both create a
   delivery (one extra, deduplicated by receivers via `webhook-id`).
 - Ordering isn't guaranteed: retries mean event 2 can arrive before event 1. That's
   normal for webhook systems, and receivers should use the payload timestamp.
+- Integers beyond 2^53 lose precision. The body is read with `JSON.parse`, which
+  rounds them to the nearest number a JavaScript double can hold, before we store
+  anything.
+- An endpoint's throughput is capped at about `ENDPOINT_MAX_CONCURRENCY` divided by
+  its response time (§5.9). The setting is global, and jobs waiting for a slot poll,
+  in no particular order.
+
+*Closed since this list was first written:* DNS rebinding (#37, §5.3) and the
+missing per-application ingestion limit (#38, §5.1).
 
 ## 10. Resolved questions and additions
 
@@ -610,6 +765,8 @@ Additions beyond the spec, each small and useful in an interview or demo:
 | 3 | `GET /v1/endpoints/:id/deliveries?status=FAILED` | A dead-letter view per endpoint, which the dashboard also needs |
 | 3 | SSRF guard: reject endpoint URLs that resolve to private/loopback/link-local IPs, checked again at send time; `ALLOW_PRIVATE_URLS=true` in dev/test | Without it, anyone with an API key can make our server call `169.254.169.254` (cloud metadata) or internal services |
 | 4 | Retention job: delete events older than `EVENT_RETENTION_DAYS` (default 30) | Otherwise the tables grow forever |
+| Hardening | Per-application ingestion limit: `429` + `Retry-After` over `INGEST_RATE_LIMIT_PER_SECOND` (default 100) | One application's retry loop can't use up the API's capacity for everyone else |
+| Hardening | Per-endpoint concurrency limit: `ENDPOINT_MAX_CONCURRENCY` (default 5) | One application's hung receiver can't fill every worker slot and delay everyone else |
 
 Secret rotation adds two nullable columns to `Endpoint` (`previousSecret`,
 `previousSecretExpiresAt`) in Phase 3's migration.

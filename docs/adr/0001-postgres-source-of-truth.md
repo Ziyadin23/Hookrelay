@@ -18,6 +18,8 @@ overdue. Finished jobs are deleted from Redis right away.
 
 ## Consequences
 - Wiping Redis loses nothing: the reconciler rebuilds the queue from Postgres.
+  The reconciler's own schedule lives only in Redis too, so every worker checks
+  for it once a minute and re-creates it if it is gone (`JobSchedulerKeeper`).
 - The worker must check Postgres before acting, because a job may be stale or
   duplicated.
 - A lost enqueue delays a delivery by up to about 90s instead of losing it.
