@@ -23,6 +23,8 @@ model Application {
   endpoints Endpoint[]
   events    Event[]
 
+  /// The admin list is newest first; this lets it read one page instead of sorting every application.
+  @@index([createdAt, id], map: "applications_created_at_id_idx")
   @@map("applications")
 }
 
@@ -87,6 +89,8 @@ model Event {
   @@index([applicationId, createdAt])
   /// The retention job filters on created_at alone, which the index above can't serve.
   @@index([createdAt])
+  /// `?eventType=` on the list: equality columns first, then the order the page is read in.
+  @@index([applicationId, eventType, createdAt, id], map: "events_application_id_event_type_created_at_id_idx")
   @@map("events")
 }
 
@@ -119,6 +123,8 @@ model Delivery {
   @@index([status, nextAttemptAt])
   @@index([eventId])
   @@index([endpointId, createdAt])
+  /// `?status=` on an endpoint's deliveries, same shape as the events index above.
+  @@index([endpointId, status, createdAt, id], map: "deliveries_endpoint_id_status_created_at_id_idx")
   @@map("deliveries")
 }
 
