@@ -5,7 +5,12 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { bearerToken, hashApiKey, looksLikeApiKey } from './api-key.js';
+import {
+  bearerToken,
+  hashApiKey,
+  INVALID_API_KEY_MESSAGE,
+  looksLikeApiKey,
+} from './api-key.js';
 import type { AuthenticatedRequest } from './authenticated-request.js';
 
 /**
@@ -28,7 +33,7 @@ export class ApiKeyGuard implements CanActivate {
       select: { id: true, name: true },
     });
     if (!application) {
-      throw new UnauthorizedException('Invalid API key');
+      throw new UnauthorizedException(INVALID_API_KEY_MESSAGE);
     }
 
     request.application = application;

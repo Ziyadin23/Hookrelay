@@ -3,8 +3,10 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  UnauthorizedException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { INVALID_API_KEY_MESSAGE } from '../auth/api-key.js';
 import { Page, pageArgs, toPage } from '../common/pagination.js';
 import {
   isForeignKeyViolation,
@@ -24,6 +26,9 @@ const ENQUEUE_DEADLINE_MS = 1000;
 
 /** The foreign key from a delivery to its endpoint (violated if the endpoint is gone). */
 const DELIVERY_ENDPOINT_FKEY = 'deliveries_endpoint_id_fkey';
+
+/** The foreign key from an event to its application (violated if the application is gone). */
+const EVENT_APPLICATION_FKEY = 'events_application_id_fkey';
 
 const eventSelect = {
   id: true,
@@ -99,6 +104,12 @@ export class EventsService {
           idempotencyKey,
         );
         if (winner) return this.replay(winner, fingerprint);
+      }
+      // The application was deleted after the API-key guard found it: its key
+      // is unknown now, so answer as the guard would have.
+      if (isForeignKeyViolation(error, EVENT_APPLICATION_FKEY)) {
+        this.logger.log({ applicationId }, 'application deleted during ingest');
+        throw new UnauthorizedException(INVALID_API_KEY_MESSAGE);
       }
       throw error;
     }
