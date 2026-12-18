@@ -16,6 +16,14 @@ matter less than the shape: where the bottleneck is and what moved it.
 `LOG_LEVEL=warn` turns off per-request access logs, so the measurement isn't
 dominated by writing log lines to a file.
 
+`ALLOW_PRIVATE_URLS=true` (see "Reproduce") lets the endpoint point at the sink on
+`localhost`. Together with `NODE_ENV=production` it makes every API and worker
+process log a warning at startup that SSRF protection is off. That is expected
+here, because the sink is a private address. Neither the warning nor the guarded
+connection of [ADR 0009](adr/0009-ssrf-dns-pinning.md) existed when these numbers
+were taken, and with this setting the guarded connection isn't used. Don't copy
+the setting to a real deployment.
+
 `INGEST_RATE_LIMIT_PER_SECOND=0` turns off the per-application ingestion limit
 (100 events/s by default; it didn't exist when these numbers were taken). The
 test sends as one application, so with the limit on it would measure the
