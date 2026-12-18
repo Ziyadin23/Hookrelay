@@ -2,6 +2,9 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 const API_KEY_PREFIX = 'hr_';
 
+/** What a request is told when its key matches no application. */
+export const INVALID_API_KEY_MESSAGE = 'Invalid API key';
+
 export interface GeneratedApiKey {
   /** Shown to the user exactly once. Never stored. */
   key: string;
