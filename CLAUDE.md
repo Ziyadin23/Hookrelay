@@ -10,9 +10,9 @@ SWE student who must be able to explain every design decision in interviews.
 - Build in phases (see `docs/PLAN.md`) and **stop after each phase for review**.
 - Simple, readable code over clever code. Don't over-engineer.
 - If something is ambiguous, ask. If you deviate from the spec, say so and why.
-- Don't substitute anything in the tech stack without asking: Node 22, TypeScript
-  strict, NestJS, PostgreSQL + Prisma, Redis + BullMQ, Jest + Supertest, Docker
-  Compose, GitHub Actions, Next.js (dashboard only).
+- Don't substitute anything in the tech stack without asking: Node 22 (>= 22.19,
+  see `engines`), TypeScript strict, NestJS, PostgreSQL + Prisma, Redis + BullMQ,
+  Jest + Supertest, Docker Compose, GitHub Actions, Next.js (dashboard only).
 - Keep `docs/PROGRESS.md` current: done, next, open questions.
 
 ## Commits
@@ -44,6 +44,11 @@ SWE student who must be able to explain every design decision in interviews.
   receiver.
 - `npm test` runs all tests (Jest, ESM mode, `--runInBand`); also `npm run test:unit`
   and `npm run test:e2e`. Integration tests need the compose stack.
+- Run one file with `npm test -- <file>`, not `npm run test:e2e -- <file>`: Jest's
+  `--selectProjects` takes the path as a second project name, so the file filter
+  is ignored and the whole project runs.
+- After rebasing onto a change to `package.json` or the lockfile (a new
+  dependency, say), run `npm ci`. It also regenerates the Prisma client.
 - `npm run lint`, `npm run typecheck`, and `npm run build` must all pass before
   committing.
 - After editing `prisma/schema.prisma`: `npm run db:migrate -- --name <change>`,
@@ -78,8 +83,24 @@ SWE student who must be able to explain every design decision in interviews.
 - Inject config as `ConfigService<EnvironmentVariables, true>` in constructors,
   not as a type alias. DI reads the runtime type, and aliases from other files
   become `Object` when compiling one file at a time.
-- Errors from Node built-ins (e.g. `fetch`) aren't `instanceof Error` inside
-  Jest's sandbox. Read their properties instead.
+- Errors from Node built-ins and from undici (the HTTP client behind our `fetch`)
+  aren't `instanceof Error` inside Jest's sandbox, and undici turns an
+  `AggregateError` into a plain `Error` there. Read properties (`code`, `cause`,
+  `errors`) instead, and build the `AggregateError` by hand when a test needs
+  one (see `src/delivery/http-sender.spec.ts`).
+- **Prisma 7 errors:** the Postgres SQLSTATE is at
+  `meta.driverAdapterError.cause.originalCode`, whatever Prisma's own `code`
+  says (P2010, P2039, ...). Use the helpers in `src/common/prisma-errors.ts`
+  (`postgresSqlState`, `isDataException`, and `isForeignKeyViolation`, which takes
+  the constraint name) and `isDbTimeoutError` in `src/delivery/db-timeout.ts`.
+  Never parse the message.
+- **Free-form JSON must not go through the global `ValidationPipe`**: it drops
+  keys such as `constructor` and `toString` from the body. Read it with a custom
+  parameter decorator, like `@EventBody()` (`src/events/event-body.ts`), and
+  validate only the fields you own.
+- Path IDs (`:id`) use `ResourceIdPipe` (`src/common/resource-id.pipe.ts`): an ID
+  that can't be one of ours is a 404 without a query. Don't pass raw path
+  strings to Prisma, since Postgres refuses some (a NUL) and that would be a 500.
 - In suites with a worker, reset with `resetDatabase(prisma, worker)`. It
   pauses the worker, drains the queue, then truncates; a plain TRUNCATE can
   deadlock with an in-flight job.
@@ -110,5 +131,8 @@ SWE student who must be able to explain every design decision in interviews.
   accident.
 - PATCH DTOs use `@OptionalNotNull()` for non-nullable fields and `@IsOptional()`
   only where `null` means "clear it".
-- Pagination is cursor-based: `pageArgs(query)` + `toPage(rows, limit)` from
-  `src/common/pagination.ts`.
+- Pagination is keyset-based, with an opaque cursor: `pageArgs(query, where)` +
+  `toPage(rows, limit)` from `src/common/pagination.ts`. `where` is the list's
+  whole filter, **tenant scope (`applicationId`) included**: the cursor's
+  condition is merged into it, and a second `where` key in the `findMany` call
+  would silently replace one of the two.
