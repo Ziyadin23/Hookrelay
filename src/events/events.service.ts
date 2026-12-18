@@ -342,17 +342,31 @@ export class EventsService {
       .filter((d) => d.status === DeliveryStatus.FAILED)
       .map((d) => d.endpointId);
 
-    const enabled = await this.prisma.endpoint.findMany({
-      where: { id: { in: failedEndpointIds }, applicationId, enabled: true },
-      select: { id: true },
+    const { enabledIds, disabledIds } = await this.splitExistingByEnabled(
+      applicationId,
+      failedEndpointIds,
+    );
+    const deliveries = await this.createReplays(eventId, enabledIds);
+    return { data: deliveries, skippedDisabledEndpointIds: disabledIds };
+  }
+
+  /**
+   * One read of the endpoints that still exist, split by `enabled`. Asking for
+   * the enabled ones only would make an endpoint deleted since the event was
+   * read look disabled, because it is missing from that answer too. Here a
+   * deleted endpoint is in neither list.
+   */
+  private async splitExistingByEnabled(
+    applicationId: string,
+    endpointIds: string[],
+  ) {
+    const existing = await this.prisma.endpoint.findMany({
+      where: { id: { in: endpointIds }, applicationId },
+      select: { id: true, enabled: true },
     });
-    const enabledIds = new Set(enabled.map((e) => e.id));
-    const deliveries = await this.createReplays(eventId, [...enabledIds]);
     return {
-      data: deliveries,
-      skippedDisabledEndpointIds: failedEndpointIds.filter(
-        (id) => !enabledIds.has(id),
-      ),
+      enabledIds: existing.filter((e) => e.enabled).map((e) => e.id),
+      disabledIds: existing.filter((e) => !e.enabled).map((e) => e.id),
     };
   }
 
