@@ -159,10 +159,74 @@
     could stall. Batches got explicit timeouts (since #36, below, they are only
     a backstop behind limits that Postgres enforces itself)
 
+- **Hardening round 3** (2026-12-13 to 2026-12-18): issues #36–#38, #40–#47 and
+  #55–#58, fixed in PRs #39, #48–#54, #59–#61 and #65. New ADRs: 0008, 0009,
+  0010; ADR 0007 was updated
+  - #36 (PR #39): the retention purge holds its locks briefly. Batches of 100
+    events instead of 1000; `FOR UPDATE SKIP LOCKED`, so an event that is locked
+    right now (a replay being inserted) is skipped until the next run, not waited
+    for; and `lock_timeout` (1s) and `statement_timeout` (15s) set with
+    `SET LOCAL`, so Postgres itself cancels a slow statement. Prisma's
+    transaction timeout can't: it is a timer in our process and leaves the locks
+    held. A batch that times out is retried at half the size
+  - #37 (PR #49): DNS rebinding is closed. The worker sends through an undici
+    `Agent` whose connection resolves the host name once, refuses private
+    addresses, and connects to the addresses it checked. IP-literal URLs are
+    checked just before sending. New dependency `undici`, so `engines` is Node
+    >= 22.19.0 ([ADR 0009](adr/0009-ssrf-dns-pinning.md))
+  - #38 (PR #48): a per-application ingestion rate limit, a Redis token bucket:
+    `INGEST_RATE_LIMIT_PER_SECOND` (default 100, 0 = off), and `429` with
+    `Retry-After` over it. It fails open: a Redis error, or no answer within
+    100 ms, lets the event in. The API's Redis client no longer queues commands
+    while Redis is down ([ADR 0010](adr/0010-ingest-rate-limit-fail-open.md))
+  - #40 (PR #51): the reconcile and cleanup schedulers come back after Redis
+    loses its data. Each worker checks every 60s and re-creates a missing one
+    (`JobSchedulerKeeper`)
+  - #41, #42 (PR #54): payloads are kept exactly as sent (`@EventBody()`, outside
+    the global ValidationPipe, which dropped keys like `constructor`). What
+    Postgres can't store is refused with a 400 that says where: nesting deeper
+    than 64, NUL, unpaired surrogates, `__proto__` keys, numbers out of range. A
+    path ID that can't be ours answers 404, and a Postgres data exception
+    (SQLSTATE class 22) answers 400, not 500. Known limit: integers beyond 2^53
+    lose precision, because `JSON.parse` rounds them
+  - #43 (PR #50): deleting an endpoint while events are ingested or replayed no
+    longer answers 500. The transaction runs once more, instead of locking the
+    endpoint rows with `FOR SHARE`
+  - #44 (PR #59): a per-endpoint concurrency limit, `ENDPOINT_MAX_CONCURRENCY`
+    (default 5), as leases in Redis. A job whose endpoint is full is put back
+    without using an attempt. In the test (5 worker slots, a 2s timeout, 12
+    events for a hung receiver), an event for another application waited 3,955 ms
+    before and about 40 ms after
+    ([ADR 0008](adr/0008-endpoint-concurrency-leases.md))
+  - #45, #46 (PR #52): the cursor is an opaque keyset position `(createdAt, id)`,
+    not a row id. A cursor whose row was deleted no longer ends the list early,
+    another application's id is no longer accepted as a position, and a malformed
+    cursor is a 400. The dashboard's Endpoints page pages through all endpoints
+    (it stopped at 100) ([ADR 0007](adr/0007-cursor-pagination.md))
+  - #47 (PR #53): an `ADMIN_API_KEY` that starts with `change-me` is refused at
+    startup, and a warning is logged when `ALLOW_PRIVATE_URLS=true` runs with
+    `NODE_ENV=production`
+  - #55, #58 (PR #61): an application deleted while its event is ingested
+    answers 401 like an unknown key (it was a 500), and a replay no longer lists
+    a just-deleted endpoint as disabled
+  - #56 (PR #60): the dashboard's event page looks up exactly the endpoints its
+    deliveries point at, by id (it only knew the first 100)
+  - #57 (PR #65): indexes for the list filters (events by type, deliveries by
+    status, applications by age), measured before and after:
+    [`perf/list-filter-indexes.md`](perf/list-filter-indexes.md)
+
 ## Status
-**All six phases are done.** Possible next steps, none started: encrypt
-secrets at rest, pin connections to the checked IP (DNS rebinding), a
-per-application ingestion rate limit, a dashboard login.
+**All six phases are done, and so are the hardening rounds above.** Nothing is
+in progress.
+
+Open follow-ups, filed and not started:
+- #62: size the worker's Postgres pool for `WORKER_CONCURRENCY` (measure first)
+- #63: `docker-compose.yml` doesn't pass `WORKER_CONCURRENCY` or
+  `DELIVERY_TIMEOUT_MS` to the app containers
+- #64: test cleanup: use the shared `configWith` helper in the ingest rate limit
+  test
+
+Possible next steps, none started: encrypt secrets at rest, a dashboard login.
 
 ## Concepts to be able to explain
 
