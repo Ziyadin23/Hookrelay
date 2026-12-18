@@ -4,8 +4,9 @@ import { AutoRefresh } from '@/components/AutoRefresh';
 import { Badge } from '@/components/Badge';
 import { SubmitButton } from '@/components/SubmitButton';
 import { api } from '@/lib/api';
+import { lookupEndpoints } from '@/lib/endpoint-lookup';
 import { destination, duration, relativeTime } from '@/lib/format';
-import { orNotFound } from '@/lib/load';
+import { orNotFound, orNull } from '@/lib/load';
 import type { DeliverySummary } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -16,12 +17,16 @@ export default async function EventPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const [event, attempts, endpoints] = await Promise.all([
+  const [event, attempts] = await Promise.all([
     orNotFound(api.getEvent(id)),
     orNotFound(api.listAttempts(id)),
-    api.listEndpoints(),
   ]);
-  const endpointsById = new Map(endpoints.data.map((e) => [e.id, e]));
+  // Only the endpoints this event's deliveries point at, however many exist.
+  // A deleted endpoint is missing from the map.
+  const endpointsById = await lookupEndpoints(
+    event.deliveries.map((d) => d.endpointId),
+    (endpointId) => orNull(api.getEndpoint(endpointId)),
+  );
 
   // The latest delivery per endpoint decides whether "replay failed" has work to do.
   const latest = new Map<string, DeliverySummary>();
@@ -82,6 +87,11 @@ export default async function EventPage({
             <tbody>
               {event.deliveries.map((delivery) => {
                 const endpoint = endpointsById.get(delivery.endpointId);
+                const replayBlockedReason = !endpoint
+                  ? 'Endpoint was deleted'
+                  : !endpoint.enabled
+                    ? 'Endpoint is disabled'
+                    : undefined;
                 return (
                   <tr key={delivery.id}>
                     <td>
@@ -111,13 +121,9 @@ export default async function EventPage({
                         <SubmitButton
                           disabled={
                             delivery.status === 'PENDING' ||
-                            endpoint?.enabled === false
+                            replayBlockedReason !== undefined
                           }
-                          title={
-                            endpoint?.enabled === false
-                              ? 'Endpoint is disabled'
-                              : undefined
-                          }
+                          title={replayBlockedReason}
                         >
                           Replay
                         </SubmitButton>
