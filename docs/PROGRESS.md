@@ -105,6 +105,19 @@
   - Reconciler: test that a tick stopping at `MAX_BATCHES_PER_TICK` is continued
     by the next one. Checked by breaking the resume logic: the test went red
 
+- **Review fixes** (2026-12-08): issues #1–#4, each fixed in its own PR (#5–#8)
+  - #1: a response body with a NUL byte couldn't be stored, so the attempt was
+    never recorded and the webhook was sent again and again. NULs in stored
+    response text are now replaced with U+FFFD
+  - #2: the reconciler re-read the same oldest overdue rows every tick, so a
+    backlog of deliveries whose jobs still existed hid the ones that had lost
+    theirs. It now asks BullMQ whether the job exists and pages through the
+    overdue rows (PLAN §5.5)
+  - #3: a rate-limited backlog woke together and polled Postgres and Redis. A
+    job with no token now reserves the next one (PLAN §5.6)
+  - #4: Telegram truncation could cut an emoji in half, leaving a broken
+    character at the end of the message. It cuts on a character boundary now
+
 - **Hardening round 1** (2026-12-09): a full review filed issues #9–#15; one
   worker agent per issue (Orca), each test-first in its own worktree and PR;
   all merged, 340 tests passing on `main`
