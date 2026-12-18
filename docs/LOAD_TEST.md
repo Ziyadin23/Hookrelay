@@ -9,7 +9,7 @@ matter less than the shape: where the bottleneck is and what moved it.
 |---|---|
 | Machine | AMD Ryzen 7 5800H (8 cores / 16 threads), 16 GB RAM, Fedora, Podman |
 | Postgres / Redis | 17-alpine / 7-alpine (AOF on), containers from `docker-compose.yml` |
-| Hookrelay | production build (`NODE_ENV=production`), `LOG_LEVEL=warn`, `WORKER_CONCURRENCY=50`, `INGEST_RATE_LIMIT_PER_SECOND=0` |
+| Hookrelay | production build (`NODE_ENV=production`), `LOG_LEVEL=warn`, `WORKER_CONCURRENCY=50`, `INGEST_RATE_LIMIT_PER_SECOND=0`, `ENDPOINT_MAX_CONCURRENCY=100` |
 | Load | [k6](https://k6.io) 2.4 ([`loadtest/ingest.js`](../loadtest/ingest.js)): `POST /v1/events`, about 150-byte payloads, one endpoint subscribed |
 | Receiver | [`loadtest/sink.ts`](../loadtest/sink.ts): answers 200 immediately and records end-to-end latency (now minus the envelope's `timestamp`, i.e. accepted -> delivered) |
 
@@ -21,6 +21,17 @@ dominated by writing log lines to a file.
 test sends as one application, so with the limit on it would measure the
 limiter: k6 would see 429s above 100 req/s. Export it before starting the API
 (`loadtest/cluster.ts` forks its processes from its own environment).
+
+`ENDPOINT_MAX_CONCURRENCY=100` lifts the per-endpoint concurrency limit (5 by
+default; it didn't exist either when these numbers were taken). Every event goes
+to the one sink endpoint, so with the default only 5 of the 100 worker slots
+could be sending at once, and the other jobs would be put back in the queue for
+2.5-10 s each. In a quick re-run (400 events/s for 20 s, with a small load
+generator standing in for k6) that took the delivery p95 from about 0.5 s to
+about 10 s, with 2,400 jobs put back for 8,000 deliveries: the run would have
+measured the limit, not the pipeline. For a test like this one, set it at or
+above `WORKER_CONCURRENCY` x the number of workers. In production it should stay
+below that (see `.env.example`).
 
 ## Results
 
@@ -73,7 +84,7 @@ endpoint row (commit `fbdcfd3`).
 ```bash
 docker compose up -d && npm run build
 export NODE_ENV=production LOG_LEVEL=warn WORKER_CONCURRENCY=50 ALLOW_PRIVATE_URLS=true
-export INGEST_RATE_LIMIT_PER_SECOND=0
+export INGEST_RATE_LIMIT_PER_SECOND=0 ENDPOINT_MAX_CONCURRENCY=100
 node loadtest/sink.ts &                         # receiver on :4100
 API_PROCESSES=4 node loadtest/cluster.ts &      # or: node dist/main.js
 node dist/worker.js & node dist/worker.js &

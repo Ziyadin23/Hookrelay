@@ -93,6 +93,20 @@ export class EnvironmentVariables {
   WORKER_CONCURRENCY: number = 10;
 
   /**
+   * The most attempts in flight to one endpoint at once, counted across every
+   * worker process. A job that finds its endpoint at the limit is put back in
+   * the queue without using an attempt, so one slow or hung receiver can't hold
+   * every worker slot and make other endpoints wait. The default is half of one
+   * default worker. Keep it below WORKER_CONCURRENCY x the number of workers,
+   * or a single endpoint can still take them all. At least 1: a blank value is
+   * read as 0 and rejected.
+   */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  ENDPOINT_MAX_CONCURRENCY: number = 5;
+
+  /**
    * Delays after attempts 1, 2, ... (full jitter is applied to each).
    * The default gives 7 attempts over about 17.5 hours.
    */
