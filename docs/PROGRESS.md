@@ -290,6 +290,71 @@ Possible next steps, none started: encrypt secrets at rest, a dashboard login.
    streaks) serialises all of them. Avoid unconditional writes on shared rows;
    write only when the value changes, or move counters out of the hot path.
 
+**Hardening round 3**
+1. **`SKIP LOCKED`, and timeouts the database enforces.** The retention purge is
+   background work, so it must never queue behind foreground work.
+   `FOR UPDATE SKIP LOCKED` locks the batch's rows and *skips* rows someone else
+   holds (a replay being inserted). That event is simply purged on the next
+   hourly run. A timeout that lives in the client (Prisma's transaction timeout)
+   is only a timer in our process: when it fires, the statement keeps running
+   inside Postgres and keeps its locks. `SET LOCAL lock_timeout` and
+   `statement_timeout` are enforced by Postgres, which cancels the statement and
+   frees the locks itself. `SET LOCAL` ends with the transaction, so it can't
+   leak to the next user of a pooled connection.
+2. **DNS rebinding is a TOCTOU bug.** Time of check, time of use. The guard
+   looked the name up and checked the address, and then `fetch` looked it up
+   again to connect. A hostile DNS server answers "public" the first time and
+   `127.0.0.1` the second time. A better check can't fix this, because the gap
+   is the bug. The fix removes the gap: resolve once, inside the connection (the
+   `lookup` of an undici `Agent`), check every address, and connect to exactly
+   those addresses. The check when an endpoint is saved is now only friendly
+   advice.
+3. **Fail open or fail closed.** When the limiter can't get an answer (Redis is
+   down), does the request pass? The ingestion limit fails open: it protects
+   capacity and not correctness, and ingestion is built to work without Redis
+   (ADR 0001). Failing closed would turn a Redis outage into an ingestion
+   outage, and producers retry, which adds load. The delivery token bucket fails
+   the other way (the job fails and BullMQ retries it), because a job can wait
+   and an HTTP request can't. Failing open needs a deadline (100 ms) and a quiet
+   log (one warning per 10 s), or a slow Redis would slow every request and
+   flood the log.
+4. **Keyset vs offset pagination, and opaque cursors.** `OFFSET n` reads and
+   throws away n rows, and shifts when rows are added. Keyset pagination
+   remembers where the last page ended, `(createdAt, id)`, and asks for the rows
+   after that position, so page 1,000 costs the same as page 1. A cursor that is
+   a row id has to find that row again, and fails if it was deleted; a position
+   doesn't. The cursor is opaque (base64url) so we can change its format, and
+   strictly validated: a malformed one is a 400, not a guess. The
+   `createdAt <= cursor` line looks redundant, but it lets Postgres start the
+   index scan at the cursor instead of at the newest row.
+5. **Reject, don't sanitize; 4xx or 5xx for a producer that retries.** A
+   producer retries a 5xx, because it says "our fault, try again". Input
+   Postgres can't store (a NUL, a lone surrogate) answered 500, so a producer
+   sent the same event for ever. A 4xx says "your request is wrong, don't repeat
+   it". Cleaning the input up is worse: dropping a key or replacing a character
+   delivers, and signs, something the producer never sent. So we refuse it with
+   a 400 that says where. The same reason keeps the payload out of the global
+   ValidationPipe, which rewrote it.
+6. **Retry once on a foreign-key race, instead of `FOR SHARE`.** Reading the
+   endpoints and inserting their deliveries are two steps, and an endpoint can be
+   deleted in between: the insert fails on the foreign key. `FOR SHARE` would
+   prevent that by locking every endpoint row on every event, which brings back
+   the hot row from the load test, to guard against a rare race. Running the
+   transaction once more costs nothing unless the race happens, and the second
+   read no longer has the deleted endpoint. Don't make every request pay for
+   something that rarely happens. Only once: a second failure would need another
+   delete at the same instant.
+7. **Leases vs counters, and head-of-line blocking.** One hung receiver at the
+   front of a shared queue holds worker slots until its timeout, and everything
+   behind it waits (head-of-line blocking). A bulkhead limits how much of a
+   shared resource one party can use, like the compartments of a ship: here, at
+   most `ENDPOINT_MAX_CONCURRENCY` slots per endpoint. A counter (`INCR` /
+   `DECR`) breaks when a worker crashes between the two: the count never goes
+   down, and the endpoint loses a slot for good. A lease has an expiry time, like
+   a lock with a TTL, so a crash costs the slot only until it runs out. The lease
+   has to outlast the send (timeout + 5s), or the slot would go to someone else
+   while it is still in use.
+
 ## Open questions
 - None blocking. See "Notes for review" below.
 
