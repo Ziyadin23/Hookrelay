@@ -139,6 +139,26 @@
   - #15: the SSRF guard checks the IPv4 inside NAT64 `64:ff9b::/96`
     addresses and blocks the local-use `64:ff9b:1::/48`
 
+- **Hardening round 2** (2026-12-09): follow-ups to round 1's own fixes, issues
+  #24–#27, #32 and #33, fixed in PRs #28–#31, #34 and #35
+  - #24: a retention purge could delete a replay created at the same moment (the
+    API had answered 202, and the delivery vanished), or make it fail with a 500.
+    The purge now locks its batch with `FOR UPDATE`, and a replay whose event was
+    purged first answers 404
+  - #25: a long purge blocked the reconciler, because both ran on the
+    `maintenance` queue, which runs one job at a time. The purge has its own
+    `retention` queue
+  - #26: during a Redis outage, the enqueues the API had given up on (#9) waited
+    in memory and were sent as a burst when Redis came back. The API's BullMQ
+    connection has no offline queue now
+  - #27, #33: the SSRF guard blocks the other IPv6 forms that carry an IPv4
+    address (IPv4-compatible, IPv4-translated, 6to4, Teredo) and the site-local
+    range `fec0::/10`
+  - #32: a purge batch that took longer than Prisma's default 5s transaction
+    timeout was rolled back, and the next run picked the same rows, so purging
+    could stall. Batches got explicit timeouts (since #36, below, they are only
+    a backstop behind limits that Postgres enforces itself)
+
 ## Status
 **All six phases are done.** Possible next steps, none started: encrypt
 secrets at rest, pin connections to the checked IP (DNS rebinding), a
