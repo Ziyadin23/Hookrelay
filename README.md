@@ -14,11 +14,13 @@ chats.
 - **Retries** on a configurable schedule with full jitter; permanent errors stop
   immediately
 - **Dead-letter, replay, auto-disable** of failing endpoints, **per-endpoint rate
-  limits**, secret rotation with no downtime, SSRF protection
+  and concurrency limits**, a **per-application ingestion limit**, secret rotation
+  with no downtime, SSRF protection (checked when you save an endpoint and again on
+  every connection)
 - **Dashboard** (Next.js), **OpenAPI docs**, JSON logs with request IDs, Docker
   images, CI
 
-**Stack:** Node.js 22 · TypeScript (strict) · NestJS 12 · PostgreSQL 17 + Prisma 7 ·
+**Stack:** Node.js 22.19+ · TypeScript (strict) · NestJS 12 · PostgreSQL 17 + Prisma 7 ·
 Redis 7 + BullMQ · Jest + Supertest · Docker · GitHub Actions · Next.js 16
 
 ## Architecture
@@ -61,16 +63,17 @@ receiver can never slow down ingestion, and each scales on its own.
 | Crash point | Result |
 |---|---|
 | API dies after commit, before enqueue | Event is safe; reconciler enqueues it within ~90s |
-| Redis loses its data | Reconciler rebuilds the queue from PENDING deliveries |
+| Redis loses its data | Each worker re-creates the reconciler's schedule (and the cleanup's) within about a minute; the reconciler then rebuilds the queue from PENDING deliveries |
 | Worker dies before sending | BullMQ sees the job's lock expire; another worker runs it |
 | Worker dies after sending, before recording | Job reruns and **sends again** (at-least-once); attempt recorded once |
+| Worker dies holding an endpoint's concurrency slot | The slot is a lease: it expires on its own `DELIVERY_TIMEOUT_MS` + 5s after it was taken, so the endpoint isn't blocked for good |
 | Two workers run the same attempt | Unique constraint + optimistic lock: one records it, the other rolls back |
 
 </details>
 
 ## Quick start
 
-Requires Node 22+ and Docker (or Podman).
+Requires Node 22.19 or newer and Docker (or Podman).
 
 ```bash
 git clone https://github.com/Ziyadin23/Hookrelay.git && cd Hookrelay
@@ -83,6 +86,17 @@ npm run start:worker:dev          # in a second terminal: the worker
 ```
 
 Or run everything in containers: `docker compose --profile app up -d --build`.
+
+Two settings in `.env.example` need care:
+
+- **`ADMIN_API_KEY`** must be at least 32 characters, and the service refuses to
+  start while it still begins with `change-me` (the placeholder in
+  `.env.example`). Generate one with
+  `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`.
+- **`ALLOW_PRIVATE_URLS=true`** lets endpoints point at `localhost` while you
+  develop. It also switches the SSRF guard off. Set it to `false` in production:
+  when `NODE_ENV=production` and it is `true`, the API and the worker log a
+  warning at startup.
 
 ## Using the API
 
@@ -104,7 +118,8 @@ curl -s -X POST localhost:3000/v1/endpoints \
 
 # 3. Send an event: 202 Accepted. Repeating the Idempotency-Key within 24h
 #    returns the original event (200 + Idempotent-Replayed: true), not a duplicate;
-#    the same key with a different body is refused with 422.
+#    the same key with a different body is refused with 422. Over the ingestion
+#    limit it answers 429 with a Retry-After header (see below).
 curl -s -X POST localhost:3000/v1/events \
   -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
   -H 'Idempotency-Key: order-1001-paid' \
@@ -127,8 +142,30 @@ curl -s -X POST localhost:3000/v1/events/<eventId>/endpoints/<endpointId>/replay
 | Events | `POST/GET /v1/events`, `GET /v1/events/:id`, `GET …/:id/attempts`, `POST …/:id/replay`, `POST …/:id/endpoints/:endpointId/replay` |
 | Health | `GET /health` (liveness), `GET /health/ready` (503 if Postgres is down; Redis down = 200 `degraded`) |
 
-Lists are cursor-paginated: `?limit=50&cursor=<nextCursor>`. Another
-application's resources answer 404.
+**Lists** are cursor-paginated, newest first: `?limit=50&cursor=<nextCursor>`
+(`limit` is 1 to 100, default 20). Pass the `nextCursor` of one response back as
+`cursor`, unchanged. It is opaque, so don't build or read it; a malformed one
+answers 400. It marks a position, not a row, so it keeps working if that row has
+been deleted ([ADR 0007](docs/adr/0007-cursor-pagination.md)).
+
+**404.** Another application's resources answer 404, and so does an ID in the
+path that can't be one of ours (anything but 1 to 64 letters, digits, `_` and
+`-`).
+
+**Sending events.** `payload` is any JSON object up to 256 KB. It is stored,
+signed and delivered exactly as sent, so keys like `constructor` or `toString`
+are kept. Input that can't be stored is refused with a `400` that says where,
+instead of being cleaned up: nesting deeper than 64 levels, a NUL character
+(U+0000) or an unpaired surrogate in any string or key, a key named `__proto__`,
+and a number out of range (such as `1e999`). They are 4xx and not 5xx because a
+producer retries a 5xx, and would send the same event for ever.
+
+**Ingestion rate limit.** An application may send `INGEST_RATE_LIMIT_PER_SECOND`
+events a second (default 100, also the burst size; `0` turns the limit off).
+Over it, `POST /v1/events` answers `429` with a `Retry-After` header, in whole
+seconds. Every request counts, an `Idempotency-Key` repeat included. Reading and
+replaying are not limited. If Redis is down or slow, events are let through
+instead of refused ([ADR 0010](docs/adr/0010-ingest-rate-limit-fail-open.md)).
 
 ## Delivery guarantees
 
@@ -159,6 +196,16 @@ After the last attempt the delivery is `FAILED` (dead-letter). An endpoint with
 with the reason recorded; a success resets the streak. Re-enable it with
 `PATCH /v1/endpoints/:id {"enabled":true}` and replay what it missed. Rate-limited
 deliveries wait for a token without using up an attempt.
+
+**One slow receiver can't hold up the others.** At most `ENDPOINT_MAX_CONCURRENCY`
+attempts (default 5) to the same endpoint are in flight at once, counted across
+all workers. A job that finds its endpoint full is put back in the queue for a
+random time between a quarter of `DELIVERY_TIMEOUT_MS` and all of it (2.5 to 10s
+at the default), without using up an attempt. Without this, a receiver that
+never answers fills every worker slot, and other applications' deliveries wait
+behind it. In a test with 5 worker slots, a 2s timeout and 12 events for a hung
+receiver, an event for a healthy one took 3,955 ms before and about 40 ms after
+([ADR 0008](docs/adr/0008-endpoint-concurrency-leases.md)).
 
 Events, with their deliveries and attempts, are deleted after
 `EVENT_RETENTION_DAYS` (default 30) by an hourly job; events with a delivery
@@ -249,7 +296,10 @@ Short ADRs in [`docs/adr/`](docs/adr/):
 [why full jitter](docs/adr/0004-full-jitter.md) ·
 [one job per attempt](docs/adr/0005-one-job-per-attempt.md) ·
 [SHA-256 for API keys](docs/adr/0006-api-key-hashing.md) ·
-[cursor pagination](docs/adr/0007-cursor-pagination.md).
+[cursor pagination](docs/adr/0007-cursor-pagination.md) ·
+[per-endpoint concurrency leases](docs/adr/0008-endpoint-concurrency-leases.md) ·
+[connecting to the checked address (DNS pinning)](docs/adr/0009-ssrf-dns-pinning.md) ·
+[the ingestion limit fails open](docs/adr/0010-ingest-rate-limit-fail-open.md).
 The full plan and every deviation from it: [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Known limitations
@@ -257,11 +307,17 @@ The full plan and every deviation from it: [`docs/PLAN.md`](docs/PLAN.md).
 - **Secrets at rest:** endpoint signing secrets and Telegram bot tokens are stored
   unencrypted (they must be readable to sign and send). Production would encrypt
   them with a KMS key.
-- **SSRF:** private addresses are blocked on save and before each send, but
-  `fetch` resolves DNS again when connecting, so DNS rebinding could get through.
-  Fixing that needs pinning the connection to the checked IP.
-- **No ordering** between events (see above), and **no per-application ingestion
-  rate limit**.
+- **No ordering** between events (see above).
+- **Large integers lose precision.** The API reads the body with `JSON.parse`, so
+  an integer beyond 2^53 can be rounded to the nearest number a JavaScript double
+  holds before we store it: `12345678901234567890` is delivered as
+  `12345678901234567000`. Send such values as strings.
+- **Per-endpoint throughput is capped.** At most `ENDPOINT_MAX_CONCURRENCY`
+  requests to one endpoint are in flight at once, so its throughput is about that
+  number divided by the receiver's response time: a receiver that takes 500 ms
+  gets about 10 deliveries a second at the default of 5. The setting is global
+  (there is no per-endpoint override), and jobs waiting for a free slot check
+  again by polling, in no particular order.
 - **Dashboard has no login:** it acts as one application. Keep it on a private
   network or behind an auth proxy.
 - Postgres `jsonb` doesn't keep object key order, so payload keys may be
@@ -283,7 +339,7 @@ src/
   main.ts / worker.ts        two entry points, one codebase
   events/ endpoints/ applications/   API modules
   delivery/                  worker: attempt service, retry policy, classifier, sender, reconciler
-  signing/ security/ rate-limit/     HMAC signing, SSRF guard, Redis token bucket
+  signing/ security/ rate-limit/     HMAC signing, SSRF guard, Redis limiters
 test/                        integration tests (mock receiver, fake Telegram, real worker)
 dashboard/                   Next.js dashboard
 loadtest/                    k6 script, measuring sink, cluster harness
