@@ -59,7 +59,7 @@ export default async function EventPage({
           </SubmitButton>
         </form>
       </div>
-      {anyPending && <AutoRefresh />}
+      {anyPending && <AutoRefresh deliveries={event.deliveries} />}
 
       <section className="panel">
         <h2>Payload</h2>
