@@ -46,14 +46,23 @@ services:
   api:
     profiles: [app]
     build: { context: ., target: api }
+    # Every setting in .env.example is here, except NODE_ENV (the Dockerfile sets
+    # production) and PORT (the mapping below is fixed at 3000). Defaults match
+    # src/config/env.validation.ts; src/config/compose-env.spec.ts checks both.
     environment: &app-env
+      # Fixed: the containers reach Postgres and Redis by service name.
       DATABASE_URL: postgresql://hookrelay:hookrelay@postgres:5432/hookrelay
       REDIS_URL: redis://redis:6379
       ADMIN_API_KEY: ${ADMIN_API_KEY:?set ADMIN_API_KEY in .env}
       ALLOW_PRIVATE_URLS: ${ALLOW_PRIVATE_URLS:-false}
       LOG_LEVEL: ${LOG_LEVEL:-info}
-      INGEST_RATE_LIMIT_PER_SECOND: ${INGEST_RATE_LIMIT_PER_SECOND:-100}
+      RETRY_SCHEDULE: ${RETRY_SCHEDULE:-5s,5m,30m,2h,5h,10h}
+      DELIVERY_TIMEOUT_MS: ${DELIVERY_TIMEOUT_MS:-10000}
+      ENDPOINT_DISABLE_THRESHOLD: ${ENDPOINT_DISABLE_THRESHOLD:-5}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-10}
       ENDPOINT_MAX_CONCURRENCY: ${ENDPOINT_MAX_CONCURRENCY:-5}
+      INGEST_RATE_LIMIT_PER_SECOND: ${INGEST_RATE_LIMIT_PER_SECOND:-100}
+      EVENT_RETENTION_DAYS: ${EVENT_RETENTION_DAYS:-30}
     ports:
       - '3000:3000'
     depends_on: &app-deps
