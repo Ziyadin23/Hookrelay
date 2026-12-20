@@ -2,9 +2,9 @@ import { getQueueToken } from '@nestjs/bullmq';
 import { ConfigService } from '@nestjs/config';
 import type { TestingModuleBuilder } from '@nestjs/testing';
 import { Redis } from 'ioredis';
-import { validateEnv } from '../src/config/env.validation.js';
 import * as queueConstants from '../src/queue/queue.constants.js';
 import { REDIS } from '../src/redis/redis.module.js';
+import { configWith } from './helpers/config-override.js';
 import { CuttableProxy } from './helpers/cuttable-proxy.js';
 import { offlineQueueLength } from './helpers/offline-queue.js';
 import {
@@ -21,16 +21,9 @@ import { waitFor } from './helpers/wait-for.js';
 const event = { eventType: 'order.paid', payload: { orderId: 42 } };
 
 /**
- * @nestjs/config reads the environment once, at import, so changing
- * process.env now would do nothing: serve the same settings with some
- * overridden. (The test environment turns the limit off for every other suite.)
+ * The ingestion limit, at 3 per second: small enough to reach in a test. (The
+ * test environment turns the limit off for every other suite.)
  */
-function configWith(overrides: Record<string, string>) {
-  const env = validateEnv({ ...process.env, ...overrides });
-  return { get: (key: keyof typeof env) => env[key] };
-}
-
-/** The ingestion limit, at 3 per second: small enough to reach in a test. */
 const LIMIT = 3;
 const limited = (builder: TestingModuleBuilder) =>
   builder
