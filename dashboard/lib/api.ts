@@ -11,11 +11,13 @@ import type {
 } from './types';
 
 export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
+  readonly status: number;
+
+  // Not `readonly status` in the parameters: Node, which runs the tests,
+  // can't strip that TypeScript shorthand.
+  constructor(status: number, message: string) {
     super(message);
+    this.status = status;
   }
 }
 

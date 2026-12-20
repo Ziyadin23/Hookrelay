@@ -10,7 +10,7 @@
     "start": "next start -p 3001",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint app lib components",
-    "test": "node --test lib/*.test.ts"
+    "test": "node --conditions=react-server --test lib/*.test.ts"
   },
   "dependencies": {
     "next": "^16.5.1",
