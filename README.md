@@ -86,6 +86,10 @@ npm run start:worker:dev          # in a second terminal: the worker
 ```
 
 Or run everything in containers: `docker compose --profile app up -d --build`.
+The containers read your `.env` too: every setting in `.env.example` reaches them
+(with the app's own default when `.env` leaves it out), except `NODE_ENV`
+(production in the image), `PORT` (fixed at 3000) and the two URLs (the containers
+reach Postgres and Redis by service name). A test keeps the two lists in sync.
 
 Two settings in `.env.example` need care:
 

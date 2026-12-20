@@ -214,8 +214,18 @@
   - #57 (PR #65): indexes for the list filters (events by type, deliveries by
     status, applications by age), measured before and after:
     [`perf/list-filter-indexes.md`](perf/list-filter-indexes.md)
-  - #64: the ingest rate limit and events specs use the shared `configWith`
-    helper (`test/helpers/config-override.ts`) instead of their own copies of it
+
+- **Follow-ups** (2026-12-20): issues #63 and #64, fixed in PRs #68 and #67
+  - #63 (PR #68): `docker-compose.yml` passes every setting in `.env.example` to
+    the app containers through `app-env`, with the defaults of
+    `env.validation.ts`. It had skipped `WORKER_CONCURRENCY`,
+    `DELIVERY_TIMEOUT_MS`, `RETRY_SCHEDULE`, `ENDPOINT_DISABLE_THRESHOLD` and
+    `EVENT_RETENTION_DAYS`. Left out on purpose: `NODE_ENV` (the Dockerfile sets
+    it) and `PORT` (the mapping is fixed at 3000).
+    `src/config/compose-env.spec.ts` fails when the two lists drift apart or a
+    compose default differs from the app's
+  - #64 (PR #67): the ingest rate limit and events specs use the shared
+    `configWith` helper instead of their own copies
 
 ## Status
 **All six phases are done, and so are the hardening rounds above.** Nothing is
@@ -223,8 +233,6 @@ in progress.
 
 Open follow-ups, filed and not started:
 - #62: size the worker's Postgres pool for `WORKER_CONCURRENCY` (measure first)
-- #63: `docker-compose.yml` doesn't pass `WORKER_CONCURRENCY` or
-  `DELIVERY_TIMEOUT_MS` to the app containers
 
 Possible next steps, none started: encrypt secrets at rest, a dashboard login.
 
