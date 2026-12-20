@@ -1,10 +1,12 @@
 import Link from 'next/link';
 import { replayToEndpoint, setEndpointEnabled } from '@/app/actions';
 import { Badge } from '@/components/Badge';
+import { InvalidListParams } from '@/components/InvalidListParams';
 import { SubmitButton } from '@/components/SubmitButton';
 import { api } from '@/lib/api';
 import { destination, relativeTime } from '@/lib/format';
-import { orNotFound } from '@/lib/load';
+import { parseListParams, type SearchParams } from '@/lib/list-params';
+import { orBadRequest, orNotFound } from '@/lib/load';
 import { nextPageHref } from '@/lib/pager';
 import type { DeliveryStatus } from '@/lib/types';
 
@@ -22,14 +24,16 @@ export default async function EndpointPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ status?: string; cursor?: string }>;
+  searchParams: Promise<SearchParams>;
 }) {
   const { id } = await params;
-  const { status: rawStatus, cursor } = await searchParams;
+  const { status: rawStatus, cursor } = parseListParams(await searchParams);
   const status = FILTERS.find((f) => f.status === rawStatus)?.status;
   const [endpoint, deliveries] = await Promise.all([
     orNotFound(api.getEndpoint(id)),
-    orNotFound(api.listEndpointDeliveries(id, { status, cursor })),
+    orBadRequest(
+      orNotFound(api.listEndpointDeliveries(id, { status, cursor })),
+    ),
   ]);
 
   return (
@@ -82,7 +86,9 @@ export default async function EndpointPage({
         ))}
       </nav>
 
-      {deliveries.data.length === 0 ? (
+      {deliveries === null ? (
+        <InvalidListParams firstPage={`/endpoints/${id}`} />
+      ) : deliveries.data.length === 0 ? (
         <p className="empty">Nothing here.</p>
       ) : (
         <table>
@@ -135,7 +141,7 @@ export default async function EndpointPage({
         </table>
       )}
 
-      {deliveries.nextCursor && (
+      {deliveries?.nextCursor && (
         <p className="pager">
           <Link
             href={nextPageHref(

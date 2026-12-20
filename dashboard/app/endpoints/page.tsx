@@ -1,9 +1,12 @@
 import Link from 'next/link';
 import { setEndpointEnabled } from '@/app/actions';
 import { Badge } from '@/components/Badge';
+import { InvalidListParams } from '@/components/InvalidListParams';
 import { SubmitButton } from '@/components/SubmitButton';
 import { api } from '@/lib/api';
 import { destination } from '@/lib/format';
+import { parseListParams, type SearchParams } from '@/lib/list-params';
+import { orBadRequest } from '@/lib/load';
 import { nextPageHref } from '@/lib/pager';
 
 export const dynamic = 'force-dynamic';
@@ -11,17 +14,19 @@ export const dynamic = 'force-dynamic';
 export default async function EndpointsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ cursor?: string }>;
+  searchParams: Promise<SearchParams>;
 }) {
-  const { cursor } = await searchParams;
-  const endpoints = await api.listEndpoints({ cursor });
+  const { cursor } = parseListParams(await searchParams);
+  const endpoints = await orBadRequest(api.listEndpoints({ cursor }));
 
   return (
     <>
       <div className="page-header">
         <h1>Endpoints</h1>
       </div>
-      {endpoints.data.length === 0 ? (
+      {endpoints === null ? (
+        <InvalidListParams firstPage="/endpoints" />
+      ) : endpoints.data.length === 0 ? (
         <p className="empty">
           No endpoints yet. Create one with POST /v1/endpoints.
         </p>
@@ -93,7 +98,7 @@ export default async function EndpointsPage({
         </table>
       )}
 
-      {endpoints.nextCursor && (
+      {endpoints?.nextCursor && (
         <p className="pager">
           <Link href={nextPageHref('/endpoints', {}, endpoints.nextCursor)}>
             Older endpoints →
