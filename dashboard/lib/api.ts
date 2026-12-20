@@ -66,6 +66,23 @@ async function request<T>(
   return (await response.json()) as T;
 }
 
+// Same rule as the API's ResourceIdPipe (src/common/resource-id.pipe.ts):
+// 1 to 64 letters, digits, `_` and `-`. Keep the two in step.
+const RESOURCE_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+// Every id that goes into an API path goes through here, so there is one place
+// to get right. A Server Action takes whatever the browser posts, so the id is
+// checked before it is used. One that can't be ours gets the answer the API
+// would give, 404, and no request is made. encodeURIComponent changes nothing
+// for an id that passes; it is there so that, if the rule is ever loosened, a
+// `/` or `?` still can't leave its segment.
+function segment(id: unknown): string {
+  if (typeof id !== 'string' || !RESOURCE_ID_PATTERN.test(id)) {
+    throw new ApiError(404, 'Not found');
+  }
+  return encodeURIComponent(id);
+}
+
 function query(params: Record<string, string | undefined>): string {
   const entries = Object.entries(params).filter(
     (entry): entry is [string, string] => Boolean(entry[1]),
@@ -73,21 +90,24 @@ function query(params: Record<string, string | undefined>): string {
   return entries.length ? `?${new URLSearchParams(entries)}` : '';
 }
 
+// The calls that take an id are `async` so a bad id is a rejected promise, like
+// any other failed call, and `orNotFound(api.getEvent(id))` still catches it.
 export const api = {
   listEndpoints: (params: { cursor?: string } = {}) =>
     request<Page<Endpoint>>(
       `/v1/endpoints${query({ limit: '100', ...params })}`,
     ),
-  getEndpoint: (id: string) => request<Endpoint>(`/v1/endpoints/${id}`),
-  listEndpointDeliveries: (
+  getEndpoint: async (id: string) =>
+    request<Endpoint>(`/v1/endpoints/${segment(id)}`),
+  listEndpointDeliveries: async (
     id: string,
     params: { status?: DeliveryStatus; cursor?: string },
   ) =>
     request<Page<EndpointDelivery>>(
-      `/v1/endpoints/${id}/deliveries${query({ limit: '50', ...params })}`,
+      `/v1/endpoints/${segment(id)}/deliveries${query({ limit: '50', ...params })}`,
     ),
-  setEndpointEnabled: (id: string, enabled: boolean) =>
-    request<Endpoint>(`/v1/endpoints/${id}`, {
+  setEndpointEnabled: async (id: string, enabled: boolean) =>
+    request<Endpoint>(`/v1/endpoints/${segment(id)}`, {
       method: 'PATCH',
       body: { enabled },
     }),
@@ -96,16 +116,18 @@ export const api = {
     request<Page<EventListItem>>(
       `/v1/events${query({ limit: '50', ...params })}`,
     ),
-  getEvent: (id: string) => request<EventDetail>(`/v1/events/${id}`),
-  listAttempts: (id: string) =>
-    request<{ data: Attempt[] }>(`/v1/events/${id}/attempts`),
-  replayFailed: (id: string) =>
+  getEvent: async (id: string) =>
+    request<EventDetail>(`/v1/events/${segment(id)}`),
+  listAttempts: async (id: string) =>
+    request<{ data: Attempt[] }>(`/v1/events/${segment(id)}/attempts`),
+  replayFailed: async (id: string) =>
     request<{ data: unknown[]; skippedDisabledEndpointIds: string[] }>(
-      `/v1/events/${id}/replay`,
+      `/v1/events/${segment(id)}/replay`,
       { method: 'POST' },
     ),
-  replayToEndpoint: (id: string, endpointId: string) =>
-    request<unknown>(`/v1/events/${id}/endpoints/${endpointId}/replay`, {
-      method: 'POST',
-    }),
+  replayToEndpoint: async (id: string, endpointId: string) =>
+    request<unknown>(
+      `/v1/events/${segment(id)}/endpoints/${segment(endpointId)}/replay`,
+      { method: 'POST' },
+    ),
 };
