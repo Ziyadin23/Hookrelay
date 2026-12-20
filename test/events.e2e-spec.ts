@@ -2,7 +2,6 @@ import { getQueueToken } from '@nestjs/bullmq';
 import { ConfigService } from '@nestjs/config';
 import type { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
-import { validateEnv } from '../src/config/env.validation.js';
 import { REDIS } from '../src/redis/redis.module.js';
 import * as queueConstants from '../src/queue/queue.constants.js';
 import {
@@ -12,6 +11,7 @@ import {
   resetDatabase,
   TestContext,
 } from './helpers/test-app.js';
+import { configWith } from './helpers/config-override.js';
 import { CuttableProxy } from './helpers/cuttable-proxy.js';
 import { flushTestRedis } from './helpers/test-redis.js';
 import { TEST_ENV } from './test-env.js';
@@ -364,11 +364,8 @@ describe('Events (ingestion)', () => {
     beforeAll(async () => {
       // The real BullMQ producer talks to Redis through a proxy we can cut.
       proxy = await CuttableProxy.start(TEST_ENV.REDIS_URL);
-      // @nestjs/config reads the environment once, at import, so changing
-      // process.env now would do nothing: serve the same settings with only
-      // the Redis URL swapped.
-      const env = validateEnv({ ...process.env, REDIS_URL: proxy.url });
-      const config = { get: (key: keyof typeof env) => env[key] };
+      // Serve the test settings with only the Redis URL swapped.
+      const config = configWith({ REDIS_URL: proxy.url });
       downCtx = await createTestApp((b) =>
         b
           .overrideProvider(ConfigService)
