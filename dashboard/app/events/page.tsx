@@ -1,7 +1,10 @@
 import Link from 'next/link';
 import { Badge } from '@/components/Badge';
+import { InvalidListParams } from '@/components/InvalidListParams';
 import { api } from '@/lib/api';
 import { relativeTime } from '@/lib/format';
+import { parseListParams, type SearchParams } from '@/lib/list-params';
+import { orBadRequest } from '@/lib/load';
 import { nextPageHref } from '@/lib/pager';
 
 export const dynamic = 'force-dynamic';
@@ -9,25 +12,41 @@ export const dynamic = 'force-dynamic';
 export default async function EventsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ type?: string; cursor?: string }>;
+  searchParams: Promise<SearchParams>;
 }) {
-  const { type, cursor } = await searchParams;
-  const page = await api.listEvents({ eventType: type || undefined, cursor });
+  const { type, typeInvalid, cursor } = parseListParams(await searchParams);
+  const header = (
+    <div className="page-header">
+      <h1>Events</h1>
+      <form className="filter" action="/events">
+        <input
+          name="type"
+          defaultValue={type}
+          placeholder="Filter by type, e.g. order.paid"
+        />
+        <button className="button button-secondary">Filter</button>
+        {type && <Link href="/events">Clear</Link>}
+        {typeInvalid && <span className="error-text">Invalid event type</span>}
+      </form>
+    </div>
+  );
+
+  // The API answers 400 to this type, so don't ask it.
+  if (typeInvalid) return header;
+
+  const page = await orBadRequest(api.listEvents({ eventType: type, cursor }));
+  if (page === null) {
+    return (
+      <>
+        {header}
+        <InvalidListParams firstPage="/events" />
+      </>
+    );
+  }
 
   return (
     <>
-      <div className="page-header">
-        <h1>Events</h1>
-        <form className="filter" action="/events">
-          <input
-            name="type"
-            defaultValue={type}
-            placeholder="Filter by type, e.g. order.paid"
-          />
-          <button className="button button-secondary">Filter</button>
-          {type && <Link href="/events">Clear</Link>}
-        </form>
-      </div>
+      {header}
 
       {page.data.length === 0 ? (
         <p className="empty">No events yet. Send one with POST /v1/events.</p>
