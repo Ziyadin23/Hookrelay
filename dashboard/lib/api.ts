@@ -33,6 +33,38 @@ function config() {
   return { baseUrl: baseUrl.replace(/\/$/, ''), apiKey };
 }
 
+// How long one API call may take, from sending the request to reading the last
+// byte of the answer. Without a limit, an API that accepts the connection and
+// then hangs (a stalled database, say) holds the page request open for minutes,
+// and every AutoRefresh refresh piles up behind it. Each call is one small
+// query (a page of at most 100 rows) or one small write, so 10 s is far more
+// than a healthy API needs, and short enough that the error shows up while
+// someone is still waiting.
+export const API_TIMEOUT_MS = 10_000;
+
+// A call that hit the limit rejects with a DOMException named TimeoutError,
+// from fetch() and from reading the body alike (checked on Node 22 and 26).
+// Matched by `name`, not `instanceof`, like the API's describeError does: an
+// error from another JS realm is not `instanceof Error`.
+function isTimeout(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'name' in error &&
+    error.name === 'TimeoutError'
+  );
+}
+
+// Status 0: no answer came, so there is no HTTP status to pass on.
+function unreachable(error: unknown, baseUrl: string): ApiError {
+  return new ApiError(
+    0,
+    isTimeout(error)
+      ? `The Hookrelay API at ${baseUrl} timed out after ${API_TIMEOUT_MS / 1000} s.`
+      : `Can't reach the Hookrelay API at ${baseUrl}.`,
+  );
+}
+
 async function request<T>(
   path: string,
   init: { method?: string; body?: unknown } = {},
@@ -50,9 +82,10 @@ async function request<T>(
       },
       body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
       cache: 'no-store', // always show live state
+      signal: AbortSignal.timeout(API_TIMEOUT_MS), // also covers reading the body
     });
-  } catch {
-    throw new ApiError(0, `Can't reach the Hookrelay API at ${baseUrl}.`);
+  } catch (error) {
+    throw unreachable(error, baseUrl);
   }
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as {
@@ -63,7 +96,13 @@ async function request<T>(
       : (body?.message ?? response.statusText);
     throw new ApiError(response.status, message);
   }
-  return (await response.json()) as T;
+  try {
+    return (await response.json()) as T;
+  } catch (error) {
+    // The headers came, then the body stalled until the timeout. Any other
+    // failure (invalid JSON, say) is not about the timeout and passes through.
+    throw isTimeout(error) ? unreachable(error, baseUrl) : error;
+  }
 }
 
 // Same rule as the API's ResourceIdPipe (src/common/resource-id.pipe.ts):

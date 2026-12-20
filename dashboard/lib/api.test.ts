@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { api, ApiError } from './api.ts';
 
@@ -133,4 +136,95 @@ describe('the id rule', () => {
       assert.deepEqual(calls, []);
     });
   }
+});
+
+describe('the timeout on API calls', () => {
+  // The real AbortSignal.timeout, so the abort carries the real TimeoutError,
+  // but a test waits a few milliseconds instead of 10 s.
+  const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+
+  const assertTimedOut = (promise: Promise<unknown>) =>
+    assert.rejects(promise, (error: unknown) => {
+      assert.ok(error instanceof ApiError);
+      assert.equal(error.status, 0);
+      assert.match(error.message, /timed out after 10 s/);
+      return true;
+    });
+
+  // `timeout`: if a regression made the call wait for the real 10 s, or forever,
+  // the test fails instead of hanging.
+  it(
+    'gives up on an API that never answers, quickly',
+    { timeout: 1000 },
+    async (t) => {
+      const timeout = t.mock.method(AbortSignal, 'timeout', () =>
+        realTimeout(20),
+      );
+      // Like the real fetch, it rejects with the signal's reason when it aborts.
+      globalThis.fetch = ((_url: string, init: { signal: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          init.signal.addEventListener('abort', () =>
+            reject(init.signal.reason),
+          );
+        })) as typeof fetch;
+
+      await assertTimedOut(api.listEndpoints());
+      assert.deepEqual(
+        timeout.mock.calls.map((call) => call.arguments),
+        [[10_000]],
+      );
+    },
+  );
+
+  // What Node's real fetch throws is what lib/api.ts has to recognise, so this
+  // is also tried against a real server and the real fetch.
+  type Handler = (req: IncomingMessage, res: ServerResponse) => void;
+  const hangs: [string, Handler][] = [
+    ['never answers', () => {}],
+    [
+      'stops in the middle of the answer',
+      (_req, res) => {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.write('{"data":[');
+      },
+    ],
+  ];
+  for (const [label, handler] of hangs) {
+    it(
+      `gives up on a real server that ${label}`,
+      { timeout: 2000 },
+      async (t) => {
+        t.mock.method(AbortSignal, 'timeout', () => realTimeout(100));
+        const server = createServer(handler);
+        await new Promise<void>((resolve) =>
+          server.listen(0, '127.0.0.1', resolve),
+        );
+        t.after(() => {
+          server.closeAllConnections();
+          server.close();
+        });
+        const { port } = server.address() as AddressInfo;
+        process.env.HOOKRELAY_API_URL = `http://127.0.0.1:${port}`;
+        globalThis.fetch = realFetch;
+
+        await assertTimedOut(api.listEndpoints());
+      },
+    );
+  }
+
+  it("still says it can't reach the API when the connection fails", async () => {
+    globalThis.fetch = (async () => {
+      throw new TypeError('fetch failed');
+    }) as typeof fetch;
+
+    await assert.rejects(api.listEndpoints(), (error: unknown) => {
+      assert.ok(error instanceof ApiError);
+      assert.equal(error.status, 0);
+      assert.equal(
+        error.message,
+        "Can't reach the Hookrelay API at http://api.test.",
+      );
+      return true;
+    });
+  });
 });
