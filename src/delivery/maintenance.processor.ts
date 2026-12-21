@@ -1,7 +1,8 @@
-import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
+import { InjectQueue, Processor } from '@nestjs/bullmq';
 import { OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
 import { Job, Queue } from 'bullmq';
 import { JobSchedulerKeeper } from '../queue/job-scheduler-keeper.js';
+import { LoggingWorkerHost } from '../queue/logging-worker-host.js';
 import { MAINTENANCE_QUEUE } from '../queue/queue.constants.js';
 import { Reconciler } from './reconciler.js';
 
@@ -17,7 +18,7 @@ export const RECONCILE_EVERY_MS = 30_000;
  */
 @Processor(MAINTENANCE_QUEUE)
 export class MaintenanceProcessor
-  extends WorkerHost
+  extends LoggingWorkerHost
   implements OnApplicationBootstrap, OnModuleDestroy
 {
   private readonly scheduler: JobSchedulerKeeper;

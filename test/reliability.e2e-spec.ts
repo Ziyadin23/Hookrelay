@@ -1,8 +1,12 @@
+import { jest } from '@jest/globals';
 import { getQueueToken } from '@nestjs/bullmq';
+import { Logger } from '@nestjs/common';
 import { TestingModule } from '@nestjs/testing';
-import type { Queue } from 'bullmq';
+import type { Job, Queue } from 'bullmq';
 import { DeliveryAttemptService } from '../src/delivery/delivery-attempt.service.js';
 import { DeliveryProcessor } from '../src/delivery/delivery.processor.js';
+import { MaintenanceProcessor } from '../src/delivery/maintenance.processor.js';
+import { RetentionProcessor } from '../src/delivery/retention.processor.js';
 import { DELIVERY_QUEUE } from '../src/queue/queue.constants.js';
 import { TokenBucket } from '../src/rate-limit/token-bucket.js';
 import { verifyWebhook } from '../src/signing/signature.js';
@@ -228,6 +232,128 @@ describe('Reliability', () => {
         await processor.worker.resume();
       }
     });
+  });
+
+  /** A failure of ours (Postgres, Redis), as opposed to the receiver's. */
+  describe('a failure of ours, not the receiver', () => {
+    // The Nest testing logger prints only errors, and prints them to the console.
+    // The spies see everything the worker logs and keep the output quiet.
+    const spyOnLoggerError = () =>
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const spyOnLoggerWarn = () =>
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    let errors: ReturnType<typeof spyOnLoggerError>;
+    let warnings: ReturnType<typeof spyOnLoggerWarn>;
+    beforeEach(() => {
+      errors = spyOnLoggerError();
+      warnings = spyOnLoggerWarn();
+    });
+    afterEach(() => {
+      errors.mockRestore();
+      warnings.mockRestore();
+    });
+
+    /** What was logged with `logger.error({ ...context }, message)`, in order, if the message has `text`. */
+    const logged = (spy: typeof errors | typeof warnings, text: string) =>
+      spy.mock.calls
+        .map(([context, message]) => ({
+          context: context as Record<string, unknown>,
+          message: String(message),
+        }))
+        .filter(({ message }) => message.includes(text));
+
+    it('a failure before the send is still retried by BullMQ: nothing went out, so a retry sends nothing twice', async () => {
+      await createEndpoint({ rateLimitPerSecond: 10 });
+      const bucket = worker.get(TokenBucket);
+      const take = bucket.take.bind(bucket);
+      let takes = 0;
+      bucket.take = (key, rate) =>
+        ++takes === 1
+          ? Promise.reject(new Error('Redis is down'))
+          : take(key, rate);
+      try {
+        const [delivery] = await settled((await sendEvent()).id);
+        expect(delivery).toMatchObject({
+          status: 'SUCCEEDED',
+          attemptCount: 1,
+        });
+      } finally {
+        bucket.take = take;
+      }
+
+      expect(receiver.requests).toHaveLength(1);
+      // Logged as a warning, since BullMQ is going to try again.
+      const failures = logged(warnings, 'job failed');
+      expect(failures).toHaveLength(1);
+      expect(failures[0].context).toMatchObject({
+        queue: 'deliveries',
+        attemptsMade: 1,
+        attempts: 5,
+        error: 'Error: Redis is down',
+      });
+      expect(errors).not.toHaveBeenCalled();
+    });
+
+    // BullMQ prints an error nobody listens for with console.error, as raw text, and
+    // says nothing at all about a job that failed for good or stalled.
+    it.each([
+      ['deliveries', () => worker.get(DeliveryProcessor)],
+      ['maintenance', () => worker.get(MaintenanceProcessor)],
+      ['retention', () => worker.get(RetentionProcessor)],
+    ])(
+      'the %s worker reports its errors, failed jobs and stalled jobs to the logger',
+      (queue, processor) => {
+        const bullWorker = processor().worker;
+        bullWorker.emit('error', new Error('connection lost'));
+        bullWorker.emit('stalled', 'some-job', 'active');
+        // A job on its last try, and one dropped after stalling too often (BullMQ
+        // then has no job to give).
+        const lastTry = {
+          id: 'last-try',
+          attemptsMade: 5,
+          opts: { attempts: 5 },
+        };
+        bullWorker.emit(
+          'failed',
+          lastTry as unknown as Job,
+          new Error('gave up'),
+          'active',
+        );
+        bullWorker.emit(
+          'failed',
+          undefined,
+          new Error('stalled too often'),
+          'active',
+        );
+
+        const broken = logged(errors, 'worker error');
+        expect(broken).toHaveLength(1);
+        expect(broken[0].context).toEqual({
+          queue,
+          error: 'Error: connection lost',
+        });
+        const stalled = logged(warnings, 'stalled');
+        expect(stalled).toHaveLength(1);
+        expect(stalled[0].context).toEqual({ queue, jobId: 'some-job' });
+        expect(logged(errors, 'out of retries').map((l) => l.context)).toEqual([
+          {
+            queue,
+            jobId: 'last-try',
+            attemptsMade: 5,
+            attempts: 5,
+            error: 'Error: gave up',
+          },
+          {
+            queue,
+            jobId: undefined,
+            attemptsMade: undefined,
+            attempts: 1,
+            error: 'Error: stalled too often',
+          },
+        ]);
+        expect(logged(warnings, 'will retry it')).toEqual([]);
+      },
+    );
   });
 
   describe('auto-disable', () => {

@@ -1,8 +1,9 @@
-import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { Processor } from '@nestjs/bullmq';
 import { OnApplicationBootstrap } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DelayedError, Job } from 'bullmq';
 import { EnvironmentVariables } from '../config/env.validation.js';
+import { LoggingWorkerHost } from '../queue/logging-worker-host.js';
 import { DELIVERY_QUEUE, DeliveryJobData } from '../queue/queue.constants.js';
 import {
   AttemptResult,
@@ -14,7 +15,7 @@ import {
 /** Consumes the deliveries queue: each job is one attempt. */
 @Processor(DELIVERY_QUEUE)
 export class DeliveryProcessor
-  extends WorkerHost
+  extends LoggingWorkerHost
   implements OnApplicationBootstrap
 {
   constructor(
