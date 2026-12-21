@@ -1,7 +1,10 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Dispatcher } from 'undici';
-import { isUniqueViolation } from '../common/prisma-errors.js';
+import {
+  isForeignKeyViolation,
+  isUniqueViolation,
+} from '../common/prisma-errors.js';
 import { EnvironmentVariables } from '../config/env.validation.js';
 import { Prisma } from '../generated/prisma/client.js';
 import {
@@ -25,6 +28,9 @@ import {
 } from './retry-policy.js';
 import { telegramSendMessage } from './telegram.js';
 import { TELEGRAM_AGENT, WEBHOOK_AGENT } from './webhook-agents.js';
+
+/** The foreign key from an attempt to its delivery (violated if the delivery is gone). */
+const ATTEMPT_DELIVERY_FKEY = 'delivery_attempts_delivery_id_fkey';
 
 export const USER_AGENT =
   'Hookrelay/0.1 (+https://github.com/Ziyadin23/Hookrelay)';
@@ -81,6 +87,23 @@ export class EndpointBusyError extends Error {
   }
 }
 
+/**
+ * The request went out, but Postgres refused the record of it (a deadlock
+ * victim, a pool timeout, a database that has stopped taking writes). Not a
+ * failed attempt: how the receiver answered is simply unknown.
+ *
+ * The processor must not let this fail the job. BullMQ would run the job again
+ * at once, and a run starts by sending: five tries are five sends, and when the
+ * last one fails the job is removed and the reconciler adds it back, which
+ * starts the five over, without end. So the processor puts the job back in the
+ * queue to wait, like the two errors above (but for longer each time).
+ */
+export class RecordFailedError extends Error {
+  constructor(cause: unknown) {
+    super('The attempt was sent but could not be recorded', { cause });
+  }
+}
+
 /** Thrown inside the transaction to roll it back when another run got there first. */
 class AlreadyRecordedError extends Error {}
 
@@ -109,6 +132,9 @@ interface Decision {
  * 4. Record the attempt and move the delivery forward in ONE transaction. The
  *    (deliveryId, attemptNumber) unique constraint and the attemptCount check
  *    guarantee the attempt is recorded once, however many runs reach this point.
+ *    If Postgres refuses the transaction, the request is already out and the
+ *    delivery is unchanged: RecordFailedError tells the processor to put the job
+ *    back in the queue to wait and send again, instead of failing it.
  * 5. Only after the commit, enqueue the next attempt if there is one. If that
  *    enqueue is lost, the reconciler finds the overdue PENDING delivery.
  */
@@ -402,7 +428,14 @@ export class DeliveryAttemptService {
       if (error instanceof AlreadyRecordedError || isUniqueViolation(error)) {
         return 'duplicate';
       }
-      throw error; // our own failure (e.g. DB down): let BullMQ retry the job
+      // Its endpoint was deleted (or retention purged its event) while the
+      // request was in flight: nothing is left to record into or to send again.
+      if (isForeignKeyViolation(error, ATTEMPT_DELIVERY_FKEY)) {
+        return 'not-found';
+      }
+      // The request is already out: failing the job would make BullMQ send it
+      // again (see RecordFailedError).
+      throw new RecordFailedError(error);
     }
 
     if (retryInMs !== null) {

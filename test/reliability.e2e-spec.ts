@@ -6,8 +6,12 @@ import type { Job, Queue } from 'bullmq';
 import { DeliveryAttemptService } from '../src/delivery/delivery-attempt.service.js';
 import { DeliveryProcessor } from '../src/delivery/delivery.processor.js';
 import { MaintenanceProcessor } from '../src/delivery/maintenance.processor.js';
+import { Reconciler } from '../src/delivery/reconciler.js';
 import { RetentionProcessor } from '../src/delivery/retention.processor.js';
-import { DELIVERY_QUEUE } from '../src/queue/queue.constants.js';
+import {
+  DELIVERY_QUEUE,
+  DeliveryJobData,
+} from '../src/queue/queue.constants.js';
 import { TokenBucket } from '../src/rate-limit/token-bucket.js';
 import { verifyWebhook } from '../src/signing/signature.js';
 import { MockReceiver, unusedPortUrl } from './helpers/mock-receiver.js';
@@ -234,8 +238,20 @@ describe('Reliability', () => {
     });
   });
 
-  /** A failure of ours (Postgres, Redis), as opposed to the receiver's. */
+  /**
+   * A failure of ours (Postgres, Redis), as opposed to the receiver's. What
+   * matters is whether the request has gone out: before that, running the job
+   * again sends nothing twice; after it, every run sends again (issue #82).
+   */
   describe('a failure of ours, not the receiver', () => {
+    const deliveryQueue = () =>
+      worker.get<Queue<DeliveryJobData>>(getQueueToken(DELIVERY_QUEUE));
+    /**
+     * BullMQ stores a job's wait as (when it should run) - (now), and a few
+     * milliseconds pass between the processor choosing the wait and that sum.
+     */
+    const CLOCK_SLACK_MS = 100;
+
     // The Nest testing logger prints only errors, and prints them to the console.
     // The spies see everything the worker logs and keep the output quiet.
     const spyOnLoggerError = () =>
@@ -261,6 +277,120 @@ describe('Reliability', () => {
           message: String(message),
         }))
         .filter(({ message }) => message.includes(text));
+
+    describe('a request that went out, but Postgres refuses to record', () => {
+      let eventId: string;
+      let deliveryId: string;
+
+      const acceptAttemptRecords = () =>
+        api.prisma.$executeRawUnsafe(
+          'ALTER TABLE delivery_attempts DROP CONSTRAINT IF EXISTS refuse_attempts',
+        );
+      /**
+       * From now on Postgres refuses every new attempt row, as a database that
+       * has stopped taking writes would (a failover, a full disk). The delivery
+       * can still be read, so the worker still sends.
+       */
+      const refuseAttemptRecords = async () => {
+        await acceptAttemptRecords();
+        await api.prisma.$executeRawUnsafe(
+          'ALTER TABLE delivery_attempts ADD CONSTRAINT refuse_attempts CHECK (false) NOT VALID',
+        );
+      };
+
+      /** The job of the delivery's first attempt: still in Redis, or gone. */
+      const attemptJob = () => deliveryQueue().getJob(`${deliveryId}_1`);
+
+      beforeEach(async () => {
+        await createEndpoint();
+        await refuseAttemptRecords();
+        eventId = (await sendEvent()).id;
+        deliveryId = (
+          await api.prisma.delivery.findFirstOrThrow({ where: { eventId } })
+        ).id;
+        // The worker sends, fails to record, and the job ends up waiting in Redis.
+        // (BullMQ's own retry leaves a failed job in the same state; the tests
+        // below tell the two apart.)
+        await waitFor(async () => (await attemptJob())?.isDelayed());
+      });
+      afterEach(acceptAttemptRecords);
+
+      it('logs the failure, with what is needed to follow it', () => {
+        const failures = logged(errors, 'could not be recorded');
+        expect(failures).toHaveLength(1);
+        expect(failures[0].context).toMatchObject({
+          deliveryId,
+          attempt: 1,
+          attemptsMade: 0,
+          sqlState: '23514', // check_violation, which is what the constraint raises
+          error: expect.any(String),
+        });
+      });
+
+      it('sets the job aside to wait, instead of failing it for BullMQ to retry (and send again)', async () => {
+        const job = await attemptJob();
+        expect(job).toMatchObject({ attemptsMade: 0 }); // no BullMQ retry was used
+        expect(job!.delay).toBeGreaterThanOrEqual(2_500 - CLOCK_SLACK_MS);
+        expect(receiver.requests).toHaveLength(1);
+      });
+
+      it('is not re-added by the reconciler, however late it runs: its job is still in Redis', async () => {
+        const reconciler = worker.get(Reconciler);
+        for (const hours of [1, 2, 3]) {
+          const later = new Date(Date.now() + hours * 3_600_000);
+          expect(await reconciler.reconcile(later)).toBe(0);
+        }
+        expect(receiver.requests).toHaveLength(1);
+      });
+
+      it('waits twice as long each time it fails again, and outlasts the five tries BullMQ would give it', async () => {
+        // The longest pause after the 1st, 2nd, ... failure. The pause is
+        // somewhere between half of that and all of it (jitter).
+        const longest = [5_000, 10_000, 20_000, 40_000, 80_000, 160_000];
+        for (const [index, ceiling] of longest.entries()) {
+          const failures = index + 1;
+          const job = await attemptJob();
+          // BullMQ would have dropped a job that failed five times; this is the sixth.
+          expect(job).toBeDefined();
+          expect(job!.data).toMatchObject({ recordFailures: failures });
+          expect(job!.delay).toBeGreaterThanOrEqual(
+            ceiling / 2 - CLOCK_SLACK_MS,
+          );
+          expect(job!.delay).toBeLessThanOrEqual(ceiling);
+          if (failures === longest.length) break;
+
+          // End the pause now, as the clock would, and wait for the next failure.
+          await job!.promote();
+          await waitFor(
+            async () =>
+              receiver.requests.length === failures + 1 &&
+              (await attemptJob())?.isDelayed(),
+          );
+        }
+
+        const later = new Date(Date.now() + 3_600_000);
+        expect(await worker.get(Reconciler).reconcile(later)).toBe(0);
+        expect(receiver.requests).toHaveLength(longest.length); // one send per run
+      });
+
+      it('is sent again once Postgres takes the record, and recorded as the one attempt it is', async () => {
+        await acceptAttemptRecords();
+        await (await attemptJob())!.promote(); // the wait is over
+        const [delivery] = await settled(eventId);
+
+        expect(delivery).toMatchObject({
+          status: 'SUCCEEDED',
+          attemptCount: 1,
+        });
+        expect(delivery.attempts.map((a) => a.outcome)).toEqual(['SUCCESS']);
+        // At-least-once: the first send could not be recorded, so it goes again,
+        // with the same webhook-id for the receiver to dedupe on.
+        expect(receiver.requests.map((r) => r.headers['webhook-id'])).toEqual([
+          eventId,
+          eventId,
+        ]);
+      });
+    });
 
     it('a failure before the send is still retried by BullMQ: nothing went out, so a retry sends nothing twice', async () => {
       await createEndpoint({ rateLimitPerSecond: 10 });
@@ -292,6 +422,26 @@ describe('Reliability', () => {
         error: 'Error: Redis is down',
       });
       expect(errors).not.toHaveBeenCalled();
+    });
+
+    it('a delivery deleted while its request is in flight is dropped quietly: nothing is left to record or to send again', async () => {
+      const endpoint = await createEndpoint();
+      receiver.respondWith({ status: 200, delayMs: 500 });
+      const event = await sendEvent();
+      await waitFor(async () => receiver.requests.length === 1); // the request is out
+      const delivery = await api.prisma.delivery.findFirstOrThrow({
+        where: { eventId: event.id },
+      });
+      await api.prisma.endpoint.delete({ where: { id: endpoint.id } }); // and takes its deliveries with it
+
+      // The receiver answers, the worker finds nothing to record into, the job ends.
+      await waitFor(
+        async () =>
+          (await deliveryQueue().getJob(`${delivery.id}_1`)) === undefined,
+        { timeoutMs: 2_000 },
+      );
+      expect(logged(errors, 'could not be recorded')).toEqual([]);
+      expect(receiver.requests).toHaveLength(1);
     });
 
     // BullMQ prints an error nobody listens for with console.error, as raw text, and

@@ -65,6 +65,39 @@ export function busyRetryDelayMs(
   return Math.floor(floor + random() * (timeoutMs - floor));
 }
 
+/** The first pause after a send that could not be recorded; each further refusal doubles it. */
+export const RECORD_RETRY_BASE_MS = 5_000;
+/** The longest pause (before jitter): a long outage then costs one extra send per ten minutes. */
+export const RECORD_RETRY_MAX_MS = 600_000;
+
+/**
+ * How long a job waits before sending again, after its request went out but
+ * Postgres refused the record of it. `failures` counts the refusals so far,
+ * this one included (1, 2, 3, ...).
+ *
+ * The send already happened, so running the job again sends again, and that is
+ * all this pause is for: it paces the duplicates. It starts short, because most
+ * refusals clear in seconds (a deadlock victim, a pool timeout), and doubles up
+ * to a cap, because one that doesn't (a database that has stopped taking
+ * writes) would otherwise cost the receiver a duplicate every few seconds until
+ * it ends.
+ *
+ * Between half the ceiling and all of it, not the full jitter of the retry
+ * schedule (ADR 0004): a pause near zero would send again at once, which is
+ * what this exists to prevent. The randomness still spreads out the jobs that
+ * failed in the same outage, so they don't all send again together.
+ */
+export function recordRetryDelayMs(
+  failures: number,
+  random: () => number = Math.random,
+): number {
+  const ceiling = Math.min(
+    RECORD_RETRY_BASE_MS * 2 ** (failures - 1),
+    RECORD_RETRY_MAX_MS,
+  );
+  return Math.floor(ceiling / 2 + random() * (ceiling / 2));
+}
+
 /** Total attempts the schedule allows: the immediate one plus one per delay. */
 export function maxAttempts(schedule: readonly number[]): number {
   return schedule.length + 1;

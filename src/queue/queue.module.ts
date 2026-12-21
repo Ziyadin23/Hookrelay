@@ -20,7 +20,12 @@ const defaultJobOptions = {
   removeOnFail: true,
   // A *receiver* failing is not a job failure: it's recorded and the job
   // completes. A job only fails when *we* fail (e.g. Postgres is unreachable);
-  // then BullMQ retries it a few times before the reconciler takes over.
+  // then BullMQ retries it a few times before the reconciler takes over. That is
+  // safe while nothing has been sent: a run starts by reading Postgres and
+  // taking the endpoint's limits, and a retry just repeats that. After the send
+  // it is not (each run sends again), so a failure to record the attempt does
+  // not fail the job: the processor puts it back in the queue to wait instead
+  // (RecordFailedError).
   attempts: 5,
   backoff: { type: 'exponential', delay: 1000 },
 };

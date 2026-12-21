@@ -2,6 +2,7 @@ import { Processor } from '@nestjs/bullmq';
 import { OnApplicationBootstrap } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DelayedError, Job } from 'bullmq';
+import { postgresSqlState } from '../common/prisma-errors.js';
 import { EnvironmentVariables } from '../config/env.validation.js';
 import { LoggingWorkerHost } from '../queue/logging-worker-host.js';
 import { DELIVERY_QUEUE, DeliveryJobData } from '../queue/queue.constants.js';
@@ -10,7 +11,9 @@ import {
   DeliveryAttemptService,
   EndpointBusyError,
   RateLimitedError,
+  RecordFailedError,
 } from './delivery-attempt.service.js';
+import { recordRetryDelayMs } from './retry-policy.js';
 
 /** Consumes the deliveries queue: each job is one attempt. */
 @Processor(DELIVERY_QUEUE)
@@ -60,7 +63,61 @@ export class DeliveryProcessor
         await job.moveToDelayed(Date.now() + error.retryInMs, token);
         throw new DelayedError();
       }
+      if (error instanceof RecordFailedError) {
+        return this.putBackAfterRefusedRecord(job, token, error);
+      }
       throw error;
     }
+  }
+
+  /**
+   * The request went out and Postgres refused the record of it, so the delivery
+   * is unchanged: still PENDING, still due. Put the job back in the queue to wait
+   * and send again, for longer each time (recordRetryDelayMs). It is not failed:
+   *
+   * - BullMQ would run it again after a second or two, and a run starts by
+   *   sending. Five tries are five sends; then `removeOnFail` drops the job and
+   *   the reconciler, which only has to see "PENDING, overdue, no job", adds it
+   *   back. The reconcile tick would become the retry clock, sending five
+   *   webhooks every 30 seconds for as long as the refusal lasts (issue #82).
+   * - A waiting job is still in Redis, so the reconciler leaves the delivery
+   *   alone. Nothing here needs Postgres, so it holds when Postgres is the
+   *   problem. (With Postgres down altogether nothing is sent at all: a run
+   *   starts by reading the delivery.)
+   * - The wait is not a BullMQ attempt (moveToDelayed skips it), so the retries
+   *   BullMQ keeps for failures before the send stay whole.
+   *
+   * Logged as an error: until the record goes through, the delivery looks as if
+   * it has not been tried, and its receiver is getting duplicates.
+   */
+  private async putBackAfterRefusedRecord(
+    job: Job<DeliveryJobData>,
+    token: string | undefined,
+    error: RecordFailedError,
+  ): Promise<never> {
+    const recordFailures = (job.data.recordFailures ?? 0) + 1;
+    const retryInMs = recordRetryDelayMs(recordFailures);
+    const sqlState = postgresSqlState(error.cause);
+    this.logger.error(
+      {
+        deliveryId: job.data.deliveryId,
+        attempt: job.data.attemptNumber,
+        attemptsMade: job.attemptsMade,
+        recordFailures,
+        retryInMs,
+        ...(sqlState ? { sqlState } : {}),
+        error: String(error.cause),
+      },
+      'attempt was sent but could not be recorded; the job waits, then sends again',
+    );
+    // The send used up the rate-limit token this job may have been holding
+    // (rateLimitReserved), and the next run sends again, so it takes a new one.
+    await job.updateData({
+      ...job.data,
+      recordFailures,
+      rateLimitReserved: false,
+    });
+    await job.moveToDelayed(Date.now() + retryInMs, token);
+    throw new DelayedError();
   }
 }
