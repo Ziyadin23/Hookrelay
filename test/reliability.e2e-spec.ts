@@ -3,6 +3,7 @@ import { getQueueToken } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { TestingModule } from '@nestjs/testing';
 import type { Job, Queue } from 'bullmq';
+import type { Redis } from 'ioredis';
 import { DeliveryAttemptService } from '../src/delivery/delivery-attempt.service.js';
 import { DeliveryProcessor } from '../src/delivery/delivery.processor.js';
 import { MaintenanceProcessor } from '../src/delivery/maintenance.processor.js';
@@ -13,6 +14,7 @@ import {
   DeliveryJobData,
 } from '../src/queue/queue.constants.js';
 import { TokenBucket } from '../src/rate-limit/token-bucket.js';
+import { REDIS } from '../src/redis/redis.module.js';
 import { verifyWebhook } from '../src/signing/signature.js';
 import { MockReceiver, unusedPortUrl } from './helpers/mock-receiver.js';
 import {
@@ -888,6 +890,44 @@ describe('Reliability', () => {
       const reserved = await bucket.take(key, 5);
       await sleep(reserved + 200 + 20); // the reserved token, then one more
       expect(await bucket.take(key, 5)).toBe(0);
+    });
+
+    // The twin of "is not thrown off by a clock that stepped backwards" in
+    // test/ingest-token-bucket.e2e-spec.ts. The script reads Redis's own clock,
+    // which a test can't fake, so these write the bucket as a backwards step
+    // leaves it: empty, and stamped an hour ahead of that clock.
+    describe('after the clock of Redis stepped backwards', () => {
+      const stampAnHourAhead = (key: string) =>
+        worker
+          .get<Redis>(REDIS)
+          .hset(
+            `hookrelay:ratelimit:${key}`,
+            'tokens',
+            '0',
+            'ts',
+            String(Date.now() + 3_600_000),
+          );
+
+      it('the token bucket is not thrown off: the wait is one slot, not an hour', async () => {
+        const bucket = worker.get(TokenBucket);
+        const key = `test-clock-${Date.now()}`;
+        await stampAnHourAhead(key);
+
+        // No token left, so the one reserved is 1/5 s away.
+        expect(await bucket.take(key, 5)).toBe(200);
+      });
+
+      it('the token bucket recovers: it is stamped with the present again, so it refills as usual', async () => {
+        const bucket = worker.get(TokenBucket);
+        const key = `test-recovers-${Date.now()}`;
+        await stampAnHourAhead(key);
+
+        const reserved = await bucket.take(key, 5);
+        expect(reserved).toBe(200);
+        // Still stamped an hour ahead, it would not refill for an hour.
+        await sleep(reserved + 200 + 100); // the reserved token, then one more
+        expect(await bucket.take(key, 5)).toBe(0);
+      });
     });
 
     it('spreads deliveries out without using up attempts', async () => {

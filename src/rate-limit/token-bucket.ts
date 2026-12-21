@@ -21,6 +21,14 @@ import { REDIS } from '../redis/redis.module.js';
  * Why Lua: the script runs atomically, so two workers can't both read
  * "1 token left" and both take it. Why Redis's own clock (TIME): workers on
  * different machines may disagree about the time; Redis is one clock for all.
+ *
+ * Even that clock can step backwards (a time sync, a restored VM), which leaves
+ * the stored timestamp in the future. The refill then counts as zero, not as
+ * negative: a negative one would put the bucket into debt for the whole step,
+ * and every job for the endpoint would wait that long. The timestamp is
+ * rewritten with the current time on every take (not kept as the later of the
+ * two, which would stay in the future and stop the refill), so the bucket
+ * refills as usual from the next take on. The ingest bucket has the same guard.
  */
 const TAKE_TOKEN = `
 local rate = tonumber(ARGV[1])
@@ -29,7 +37,8 @@ local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 local bucket = redis.call('HMGET', KEYS[1], 'tokens', 'ts')
 local tokens = tonumber(bucket[1]) or rate
 local ts = tonumber(bucket[2]) or now
-tokens = math.min(rate, tokens + (now - ts) * rate / 1000)
+-- max(0, ...): after a clock step backwards, the wait must not turn into hours
+tokens = math.min(rate, tokens + math.max(0, now - ts) * rate / 1000)
 tokens = tokens - 1 -- always take; below 0 means reserved in advance
 local wait = 0
 if tokens < 0 then
