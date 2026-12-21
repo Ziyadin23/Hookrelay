@@ -66,6 +66,7 @@ receiver can never slow down ingestion, and each scales on its own.
 | Redis loses its data | Each worker re-creates the reconciler's schedule (and the cleanup's) within about a minute; the reconciler then rebuilds the queue from PENDING deliveries |
 | Worker dies before sending | BullMQ sees the job's lock expire; another worker runs it |
 | Worker dies after sending, before recording | Job reruns and **sends again** (at-least-once); attempt recorded once |
+| Postgres refuses the record after sending | The worker logs an error and puts the job back in the queue to wait (5s, doubling up to 10 min), then **sends again**; it does not retry at once and the reconciler leaves it alone |
 | Worker dies holding an endpoint's concurrency slot | The slot is a lease: it expires on its own `DELIVERY_TIMEOUT_MS` + 5s after it was taken, so the endpoint isn't blocked for good |
 | Two workers run the same attempt | Unique constraint + optimistic lock: one records it, the other rolls back |
 

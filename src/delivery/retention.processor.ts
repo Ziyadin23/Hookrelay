@@ -1,7 +1,8 @@
-import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
+import { InjectQueue, Processor } from '@nestjs/bullmq';
 import { OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
 import { Job, Queue } from 'bullmq';
 import { JobSchedulerKeeper } from '../queue/job-scheduler-keeper.js';
+import { LoggingWorkerHost } from '../queue/logging-worker-host.js';
 import { RETENTION_QUEUE } from '../queue/queue.constants.js';
 import { RetentionService } from './retention.js';
 
@@ -16,7 +17,7 @@ export const CLEANUP_EVERY_MS = 60 * 60 * 1000;
  */
 @Processor(RETENTION_QUEUE)
 export class RetentionProcessor
-  extends WorkerHost
+  extends LoggingWorkerHost
   implements OnApplicationBootstrap, OnModuleDestroy
 {
   private readonly scheduler: JobSchedulerKeeper;

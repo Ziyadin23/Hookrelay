@@ -16,6 +16,11 @@ export interface DeliveryJobData {
    * holds a reserved token, so it sends without taking another.
    */
   rateLimitReserved?: boolean;
+  /**
+   * How many times the request was sent but Postgres refused the record of it.
+   * The job waits after each, for longer each time (see recordRetryDelayMs).
+   */
+  recordFailures?: number;
 }
 
 /**

@@ -4,6 +4,7 @@ import {
   nextRetryDelayMs,
   parseDuration,
   parseRetrySchedule,
+  recordRetryDelayMs,
 } from './retry-policy.js';
 
 describe('parseDuration', () => {
@@ -105,5 +106,39 @@ describe('busyRetryDelayMs (an endpoint at its concurrency limit)', () => {
     // ...and every tenth of the window gets some.
     const buckets = new Set(delays.map((d) => Math.floor((d - 2_500) / 750)));
     expect(buckets.size).toBe(10);
+  });
+});
+
+describe('recordRetryDelayMs (a request went out, but Postgres refused the record)', () => {
+  it('starts at 5s and doubles with every failure, up to 10 minutes', () => {
+    // random() -> 1 would be the longest pause; just under it is the most we ever wait.
+    const longest = (failures: number) =>
+      recordRetryDelayMs(failures, () => 0.999999);
+    expect([1, 2, 3, 4, 5, 6, 7, 8, 9].map(longest)).toEqual([
+      4_999, 9_999, 19_999, 39_999, 79_999, 159_999, 319_999, 599_999, 599_999,
+    ]);
+  });
+
+  it('waits between half of the ceiling and all of it', () => {
+    expect(recordRetryDelayMs(1, () => 0)).toBe(2_500);
+    expect(recordRetryDelayMs(1, () => 0.5)).toBe(3_750);
+    expect(recordRetryDelayMs(3, () => 0)).toBe(10_000);
+  });
+
+  it('stays at the cap however long Postgres keeps refusing', () => {
+    for (const failures of [8, 50, 5_000]) {
+      expect(recordRetryDelayMs(failures, () => 0)).toBe(300_000);
+      expect(recordRetryDelayMs(failures, () => 0.999999)).toBe(599_999);
+    }
+  });
+
+  it('never sends again at once, so a refused record is not a busy loop', () => {
+    const delays = Array.from({ length: 2_000 }, () => recordRetryDelayMs(1));
+    expect(Math.min(...delays)).toBeGreaterThanOrEqual(2_500);
+    expect(Math.max(...delays)).toBeLessThan(5_000);
+  });
+
+  it('returns whole milliseconds', () => {
+    expect(Number.isInteger(recordRetryDelayMs(2, () => 0.123456))).toBe(true);
   });
 });
