@@ -405,6 +405,7 @@ process({ deliveryId, attemptNumber }):
 | Before the HTTP call | BullMQ notices the lock expired ("stalled") and reruns the job | Fine |
 | After the HTTP call, before the DB commit | Job reruns and **sends again** | Receiver may get a duplicate (that's at-least-once). Attempt recorded once |
 | After the DB commit, before enqueuing the retry | No job exists, but the DB says PENDING with `nextAttemptAt` in the past | Reconciler re-enqueues |
+| After the HTTP call, Postgres refuses the record *(added in #82)* | The delivery is unchanged. The job is not failed (BullMQ would send again at once): it is put back in the queue to wait 5s, doubling up to 10 min, and an error is logged | Receiver gets a paced duplicate per wait, not five sends every 30s |
 | Two workers somehow run the same attempt | The second commit hits the unique constraint / optimistic lock and rolls back | Recorded once |
 | While holding an endpoint's slot *(added in hardening)* | The slot is a lease that expires on its own, `DELIVERY_TIMEOUT_MS` + 5s after it was taken | The endpoint is short of a slot for at most that long |
 
@@ -637,6 +638,10 @@ Changes made during Phase 2:
     job throws and BullMQ retries it (5 tries, exponential backoff from 1s).
     Finished and failed jobs are removed from Redis immediately (Postgres keeps the
     history), so the reconciler can always re-add a missing job under the same ID.
+    *Exception (#82):* if Postgres refuses the record **after** the request was
+    sent, the job does not throw, because every BullMQ retry would send again. It
+    is put back in the queue to wait (5s, doubling up to 10 min) and an error is
+    logged. See ADR 0005.
 12. **The reconciler runs on its own `maintenance` queue** with a BullMQ job
     scheduler, every 30s. It picks up PENDING deliveries more than 60s overdue.
 13. **Phase 2 doesn't retry yet:** the first failed attempt ends the delivery as

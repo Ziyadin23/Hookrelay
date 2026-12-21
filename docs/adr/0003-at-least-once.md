@@ -17,8 +17,10 @@ header, which is the event ID and stays the same on every retry and replay.
 - An attempt is recorded in one transaction guarded by a unique constraint on
   `(deliveryId, attemptNumber)`, plus an optimistic check on `attemptCount`, so
   duplicate *jobs* can't produce duplicate *records* or extra scheduled retries.
-- The only remaining duplicate is the unavoidable one: a crash between sending
-  and recording.
+- The only remaining duplicates are the unavoidable ones: a crash between
+  sending and recording, and a record that Postgres refuses after the send. The
+  second is paced, not endless: the job waits 5 seconds, doubling up to 10
+  minutes, before it sends again ([ADR 0005](0005-one-job-per-attempt.md)).
 
 ## Consequences
 - Receivers must be idempotent. The README and `scripts/demo-receiver.ts` show
