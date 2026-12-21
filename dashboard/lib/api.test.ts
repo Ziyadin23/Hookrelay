@@ -160,6 +160,16 @@ describe('the timeout on API calls', () => {
       const timeout = t.mock.method(AbortSignal, 'timeout', () =>
         realTimeout(20),
       );
+      // A real fetch holds a socket while the request is in flight, and that
+      // keeps Node's event loop running. This fake holds nothing, and the timer
+      // behind AbortSignal.timeout is unref'd on purpose, so the loop would run
+      // dry before the 20 ms are up. Node 22's test runner reads an empty loop
+      // as "nothing more will happen" and cancels every test still pending.
+      // Node 26's waits, so without this handle the test passes there and fails
+      // only on Node 22, which CI runs. This handle stands in for the socket,
+      // and t.after lets go of it.
+      const socket = setInterval(() => {}, 1000);
+      t.after(() => clearInterval(socket));
       // Like the real fetch, it rejects with the signal's reason when it aborts.
       globalThis.fetch = ((_url: string, init: { signal: AbortSignal }) =>
         new Promise((_resolve, reject) => {
