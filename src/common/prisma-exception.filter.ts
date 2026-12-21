@@ -6,16 +6,31 @@ import {
   ExceptionFilter,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { BaseExceptionFilter } from '@nestjs/core';
+import type { Response } from 'express';
 import { Prisma } from '../generated/prisma/client.js';
-import { isDataException, postgresSqlState } from './prisma-errors.js';
+import {
+  isDataException,
+  isDeadlock,
+  postgresSqlState,
+} from './prisma-errors.js';
+
+/**
+ * Retry-After for a deadlock, in whole seconds: the least there is. The other
+ * transaction of a deadlock is a short write, and it has finished by the time
+ * the caller's request is back.
+ */
+const DEADLOCK_RETRY_AFTER_SECONDS = 1;
 
 /**
  * Turns the Prisma errors a client can legitimately cause into proper HTTP
  * responses instead of a 500: a record that is not there (404), a duplicate
- * (409), and a value Postgres refuses to store (400). Everything else falls
- * through to Nest's default.
+ * (409), and a value Postgres refuses to store (400). A request that Postgres
+ * aborted as a deadlock victim is answered 503 with a Retry-After: nothing was
+ * applied, and asking again is safe. Everything else falls through to Nest's
+ * default.
  */
 @Catch(Prisma.PrismaClientKnownRequestError)
 export class PrismaExceptionFilter
@@ -45,6 +60,27 @@ export class PrismaExceptionFilter
       return super.catch(
         new BadRequestException(
           'The request contains a value that cannot be stored',
+        ),
+        host,
+      );
+    }
+    // The safety net for routes that don't retry, and for a retry that
+    // deadlocked again. Postgres rolled the whole request back, so asking again
+    // is safe. 503 + Retry-After is HTTP's "try again shortly", which clients
+    // and proxies know how to act on; a 500 only says that something broke,
+    // and a 409 would read as "your request is wrong".
+    if (isDeadlock(error)) {
+      this.logger.warn(
+        { prismaCode: error.code },
+        'Postgres aborted a request as the victim of a deadlock; answering 503',
+      );
+      host
+        .switchToHttp()
+        .getResponse<Response>()
+        .setHeader('Retry-After', String(DEADLOCK_RETRY_AFTER_SECONDS));
+      return super.catch(
+        new ServiceUnavailableException(
+          'The request conflicted with another one and was not applied; try it again',
         ),
         host,
       );
