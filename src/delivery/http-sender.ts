@@ -1,5 +1,6 @@
 import { type Dispatcher, fetch, type Response } from 'undici';
 import { findBlockedAddressError } from '../security/guarded-lookup.js';
+import { unsendableUrlReason } from '../security/url-syntax.js';
 
 export const MAX_STORED_RESPONSE_BYTES = 1024;
 
@@ -31,6 +32,12 @@ export interface SendResult {
    * the text of `error`. A private address won't become public by retrying.
    */
   blocked?: true;
+  /**
+   * The URL cannot be parsed, or uses a port fetch refuses, so nothing was
+   * sent. Only ever set to true, and decided by unsendableUrlReason, never by
+   * the text of `error`. The same URL fails the same way every time.
+   */
+  invalidUrl?: true;
 }
 
 /** An attempt the SSRF guard refused: it never left. */
@@ -54,6 +61,16 @@ export function blockedResult(message: string, responseTimeMs = 0): SendResult {
 export async function sendWebhook(request: SendRequest): Promise<SendResult> {
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
+  const problem = unsendableUrlReason(request.url);
+  if (problem) {
+    return {
+      statusCode: null,
+      responseTimeMs: elapsed(),
+      responseBody: null,
+      error: storableText(problem),
+      invalidUrl: true,
+    };
+  }
   try {
     const response = await fetch(request.url, {
       method: 'POST',

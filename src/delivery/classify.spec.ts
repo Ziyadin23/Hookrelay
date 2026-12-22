@@ -30,3 +30,15 @@ describe('classify', () => {
     expect(classify({ statusCode: null })).toBe(RETRYABLE_FAILURE);
   });
 });
+
+describe('classify a URL that cannot be sent to', () => {
+  it('is permanent even though there is no status code', () => {
+    expect(classify({ statusCode: null, invalidUrl: true })).toBe(
+      PERMANENT_FAILURE,
+    );
+  });
+
+  it('still treats a plain network failure as retryable', () => {
+    expect(classify({ statusCode: null })).toBe(RETRYABLE_FAILURE);
+  });
+});

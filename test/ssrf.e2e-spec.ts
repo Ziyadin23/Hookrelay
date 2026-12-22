@@ -9,6 +9,7 @@ import {
 } from '../src/security/guarded-lookup.js';
 import { BlockedUrlError, UrlPolicy } from '../src/security/url-policy.js';
 import { dnsNotFound, FakeDns } from './helpers/fake-dns.js';
+import { UNSENDABLE_URLS } from './helpers/unsendable-urls.js';
 import { MockReceiver } from './helpers/mock-receiver.js';
 import { strictUrlPolicy, strictWithDns } from './helpers/strict-url-policy.js';
 import {
@@ -92,6 +93,51 @@ describe('SSRF guard', () => {
       .send({ url })
       .expect(400);
     expect(res.body.message).toMatch(/private or reserved address/);
+  });
+
+  it.each(UNSENDABLE_URLS)(
+    'answers 400, not 500, for %s (strict policy)',
+    async (url, message) => {
+      dns.reset(['93.184.215.14']); // a public name: only the URL itself is wrong
+      const created = await api
+        .http()
+        .post('/v1/endpoints')
+        .set(auth)
+        .send({ url })
+        .expect(400);
+      expect(created.body.message).toMatch(message);
+
+      const { body } = await api
+        .http()
+        .post('/v1/endpoints')
+        .set(auth)
+        .send({ url: 'https://93.184.215.14/hook' })
+        .expect(201);
+      await api
+        .http()
+        .patch(`/v1/endpoints/${body.id}`)
+        .set(auth)
+        .send({ url })
+        .expect(400);
+    },
+  );
+
+  // Saved before these checks existed: one attempt, then FAILED. It used to be
+  // RETRYABLE for the whole schedule, and counted toward auto-disable.
+  it.each([
+    'http://example.com:25/hook',
+    'http://foo.0x1/hook',
+    'http://[fe80::1%25eth0]/hook',
+  ])('dead-letters an already stored %s after one attempt', async (url) => {
+    const endpoint = await storeEndpoint(url);
+    await postEvent();
+
+    const delivery = await waitFor(() => settledDelivery(endpoint.id));
+
+    expect(delivery.status).toBe('FAILED');
+    expect(delivery.attempts).toHaveLength(1);
+    expect(delivery.attempts[0].outcome).toBe('PERMANENT_FAILURE');
+    expect(delivery.attempts[0].statusCode).toBeNull();
   });
 
   it('accepts a public address', async () => {

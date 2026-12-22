@@ -338,3 +338,31 @@ describe('sendWebhook through a guarded Agent', () => {
     expect(result.blocked).toBeUndefined();
   });
 });
+
+describe('sendWebhook with a URL that cannot be sent to', () => {
+  // The dispatcher is never used: nothing is sent, so a bad one proves it.
+  const neverUsed = {
+    dispatch: () => {
+      throw new Error('should not connect');
+    },
+  } as unknown as Agent;
+
+  it.each([
+    'http://foo.0x1/hook',
+    'http://[fe80::1%25eth0]/hook',
+    'http://a\u200d.example/hook',
+    'http://127.0.0.1:25/hook',
+    'https://example.com:6000/hook',
+  ])('answers invalidUrl, without sending, for %s', async (url) => {
+    const result = await sendWebhook({
+      url,
+      headers: {},
+      body: '{}',
+      timeoutMs: 1000,
+      dispatcher: neverUsed,
+    });
+
+    expect(result).toMatchObject({ statusCode: null, invalidUrl: true });
+    expect(result.error).toMatch(/cannot be parsed|not allowed/);
+  });
+});
