@@ -157,6 +157,19 @@ export class EnvironmentVariables {
   @Min(0)
   INGEST_RATE_LIMIT_PER_SECOND: number = 100;
 
+  /**
+   * The most endpoints one application may have. Every event is fanned out to
+   * all of them in one transaction, which Prisma ends after 5 s: at 1,000
+   * endpoints an event took 0.4 s, at 12,000 3.7 s, and at 25,000 the event
+   * failed with a 500 and stored nothing. 1,000 leaves more than ten times
+   * the headroom. Over it, creating an endpoint answers 409; existing
+   * endpoints are kept. At least 1: a blank value is read as 0 and rejected.
+   */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  MAX_ENDPOINTS_PER_APPLICATION: number = 1000;
+
   @IsIn(LOG_LEVELS)
   LOG_LEVEL: (typeof LOG_LEVELS)[number] = 'info';
 }
