@@ -87,6 +87,17 @@ services:
     restart: unless-stopped
     # Time to finish in-flight deliveries after SIGTERM (default is 10s).
     stop_grace_period: 30s
+    # The worker has no port, so it beats a file while its queue consumers run, and
+    # this fails once the beat is 30 s old (src/queue/worker-heartbeat.ts). It is
+    # also in the Dockerfile, but podman builds OCI images by default and those drop
+    # a Dockerfile HEALTHCHECK. Nothing restarts an unhealthy container: this makes
+    # a wedged worker visible in `ps`, it does not heal it.
+    healthcheck:
+      test: ['CMD', 'node', 'dist/worker-healthcheck.js']
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 2
 
 volumes:
   postgres-data:
