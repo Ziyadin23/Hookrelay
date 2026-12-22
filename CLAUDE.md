@@ -49,8 +49,11 @@ SWE student who must be able to explain every design decision in interviews.
   is ignored and the whole project runs.
 - After rebasing onto a change to `package.json` or the lockfile (a new
   dependency, say), run `npm ci`. It also regenerates the Prisma client.
-- `npm run lint`, `npm run typecheck`, and `npm run build` must all pass before
-  committing.
+- `npm run check` (CI's main job: format check, lint, typecheck, build, tests;
+  needs the compose stack) must pass before committing, and for dashboard
+  changes `npm run check:dashboard` too (after `npm ci` in `dashboard/`). A hook
+  in `.claude/` formats what Claude's Edit and Write tools change; other agents,
+  and edits made through the shell, still need `npm run format`.
 - After editing `prisma/schema.prisma`: `npm run db:migrate -- --name <change>`,
   then `npm run db:generate`. Prisma 7's `migrate dev` does **not** regenerate the
   client.
