@@ -236,10 +236,29 @@ export class EndpointsService {
     }
   }
 
+  /**
+   * Deletes the endpoint's deliveries first and the endpoint after, in one
+   * transaction. A worker recording a failed delivery locks the delivery row
+   * and then the endpoint row (the failure count). A plain endpoint delete
+   * takes them the other way round (the endpoint row, then its delivery rows in
+   * the cascade), and two transactions that take the same locks in opposite
+   * orders deadlock. In the worker's order, the delete just waits behind a
+   * worker that is recording, holding nothing the worker needs.
+   *
+   * A delivery inserted after the first statement is still removed, by the
+   * endpoint's cascade. The deadlock window is then only a delivery created and
+   * recorded within the few milliseconds between the two statements; if it
+   * happens, PrismaExceptionFilter answers 503 and the caller asks again.
+   */
   async remove(applicationId: string, id: string): Promise<void> {
     // No separate read needed: a row that isn't ours matches nothing, and
     // Prisma's P2025 ("record not found") is mapped to 404 by PrismaExceptionFilter.
-    await this.prisma.endpoint.delete({ where: { id, applicationId } });
+    await this.prisma.$transaction([
+      this.prisma.delivery.deleteMany({
+        where: { endpointId: id, endpoint: { applicationId } },
+      }),
+      this.prisma.endpoint.delete({ where: { id, applicationId } }),
+    ]);
   }
 }
 

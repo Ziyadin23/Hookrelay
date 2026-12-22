@@ -64,8 +64,8 @@ export class PrismaExceptionFilter
         host,
       );
     }
-    // The safety net for routes that don't retry, and for a retry that
-    // deadlocked again. Postgres rolled the whole request back, so asking again
+    // The safety net for a deadlock that gets past the lock order of the
+    // deletes (or any other route that takes locks in opposite orders). Postgres rolled the whole request back, so asking again
     // is safe. 503 + Retry-After is HTTP's "try again shortly", which clients
     // and proxies know how to act on; a 500 only says that something broke,
     // and a 409 would read as "your request is wrong".

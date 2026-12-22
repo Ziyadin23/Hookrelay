@@ -20,23 +20,28 @@ export async function waitForBlockedQuery(prisma: PrismaService, atLeast = 1) {
   });
 }
 
+/** The client Prisma hands to an interactive transaction. */
+type Tx = Parameters<Parameters<PrismaService['$transaction']>[0]>[0];
+
 /**
  * Runs `body` inside an interactive transaction that stays open until the
- * returned `commit()` is called. Resolves with `commit` and a `done` promise
- * that settles when the transaction has committed.
+ * returned `commit()` is called. Resolves with `commit`, a `done` promise that
+ * settles when the transaction has committed, and `tx`, the transaction's
+ * client: a test can run more statements in it later, e.g. to ask for a lock
+ * once another request is waiting behind the first one.
  */
 export async function holdTransaction(
   prisma: PrismaService,
-  body: (
-    tx: Parameters<Parameters<PrismaService['$transaction']>[0]>[0],
-  ) => Promise<unknown>,
+  body: (tx: Tx) => Promise<unknown>,
 ) {
   let commit!: () => void;
   const release = new Promise<void>((resolve) => (commit = resolve));
   let opened!: () => void;
   const ready = new Promise<void>((resolve) => (opened = resolve));
+  let held!: Tx;
   const done = prisma.$transaction(
     async (tx) => {
+      held = tx;
       await body(tx);
       opened();
       await release;
@@ -45,5 +50,5 @@ export async function holdTransaction(
   );
   // If `body` throws, `done` rejects before `opened` runs: surface that.
   await Promise.race([ready, done]);
-  return { commit, done };
+  return { commit, done, tx: held };
 }

@@ -28,6 +28,9 @@ import { flushTestRedis } from './helpers/test-redis.js';
  * its foreign key fail.
  *
  * No worker runs here: nothing is delivered, and the jobs just sit in the queue.
+ *
+ * The last block is a different race: the delete against a worker that records
+ * a failure for the endpoint, and against ingestion (#83).
  */
 describe('Deleting an endpoint while a request is using it', () => {
   let ctx: TestContext;
@@ -266,6 +269,95 @@ describe('Deleting an endpoint while a request is using it', () => {
         skippedDisabledEndpointIds: [],
       });
       expect(await queuedDeliveryIds()).toEqual([res.body.data[0].id]);
+    });
+  });
+
+  describe('DELETE /v1/endpoints/:id', () => {
+    /**
+     * A worker's record() locks the delivery row (the attempt insert, the
+     * delivery update) and then the endpoint row (countFailure). If the delete
+     * took them the other way round (the endpoint row, then its delivery rows
+     * in the cascade), the two would deadlock, and Postgres would abort one of
+     * them after `deadlock_timeout` (1 s). So the delete deletes the
+     * deliveries first and the endpoint after: the same order as the worker.
+     *
+     * The test plays the worker by hand, in record()'s order:
+     *  1. the "worker" locks a delivery row;
+     *  2. the delete starts and waits for that row, holding nothing else;
+     *  3. the "worker" asks for the endpoint row and gets it at once: the
+     *     delete does not have it. (Before, the delete had it, and each waited
+     *     for the other: a deadlock, answered 500.)
+     *  4. the "worker" commits, and the delete finishes.
+     */
+    it('waits for a worker that is recording a failure instead of deadlocking with it', async () => {
+      const endpoint = await createEndpoint();
+      await postEvent().expect(202); // a PENDING delivery to it
+      const delivery = await ctx.prisma.delivery.findFirstOrThrow({
+        where: { endpointId: endpoint.id },
+      });
+
+      const worker = await holdTransaction(ctx.prisma, (tx) =>
+        tx.delivery.update({
+          where: { id: delivery.id },
+          data: { lastError: 'HTTP 500' },
+        }),
+      );
+      // supertest sends lazily: `.then` is what starts the request.
+      const deleting = ctx
+        .http()
+        .delete(`/v1/endpoints/${endpoint.id}`)
+        .set(auth)
+        .then((res) => res);
+      try {
+        await waitForBlockedQuery(ctx.prisma); // it waits for the delivery row
+        // Returns at once. If the delete held the endpoint row, this would
+        // wait for it, and the delete for us: a deadlock.
+        await worker.tx.endpoint.update({
+          where: { id: endpoint.id },
+          data: { consecutiveFailures: { increment: 1 } },
+        });
+      } finally {
+        worker.commit();
+      }
+      await worker.done;
+
+      expect((await deleting).status).toBe(204);
+      expect(await ctx.prisma.endpoint.count()).toBe(0);
+      expect(await ctx.prisma.delivery.count()).toBe(0);
+    });
+
+    /**
+     * The delete is two statements: the deliveries, then the endpoint (whose
+     * cascade removes any delivery that appeared in between). Here an event is
+     * being ingested for the endpoint: its delivery is inserted, but not yet
+     * committed, so the first statement cannot see it. The second one waits for
+     * the ingestion (the foreign key holds the endpoint row), and then its
+     * cascade removes that delivery too.
+     */
+    it('removes a delivery that ingestion inserts between its two steps', async () => {
+      const endpoint = await createEndpoint();
+      const eventId = (await postEvent().expect(202)).body.id as string;
+
+      const ingesting = await holdTransaction(ctx.prisma, (tx) =>
+        tx.delivery.create({
+          data: { eventId, endpointId: endpoint.id },
+        }),
+      );
+      const deleting = ctx
+        .http()
+        .delete(`/v1/endpoints/${endpoint.id}`)
+        .set(auth)
+        .then((res) => res);
+      try {
+        await waitForBlockedQuery(ctx.prisma); // the first delivery is gone; it waits for the endpoint row
+      } finally {
+        ingesting.commit();
+      }
+      await ingesting.done;
+
+      expect((await deleting).status).toBe(204);
+      expect(await ctx.prisma.endpoint.count()).toBe(0);
+      expect(await ctx.prisma.delivery.count()).toBe(0);
     });
   });
 });

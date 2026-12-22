@@ -83,9 +83,22 @@ export class ApplicationsService {
     return { ...application, apiKey: key };
   }
 
-  /** Cascades to endpoints, events, deliveries and attempts. */
+  /**
+   * Cascades to endpoints, events, deliveries and attempts. The application's
+   * deliveries are deleted first and the application after, in one transaction:
+   * the worker's lock order (delivery row, then endpoint row), so the delete
+   * cannot deadlock with a worker recording a failure (see
+   * EndpointsService.remove). What is left for the cascade then locks endpoint
+   * rows, event rows and the application row, none of which a worker holds
+   * while waiting for a delivery row.
+   */
   async remove(id: string): Promise<void> {
     await this.get(id);
-    await this.prisma.application.delete({ where: { id } });
+    await this.prisma.$transaction([
+      this.prisma.delivery.deleteMany({
+        where: { endpoint: { applicationId: id } },
+      }),
+      this.prisma.application.delete({ where: { id } }),
+    ]);
   }
 }
