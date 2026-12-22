@@ -1,3 +1,12 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+
+// A git worktree has its own test database, Redis db and Telegram port in
+// .env.test (scripts/setup-worktree.ts). loadEnvFile leaves variables that are
+// already set alone, so CI and `TEST_DATABASE_URL=... npm test` still win.
+const envFile = join(import.meta.dirname, '.env.test');
+if (existsSync(envFile)) process.loadEnvFile(envFile);
+
 // Jest runs in native ESM mode (NestJS 12 is ESM-only), hence
 // `node --experimental-vm-modules` in the npm scripts.
 const common = {
