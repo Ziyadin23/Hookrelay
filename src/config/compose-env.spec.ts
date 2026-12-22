@@ -82,3 +82,61 @@ describe('docker-compose.yml app-env vs .env.example', () => {
     expect(wrong).toEqual([]);
   });
 });
+
+/** The lines of one service in docker-compose.yml (everything indented under its name). */
+function serviceLines(name: string): string[] {
+  const lines = read('../../docker-compose.yml').split('\n');
+  const start = lines.findIndex((line) => line === `  ${name}:`);
+  if (start === -1)
+    throw new Error(`no service "${name}" in docker-compose.yml`);
+  const body: string[] = [];
+  for (const line of lines.slice(start + 1)) {
+    if (line.trim() !== '' && !line.startsWith('    ')) break; // next service
+    body.push(line);
+  }
+  return body;
+}
+
+/** The entries of the service's `ports:` list, e.g. `127.0.0.1:5432:5432`. */
+function publishedPorts(name: string): string[] {
+  const lines = serviceLines(name);
+  const start = lines.findIndex((line) => line === '    ports:');
+  if (start === -1) return [];
+  const ports: string[] = [];
+  for (const line of lines.slice(start + 1)) {
+    const match = /^\s+- ['"]?([^'"]+)['"]?\s*$/.exec(line);
+    if (!match) break; // the list is over
+    ports.push(match[1]);
+  }
+  return ports;
+}
+
+describe('docker-compose.yml published ports', () => {
+  // Postgres has a password anyone can read in this file and Redis has none: they
+  // are for the processes on this machine (npm run start:dev, the tests), not the LAN.
+  it.each(['postgres', 'redis'])(
+    'publishes %s on the loopback interface only',
+    (service) => {
+      const ports = publishedPorts(service);
+
+      expect(ports.length).toBeGreaterThan(0);
+      for (const port of ports) expect(port).toMatch(/^127\.0\.0\.1:/);
+    },
+  );
+
+  it('still publishes the API on every interface, because it is the one meant to be reached', () => {
+    expect(publishedPorts('api')).toEqual(['3000:3000']);
+  });
+});
+
+describe('docker-compose.yml restart policies', () => {
+  it.each(['api', 'worker'])('restarts %s unless it was stopped', (service) => {
+    expect(serviceLines(service)).toContain('    restart: unless-stopped');
+  });
+
+  // migrate is a one-shot job that api and worker wait for to complete: restarting
+  // it would run the migrations again after every success.
+  it('does not restart the one-shot migrate job', () => {
+    expect(serviceLines('migrate').join('\n')).not.toContain('restart:');
+  });
+});

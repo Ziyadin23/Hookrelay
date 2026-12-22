@@ -86,6 +86,15 @@ npm run start:dev                 # API on :3000, docs at http://localhost:3000/
 npm run start:worker:dev          # in a second terminal: the worker
 ```
 
+Postgres (5432) and Redis (6379) are published on `127.0.0.1` only: Postgres has a
+password written in `docker-compose.yml` and Redis has none, so they must not
+answer on your network. Processes on the same machine (`npm run start:dev`, the
+tests) reach them as `localhost`; the containers below use the service names.
+Only the API's port 3000 is published on every interface, because it is the one
+meant to be reached, and it has its own API-key authentication. The `api` and
+`worker` containers restart on failure and after a reboot (`restart:
+unless-stopped`) until you stop them yourself.
+
 Or run everything in containers: `docker compose --profile app up -d --build`.
 The containers read your `.env` too: every setting in `.env.example` reaches them
 (with the app's own default when `.env` leaves it out), except `NODE_ENV`
