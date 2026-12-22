@@ -1,3 +1,4 @@
+import { NotFoundException } from '@nestjs/common';
 import { EndpointsService } from '../src/endpoints/endpoints.service.js';
 import {
   appAuth,
@@ -234,12 +235,10 @@ describe('Endpoints', () => {
         ).applicationId;
         // Pretend the ownership read passed (as if it had been removed).
         service.get = async () => ({ type: 'HTTP', enabled: true }) as never;
-        service.getSecret = async () => ({ secret: 'whsec_stale' });
       });
       afterEach(() => {
         // The stubs are own properties; deleting them uncovers the real methods.
         delete (service as Partial<EndpointsService>).get;
-        delete (service as Partial<EndpointsService>).getSecret;
       });
 
       const expectUnchanged = async () =>
@@ -263,7 +262,7 @@ describe('Endpoints', () => {
       it('rotateSecret', async () => {
         await expect(
           service.rotateSecret(myApplicationId, theirs.id),
-        ).rejects.toMatchObject({ code: 'P2025' });
+        ).rejects.toBeInstanceOf(NotFoundException);
         await expectUnchanged();
       });
 
@@ -273,6 +272,69 @@ describe('Endpoints', () => {
         ).rejects.toMatchObject({ code: 'P2025' });
         await expectUnchanged();
       });
+    });
+  });
+
+  describe('POST /v1/endpoints/:id/secret/rotate', () => {
+    const rotate = (id: string) =>
+      ctx.http().post(`/v1/endpoints/${id}/secret/rotate`).set(auth);
+
+    const storedSecrets = async (id: string) => {
+      const row = await ctx.prisma.endpoint.findUniqueOrThrow({
+        where: { id },
+        select: { secret: true, previousSecret: true },
+      });
+      return [row.secret, row.previousSecret];
+    };
+
+    it('answers the new secret and keeps the old one signing for 24 hours', async () => {
+      const ep = await createEndpoint();
+
+      const res = await rotate(ep.id).expect(200);
+
+      expect(res.body.secret).toMatch(/^whsec_[A-Za-z0-9+/]{32}$/);
+      expect(res.body.secret).not.toBe(ep.secret);
+      const validUntil = new Date(res.body.previousSecretValidUntil).getTime();
+      expect(validUntil - Date.now()).toBeGreaterThan(23 * 60 * 60 * 1000);
+      expect(await storedSecrets(ep.id)).toEqual([res.body.secret, ep.secret]);
+    });
+
+    // Both calls used to read the same current secret and then write over each
+    // other, so the one that wrote first got a secret that was never stored.
+    it('keeps every secret it hands out usable when two rotations run at once', async () => {
+      const ep = await createEndpoint();
+
+      for (let round = 0; round < 10; round++) {
+        const [a, b] = await Promise.all([rotate(ep.id), rotate(ep.id)]);
+
+        expect([a.status, b.status]).toEqual([200, 200]);
+        const returned = [a.body.secret, b.body.secret];
+        expect(new Set(returned).size).toBe(2);
+        // The rotations are serial: the later one is current, the earlier one
+        // is what it replaced. Nothing is handed out that is not stored.
+        const stored = await storedSecrets(ep.id);
+        expect([...returned].sort()).toEqual([...stored].sort());
+      }
+    });
+
+    // A rotation inside the overlap of an earlier one ends that earlier overlap:
+    // only one old secret is kept. This is on purpose (a leaked secret has to be
+    // killable at once), and the README says so.
+    it('lets a second rotation end the first overlap, keeping only the latest old secret', async () => {
+      const ep = await createEndpoint();
+      const first = await rotate(ep.id).expect(200);
+
+      const second = await rotate(ep.id).expect(200);
+
+      expect(await storedSecrets(ep.id)).toEqual([
+        second.body.secret,
+        first.body.secret,
+      ]);
+      expect(await storedSecrets(ep.id)).not.toContain(ep.secret);
+      const validUntil = new Date(second.body.previousSecretValidUntil);
+      expect(validUntil.getTime() - Date.now()).toBeGreaterThan(
+        23 * 60 * 60 * 1000,
+      );
     });
   });
 

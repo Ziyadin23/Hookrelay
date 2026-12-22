@@ -185,22 +185,35 @@ export class EndpointsService {
   /**
    * New secret. The old one keeps signing alongside it for 24h, so receivers
    * can deploy the new secret without rejecting webhooks in the meantime.
+   *
+   * One UPDATE does it all: `previous_secret = secret` reads the current value
+   * inside the statement, under the row lock. Two rotations at once therefore
+   * queue on the row, and the second one moves the first one's secret into
+   * `previous_secret`: every secret handed out is stored. (Reading the secret
+   * first and writing it back later let both calls start from the same value,
+   * and the later write overwrote the earlier one.)
+   *
+   * A rotation inside an earlier overlap ends that overlap: only one old
+   * secret is kept, valid for 24h from the latest rotation. See the README.
    */
   async rotateSecret(applicationId: string, id: string) {
-    const { secret: current } = await this.getSecret(applicationId, id);
-    const expiresAt = new Date(Date.now() + SECRET_ROTATION_OVERLAP_MS);
-    const updated = await this.prisma.endpoint.update({
-      where: { id, applicationId },
-      data: {
-        secret: generateEndpointSecret(),
-        previousSecret: current,
-        previousSecretExpiresAt: expiresAt,
-      },
-      select: { secret: true, previousSecretExpiresAt: true },
-    });
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + SECRET_ROTATION_OVERLAP_MS);
+    const rows = await this.prisma.$queryRaw<
+      { secret: string; previous_secret_expires_at: Date }[]
+    >`
+      UPDATE endpoints
+      SET previous_secret = secret,
+          previous_secret_expires_at = ${expiresAt},
+          secret = ${generateEndpointSecret()},
+          updated_at = ${now}
+      WHERE id = ${id} AND application_id = ${applicationId}
+      RETURNING secret, previous_secret_expires_at`;
+    // No row: not found, or not ours (same answer, so nobody learns the ID exists).
+    if (rows.length === 0) throw new NotFoundException('Endpoint not found');
     return {
-      secret: updated.secret,
-      previousSecretValidUntil: updated.previousSecretExpiresAt,
+      secret: rows[0].secret,
+      previousSecretValidUntil: rows[0].previous_secret_expires_at,
     };
   }
 
