@@ -41,22 +41,24 @@ describe('UrlPolicy.assertAllowed (save-time check)', () => {
     expect(dns.asked).toEqual(['hooks.example.com']);
   });
 
-  it('refuses a host name that resolves to a private address, and names it', async () => {
+  it('refuses a host name that resolves to a private address, without telling the address', async () => {
     const dns = dnsAnswering('10.0.0.5');
-    await expect(
-      policyWith(dns.resolve).assertAllowed('https://internal.example.com/'),
-    ).rejects.toThrow(
-      new BlockedUrlError(
-        'URL resolves to a private or reserved address (10.0.0.5)',
-      ),
+    const error = await policyWith(dns.resolve)
+      .assertAllowed('https://internal.example.com/')
+      .catch((e: BlockedUrlError) => e);
+    expect(error).toBeInstanceOf(BlockedUrlError);
+    // The message goes to the API caller; the address is for the server's log.
+    expect((error as BlockedUrlError).message).toBe(
+      'URL resolves to a private or reserved address',
     );
+    expect((error as BlockedUrlError).address).toBe('10.0.0.5');
   });
 
   it('refuses when only one of several addresses is private', async () => {
     const dns = dnsAnswering('93.184.215.14', '169.254.169.254');
     await expect(
       policyWith(dns.resolve).assertAllowed('https://mixed.example.com/'),
-    ).rejects.toThrow(/169\.254\.169\.254/);
+    ).rejects.toMatchObject({ address: '169.254.169.254' }); // the private one
   });
 
   it('checks an IP literal without asking DNS', async () => {
@@ -65,9 +67,9 @@ describe('UrlPolicy.assertAllowed (save-time check)', () => {
     await expect(
       policy.assertAllowed('http://93.184.215.14/hook'),
     ).resolves.toBeUndefined();
-    await expect(policy.assertAllowed('http://[::1]/hook')).rejects.toThrow(
-      /::1/,
-    );
+    await expect(
+      policy.assertAllowed('http://[::1]/hook'),
+    ).rejects.toMatchObject({ address: '::1' });
     expect(dns.asked).toEqual([]);
   });
 
@@ -106,7 +108,7 @@ describe('UrlPolicy.assertIpLiteralAllowed (send-time check)', () => {
     const policy = policyWith(dns.resolve);
     expect(() => policy.assertIpLiteralAllowed(url)).toThrow(BlockedUrlError);
     expect(() => policy.assertIpLiteralAllowed(url)).toThrow(
-      /^URL resolves to a private or reserved address \(/,
+      /^URL resolves to a private or reserved address$/,
     );
     expect(dns.asked).toEqual([]);
   });

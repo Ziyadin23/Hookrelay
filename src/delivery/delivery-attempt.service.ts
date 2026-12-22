@@ -217,6 +217,10 @@ export class DeliveryAttemptService {
         responseTimeMs: result.responseTimeMs,
         result: recorded,
         ...(result.error ? { error: result.error } : {}),
+        // Server-side only: what the tenant is not told (see BLOCKED_ADDRESS_MESSAGE).
+        ...(result.blockedAddress
+          ? { blockedAddress: result.blockedAddress }
+          : {}),
       },
       'delivery attempt',
     );
@@ -338,7 +342,7 @@ export class DeliveryAttemptService {
       this.urlPolicy.assertIpLiteralAllowed(url);
     } catch (error) {
       if (!(error instanceof BlockedUrlError)) throw error;
-      return blockedResult(error.message);
+      return blockedResult(error.message, 0, error.address);
     }
 
     const body = buildRequestBody(event);
