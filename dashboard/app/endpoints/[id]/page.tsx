@@ -1,14 +1,15 @@
 import Link from 'next/link';
 import { replayToEndpoint, setEndpointEnabled } from '@/app/actions';
+import { ActionForm } from '@/components/ActionForm';
 import { Badge } from '@/components/Badge';
 import { InvalidListParams } from '@/components/InvalidListParams';
-import { SubmitButton } from '@/components/SubmitButton';
 import { withApiProblem } from '@/components/withApiProblem';
 import { api } from '@/lib/api';
 import { destination, relativeTime } from '@/lib/format';
 import { parseListParams, type SearchParams } from '@/lib/list-params';
 import { orBadRequest, orNotFound } from '@/lib/load';
 import { nextPageHref } from '@/lib/pager';
+import { latestRowIds, replayEligibility } from '@/lib/replay';
 import type { DeliveryStatus } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -37,6 +38,11 @@ export default withApiProblem(async function EndpointPage({
     ),
   ]);
 
+  // Only the newest row of an event can be replayed. This page knows the rows
+  // it shows (newest first); a newer one hidden by the filter or on an earlier
+  // page is not known here, and the API's 409 comes back as a message.
+  const latestIds = latestRowIds(deliveries?.data ?? []);
+
   return (
     <>
       <p className="crumbs">
@@ -62,13 +68,12 @@ export default withApiProblem(async function EndpointPage({
             )}
           </p>
         </div>
-        <form
+        <ActionForm
           action={setEndpointEnabled.bind(null, endpoint.id, !endpoint.enabled)}
+          variant={endpoint.enabled ? 'danger' : 'primary'}
         >
-          <SubmitButton variant={endpoint.enabled ? 'danger' : 'primary'}>
-            {endpoint.enabled ? 'Disable' : 'Enable'}
-          </SubmitButton>
-        </form>
+          {endpoint.enabled ? 'Disable' : 'Enable'}
+        </ActionForm>
       </div>
 
       <nav className="tabs">
@@ -104,40 +109,50 @@ export default withApiProblem(async function EndpointPage({
             </tr>
           </thead>
           <tbody>
-            {deliveries.data.map((delivery) => (
-              <tr key={delivery.id}>
-                <td>
-                  <Link href={`/events/${delivery.eventId}`} className="strong">
-                    {delivery.eventType}
-                  </Link>
-                  {delivery.isReplay && <span className="tag">replay</span>}
-                  <div className="mono muted small">{delivery.eventId}</div>
-                </td>
-                <td>
-                  <Badge value={delivery.status} />
-                </td>
-                <td>{delivery.attemptCount}</td>
-                <td className="error-text">{delivery.lastError ?? ''}</td>
-                <td title={delivery.createdAt}>
-                  {relativeTime(delivery.createdAt)}
-                </td>
-                <td>
-                  {delivery.status === 'FAILED' && (
-                    <form
-                      action={replayToEndpoint.bind(
-                        null,
-                        delivery.eventId,
-                        endpoint.id,
-                      )}
+            {deliveries.data.map((delivery) => {
+              const replay = replayEligibility({
+                status: delivery.status,
+                isLatest: latestIds.has(delivery.id),
+                endpoint,
+              });
+              return (
+                <tr key={delivery.id}>
+                  <td>
+                    <Link
+                      href={`/events/${delivery.eventId}`}
+                      className="strong"
                     >
-                      <SubmitButton disabled={!endpoint.enabled}>
+                      {delivery.eventType}
+                    </Link>
+                    {delivery.isReplay && <span className="tag">replay</span>}
+                    <div className="mono muted small">{delivery.eventId}</div>
+                  </td>
+                  <td>
+                    <Badge value={delivery.status} />
+                  </td>
+                  <td>{delivery.attemptCount}</td>
+                  <td className="error-text">{delivery.lastError ?? ''}</td>
+                  <td title={delivery.createdAt}>
+                    {relativeTime(delivery.createdAt)}
+                  </td>
+                  <td>
+                    {delivery.status === 'FAILED' && (
+                      <ActionForm
+                        action={replayToEndpoint.bind(
+                          null,
+                          delivery.eventId,
+                          endpoint.id,
+                        )}
+                        disabled={!replay.ok}
+                        reason={replay.ok ? undefined : replay.reason}
+                      >
                         Replay
-                      </SubmitButton>
-                    </form>
-                  )}
-                </td>
-              </tr>
-            ))}
+                      </ActionForm>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       )}

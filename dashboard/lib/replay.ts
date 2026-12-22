@@ -51,6 +51,9 @@ export function latestRowIds(
   return ids;
 }
 
+/** What a Server Action hands back to its form: shown next to the button. */
+export type ActionState = { ok: boolean; message: string } | null;
+
 export type Eligibility = { ok: true } | { ok: false; reason: string };
 
 /** May this delivery be replayed? If not, the short reason the button shows. */

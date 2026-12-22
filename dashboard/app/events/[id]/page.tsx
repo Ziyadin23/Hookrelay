@@ -1,14 +1,18 @@
 import Link from 'next/link';
 import { replayFailed, replayToEndpoint } from '@/app/actions';
+import { ActionForm } from '@/components/ActionForm';
 import { AutoRefresh } from '@/components/AutoRefresh';
 import { Badge } from '@/components/Badge';
-import { SubmitButton } from '@/components/SubmitButton';
 import { withApiProblem } from '@/components/withApiProblem';
 import { api } from '@/lib/api';
 import { lookupEndpoints } from '@/lib/endpoint-lookup';
 import { destination, duration, relativeTime } from '@/lib/format';
 import { orNotFound, orNull } from '@/lib/load';
-import type { DeliverySummary } from '@/lib/types';
+import {
+  failedReplaySummary,
+  latestByEndpoint,
+  replayEligibility,
+} from '@/lib/replay';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,11 +33,9 @@ export default withApiProblem(async function EventPage({
     (endpointId) => orNull(api.getEndpoint(endpointId)),
   );
 
-  // The latest delivery per endpoint decides whether "replay failed" has work to do.
-  const latest = new Map<string, DeliverySummary>();
-  for (const delivery of event.deliveries)
-    latest.set(delivery.endpointId, delivery);
-  const anyFailed = [...latest.values()].some((d) => d.status === 'FAILED');
+  // The latest delivery per endpoint decides what can be replayed (lib/replay.ts).
+  const latest = latestByEndpoint(event.deliveries);
+  const failed = failedReplaySummary(latest, endpointsById);
   const anyPending = event.deliveries.some((d) => d.status === 'PENDING');
 
   return (
@@ -50,15 +52,18 @@ export default withApiProblem(async function EventPage({
             {new Date(event.createdAt).toLocaleString()}
           </p>
         </div>
-        <form action={replayFailed.bind(null, event.id)}>
-          <SubmitButton
-            variant="primary"
-            disabled={!anyFailed}
-            title={anyFailed ? undefined : 'No endpoint has a failed delivery'}
-          >
-            Replay failed deliveries
-          </SubmitButton>
-        </form>
+        <ActionForm
+          action={replayFailed.bind(null, event.id)}
+          variant="primary"
+          disabled={failed.replayable === 0}
+          reason={
+            failed.skipped > 0
+              ? 'Every failed endpoint is disabled or deleted'
+              : 'No endpoint has a failed delivery'
+          }
+        >
+          Replay failed deliveries
+        </ActionForm>
       </div>
       {anyPending && <AutoRefresh deliveries={event.deliveries} />}
 
@@ -88,11 +93,11 @@ export default withApiProblem(async function EventPage({
             <tbody>
               {event.deliveries.map((delivery) => {
                 const endpoint = endpointsById.get(delivery.endpointId);
-                const replayBlockedReason = !endpoint
-                  ? 'Endpoint was deleted'
-                  : !endpoint.enabled
-                    ? 'Endpoint is disabled'
-                    : undefined;
+                const replay = replayEligibility({
+                  status: delivery.status,
+                  isLatest: latest.get(delivery.endpointId)?.id === delivery.id,
+                  endpoint,
+                });
                 return (
                   <tr key={delivery.id}>
                     <td>
@@ -112,23 +117,17 @@ export default withApiProblem(async function EventPage({
                     </td>
                     <td className="error-text">{delivery.lastError ?? ''}</td>
                     <td>
-                      <form
+                      <ActionForm
                         action={replayToEndpoint.bind(
                           null,
                           event.id,
                           delivery.endpointId,
                         )}
+                        disabled={!replay.ok}
+                        reason={replay.ok ? undefined : replay.reason}
                       >
-                        <SubmitButton
-                          disabled={
-                            delivery.status === 'PENDING' ||
-                            replayBlockedReason !== undefined
-                          }
-                          title={replayBlockedReason}
-                        >
-                          Replay
-                        </SubmitButton>
-                      </form>
+                        Replay
+                      </ActionForm>
                     </td>
                   </tr>
                 );

@@ -8,9 +8,14 @@ import {
   replayErrorMessage,
   replayFailedMessage,
 } from './replay.ts';
+import type { DeliveryStatus } from './types.ts';
 
-const row = (id: string, endpointId: string, status: string, eventId = 'e1') =>
-  ({ id, endpointId, status, eventId }) as never;
+const row = (
+  id: string,
+  endpointId: string,
+  status: DeliveryStatus,
+  eventId = 'e1',
+) => ({ id, endpointId, status, eventId });
 
 describe('latestByEndpoint', () => {
   it('keeps the last delivery of each endpoint, the API listing oldest first', () => {

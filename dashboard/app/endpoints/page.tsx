@@ -1,8 +1,8 @@
 import Link from 'next/link';
 import { setEndpointEnabled } from '@/app/actions';
+import { ActionForm } from '@/components/ActionForm';
 import { Badge } from '@/components/Badge';
 import { InvalidListParams } from '@/components/InvalidListParams';
-import { SubmitButton } from '@/components/SubmitButton';
 import { withApiProblem } from '@/components/withApiProblem';
 import { api } from '@/lib/api';
 import { destination } from '@/lib/format';
@@ -79,19 +79,16 @@ export default withApiProblem(async function EndpointsPage({
                     : '—'}
                 </td>
                 <td>
-                  <form
+                  <ActionForm
                     action={setEndpointEnabled.bind(
                       null,
                       endpoint.id,
                       !endpoint.enabled,
                     )}
+                    variant={endpoint.enabled ? 'danger' : 'primary'}
                   >
-                    <SubmitButton
-                      variant={endpoint.enabled ? 'danger' : 'primary'}
-                    >
-                      {endpoint.enabled ? 'Disable' : 'Enable'}
-                    </SubmitButton>
-                  </form>
+                    {endpoint.enabled ? 'Disable' : 'Enable'}
+                  </ActionForm>
                 </td>
               </tr>
             ))}
