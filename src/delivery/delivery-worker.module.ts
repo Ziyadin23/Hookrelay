@@ -17,6 +17,11 @@ import {
   TELEGRAM_AGENT,
   WEBHOOK_AGENT,
 } from './webhook-agents.js';
+import {
+  DEFAULT_HEARTBEAT_OPTIONS,
+  HEARTBEAT_OPTIONS,
+  WorkerHealth,
+} from './worker-health.js';
 
 /** Everything that consumes queues. Imported only by the worker process. */
 @Module({
@@ -30,6 +35,8 @@ import {
     RetentionService,
     MaintenanceProcessor,
     RetentionProcessor,
+    WorkerHealth,
+    { provide: HEARTBEAT_OPTIONS, useValue: DEFAULT_HEARTBEAT_OPTIONS },
     {
       provide: WEBHOOK_AGENT,
       inject: [UrlPolicy, DNS_RESOLVER],

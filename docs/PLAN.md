@@ -805,6 +805,7 @@ Additions beyond the spec, each small and useful in an interview or demo:
 | 4 | Retention job: delete events older than `EVENT_RETENTION_DAYS` (default 30) | Otherwise the tables grow forever |
 | Hardening | Per-application ingestion limit: `429` + `Retry-After` over `INGEST_RATE_LIMIT_PER_SECOND` (default 100) | One application's retry loop can't use up the API's capacity for everyone else |
 | Hardening | Per-endpoint concurrency limit: `ENDPOINT_MAX_CONCURRENCY` (default 5) | One application's hung receiver can't fill every worker slot and delay everyone else |
+| Hardening | Worker liveness: a heartbeat file the worker touches every 10 s while its queue consumers run, and a `HEALTHCHECK` (Dockerfile and compose) that fails once the beat is 30 s old | A worker that is up but wedged (a blocked event loop, a consumer loop that ended) was invisible: the process was still running |
 
 Secret rotation adds two nullable columns to `Endpoint` (`previousSecret`,
 `previousSecretExpiresAt`) in Phase 3's migration.

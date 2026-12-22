@@ -104,6 +104,18 @@ The containers read your `.env` too: every setting in `.env.example` reaches the
 (production in the image), `PORT` (fixed at 3000) and the two URLs (the containers
 reach Postgres and Redis by service name). A test keeps the two lists in sync.
 
+The worker has no HTTP port, so its health check is a heartbeat: while all of its
+queue consumers are running it touches a file every 10 seconds, and the container's
+check (`node dist/worker-healthcheck.js`, which an orchestrator can also run as an
+exec probe) fails once the last beat is 30 seconds old. That catches a worker that is
+up but wedged: a blocked event loop, or a consumer loop that has stopped. `docker
+compose ps` then shows it `unhealthy`, and nothing restarts it for you. It does not
+ask Redis or Postgres (that is readiness, which `GET /health/ready` answers for the
+API). The beat needs a writable temp directory: mount a tmpfs on `/tmp` if you make
+the root filesystem read-only. The check is in the compose file as well as the
+Dockerfile because Podman builds OCI images by default, and those drop a Dockerfile
+`HEALTHCHECK`.
+
 Two settings in `.env.example` need care:
 
 - **`ADMIN_API_KEY`** must be at least 32 characters, and the service refuses to
