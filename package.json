@@ -28,6 +28,7 @@
     "check:dashboard": "npm --prefix dashboard run lint && npm --prefix dashboard test && npm --prefix dashboard run build && npm --prefix dashboard run typecheck",
     "db:migrate": "prisma migrate dev",
     "db:generate": "prisma generate",
+    "setup:worktree": "node scripts/setup-worktree.ts",
     "postinstall": "prisma generate"
   },
   "dependencies": {
