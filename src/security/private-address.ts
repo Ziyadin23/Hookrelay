@@ -12,6 +12,10 @@ for (const [network, prefix] of [
   ['100.64.0.0', 10], // carrier-grade NAT
   ['127.0.0.0', 8], // loopback
   ['169.254.0.0', 16], // link-local, cloud metadata
+  // Azure's WireServer and platform DNS, reachable from every Azure VM like
+  // the metadata service, and not in a private range:
+  // https://learn.microsoft.com/azure/virtual-network/what-is-ip-address-168-63-129-16
+  ['168.63.129.16', 32],
   ['172.16.0.0', 12], // private
   ['192.0.0.0', 24], // IETF protocol assignments
   ['192.168.0.0', 16], // private
