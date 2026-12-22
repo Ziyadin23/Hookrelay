@@ -21,7 +21,7 @@ export const HEARTBEAT_STALE_AFTER_MS = 30_000;
 /**
  * The worker's liveness signal: a timer in the worker process that touches a
  * file, but only while the worker is doing its job. The container's health check
- * (`node dist/worker-health.js`) asks whether the file is fresh.
+ * (`node dist/worker-healthcheck.js`) asks whether the file is fresh.
  *
  * What it catches is a worker that is up but no longer working, which no one
  * would otherwise see because the process is still running:
