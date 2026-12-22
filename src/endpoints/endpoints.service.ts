@@ -1,14 +1,17 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import {
   Page,
   pageArgs,
   PaginationQueryDto,
   toPage,
 } from '../common/pagination.js';
+import { EnvironmentVariables } from '../config/env.validation.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { EndpointType } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -64,10 +67,17 @@ export type EndpointView = Prisma.EndpointGetPayload<{
  */
 @Injectable()
 export class EndpointsService {
+  private readonly maxEndpoints: number;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly urlPolicy: UrlPolicy,
-  ) {}
+    config: ConfigService<EnvironmentVariables, true>,
+  ) {
+    this.maxEndpoints = config.get('MAX_ENDPOINTS_PER_APPLICATION', {
+      infer: true,
+    });
+  }
 
   async create(
     applicationId: string,
@@ -83,22 +93,51 @@ export class EndpointsService {
     }
     if (dto.url !== undefined) await this.assertUrlAllowed(dto.url);
 
-    return this.prisma.endpoint.create({
-      data: {
-        applicationId,
-        type,
-        url: dto.url,
-        telegramBotToken: dto.telegram?.botToken,
-        telegramChatId: dto.telegram?.chatId,
-        description: dto.description,
-        eventTypes: unique(dto.eventTypes ?? []),
-        // Telegram allows a bot about one message per second per chat.
-        rateLimitPerSecond:
-          dto.rateLimitPerSecond ?? (telegram ? 1 : undefined),
-        secret: generateEndpointSecret(),
-      },
-      select: { ...endpointSelect, secret: true },
+    return this.prisma.$transaction(async (tx) => {
+      await this.assertRoomForAnotherEndpoint(tx, applicationId);
+      return tx.endpoint.create({
+        data: {
+          applicationId,
+          type,
+          url: dto.url,
+          telegramBotToken: dto.telegram?.botToken,
+          telegramChatId: dto.telegram?.chatId,
+          description: dto.description,
+          eventTypes: unique(dto.eventTypes ?? []),
+          // Telegram allows a bot about one message per second per chat.
+          rateLimitPerSecond:
+            dto.rateLimitPerSecond ?? (telegram ? 1 : undefined),
+          secret: generateEndpointSecret(),
+        },
+        select: { ...endpointSelect, secret: true },
+      });
     });
+  }
+
+  /**
+   * Refuses the endpoint that would go over MAX_ENDPOINTS_PER_APPLICATION (409:
+   * the request is fine, the application's current state is what stops it).
+   * Only new endpoints are refused; an application that is already over the
+   * limit keeps what it has.
+   *
+   * Two creates must not both count `max - 1` and both insert, so the
+   * application row is locked first (FOR NO KEY UPDATE) and the creates queue
+   * on it, one at a time. It does not block events: ingestion only takes
+   * FOR KEY SHARE on that row (the foreign key), which does not conflict, so
+   * nothing is added to the event path. Creating an endpoint is rare.
+   */
+  private async assertRoomForAnotherEndpoint(
+    tx: Prisma.TransactionClient,
+    applicationId: string,
+  ): Promise<void> {
+    await tx.$queryRaw`
+      SELECT id FROM applications WHERE id = ${applicationId} FOR NO KEY UPDATE`;
+    const existing = await tx.endpoint.count({ where: { applicationId } });
+    if (existing >= this.maxEndpoints) {
+      throw new ConflictException(
+        `An application can have at most ${this.maxEndpoints} endpoints; delete one first`,
+      );
+    }
   }
 
   async list(
