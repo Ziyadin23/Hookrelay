@@ -3,6 +3,7 @@ import { replayToEndpoint, setEndpointEnabled } from '@/app/actions';
 import { Badge } from '@/components/Badge';
 import { InvalidListParams } from '@/components/InvalidListParams';
 import { SubmitButton } from '@/components/SubmitButton';
+import { withApiProblem } from '@/components/withApiProblem';
 import { api } from '@/lib/api';
 import { destination, relativeTime } from '@/lib/format';
 import { parseListParams, type SearchParams } from '@/lib/list-params';
@@ -19,7 +20,7 @@ const FILTERS: { label: string; status?: DeliveryStatus }[] = [
   { label: 'Succeeded', status: 'SUCCEEDED' },
 ];
 
-export default async function EndpointPage({
+export default withApiProblem(async function EndpointPage({
   params,
   searchParams,
 }: {
@@ -156,4 +157,4 @@ export default async function EndpointPage({
       )}
     </>
   );
-}
+});
