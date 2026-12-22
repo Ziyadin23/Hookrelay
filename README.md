@@ -177,6 +177,15 @@ instead of being cleaned up: nesting deeper than 64 levels, a NUL character
 and a number out of range (such as `1e999`). They are 4xx and not 5xx because a
 producer retries a 5xx, and would send the same event for ever.
 
+**Endpoint URLs.** A URL that the sending HTTP client could never use is refused
+with a `400` when the endpoint is saved, under either `ALLOW_PRIVATE_URLS`
+setting: one that cannot be parsed (an IPv6 zone id such as `[fe80::1%25eth0]`,
+`foo.0x1`, an invisible character in the host) and one on a port that fetch
+refuses (25, 587, 2049, 5060, 6000 and the rest of the
+[Fetch standard's list](https://fetch.spec.whatwg.org/#port-blocking)). An
+endpoint stored before this check fails with one permanent attempt, not the
+whole retry schedule.
+
 **Endpoint limit.** An application may have `MAX_ENDPOINTS_PER_APPLICATION`
 endpoints (default 1,000), because every event is fanned out to all of them in
 one transaction: at 1,000 an event takes about 0.4 s, and at 25,000 it fails.

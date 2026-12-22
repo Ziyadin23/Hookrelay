@@ -10,8 +10,12 @@ import { EnvironmentVariables, NodeEnv } from '../config/env.validation.js';
 import { DNS_RESOLVER, type Resolver } from './dns-resolver.js';
 import { blockedAddressMessage } from './guarded-lookup.js';
 import { isPrivateAddress } from './private-address.js';
+import { unsendableUrlReason } from './url-syntax.js';
 
 export class BlockedUrlError extends Error {}
+
+/** The URL cannot be parsed, or uses a port fetch refuses: see unsendableUrlReason. */
+export class InvalidUrlError extends BlockedUrlError {}
 
 /**
  * The host didn't resolve, so the save-time check can't tell whether it is
@@ -76,10 +80,15 @@ export class UrlPolicy implements OnApplicationBootstrap {
   }
 
   /**
-   * The save-time check. Throws BlockedUrlError if any address the URL's host
-   * resolves to is private, and UnresolvableHostError if it doesn't resolve.
+   * The save-time check. Throws InvalidUrlError if the URL cannot be sent to
+   * at all, BlockedUrlError if any address the URL's host resolves to is
+   * private, and UnresolvableHostError if it doesn't resolve. The first one is
+   * checked under ALLOW_PRIVATE_URLS=true too: a URL that cannot be parsed is
+   * not a private address, it is a URL nothing can send to.
    */
   async assertAllowed(url: string): Promise<void> {
+    const problem = unsendableUrlReason(url);
+    if (problem) throw new InvalidUrlError(problem);
     if (this.allowPrivate) return;
     const host = hostnameOf(url);
     const addresses = isIP(host) ? [host] : await this.resolveAll(host);
@@ -89,10 +98,12 @@ export class UrlPolicy implements OnApplicationBootstrap {
   /**
    * The part of the send-time check the guarded connection cannot do: an IP
    * literal is never looked up, so it is judged as written, without DNS. Host
-   * names pass; the connection checks those when it resolves them.
+   * names pass; the connection checks those when it resolves them. A URL that
+   * cannot be parsed has no host to judge: the sender refuses it itself
+   * (unsendableUrlReason), without a request.
    */
   assertIpLiteralAllowed(url: string): void {
-    if (this.allowPrivate) return;
+    if (this.allowPrivate || unsendableUrlReason(url) !== null) return;
     const host = hostnameOf(url);
     if (isIP(host)) assertPublic([host]);
   }
