@@ -397,12 +397,14 @@ describe('Per-endpoint concurrency limit (API + worker)', () => {
           others.push(await limiter.tryAcquire(endpoint.id, LIMIT, 60_000));
         }
 
-        // The job is back from waiting for its rate-limit slot, holding a token.
+        // The job is back from waiting for its rate-limit slot, holding a token:
+        // reserved at the endpoint's rate (5), and the slot has come.
+        const reservation = { rate: 5, until: Date.now() };
         await worker.get(DeliveryQueue).enqueue([
           {
             deliveryId: delivery.id,
             attemptNumber: 1,
-            rateLimitReserved: true,
+            rateLimitReservation: reservation,
           },
         ]);
         await waitUntilDelayed(1);
@@ -410,7 +412,7 @@ describe('Per-endpoint concurrency limit (API + worker)', () => {
         const job = await queue.getJob(
           deliveryJobId({ deliveryId: delivery.id, attemptNumber: 1 }),
         );
-        expect(job?.data.rateLimitReserved).toBe(true);
+        expect(job?.data.rateLimitReservation).toEqual(reservation);
         expect(takes()).toBe(0);
         expect(healthy.requests).toHaveLength(0);
 
@@ -425,7 +427,7 @@ describe('Per-endpoint concurrency limit (API + worker)', () => {
       const endpoint = await createEndpoint(tenantA, `${healthy.url}/a`, {
         rateLimitPerSecond: 1,
       });
-      await bucket.take(endpoint.id, 1); // the bucket is empty: the next send must wait
+      await bucket.take(`${endpoint.id}:1`, 1); // the bucket (keyed by id and rate) is empty: the next send must wait
       await sendEvent(tenantA);
 
       // The job took a slot, asked for a token, was told to wait, and was parked...

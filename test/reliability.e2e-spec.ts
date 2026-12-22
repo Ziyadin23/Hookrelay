@@ -991,6 +991,88 @@ describe('Reliability', () => {
       await waitFor(async () => receiver.requests.length === 6);
       expect(Date.now() - started).toBeLessThan(1500);
     });
+
+    // A delivery that has to wait for its slot reserves it at the limit in force
+    // at the time, and sleeps until then (once: nothing wakes it in between).
+    // The reservation only counts under the rate it was made at, so a job that
+    // wakes at its slot and finds another rate takes a token at the current one.
+    // That is how a lowered limit reaches a backlog reserved at the old rate. A
+    // raised or removed limit does not wake a job that is still asleep, so those
+    // are not tested here (see PLAN.md 5.6).
+    describe('changing the limit while deliveries wait', () => {
+      const patchEndpoint = (id: string, body: object) =>
+        api
+          .http()
+          .patch(`/v1/endpoints/${id}`)
+          .set(auth)
+          .send(body)
+          .expect(200);
+
+      /**
+       * `count` events sent at once to an endpoint limited to `rate` a second,
+       * until `arrived` of them are at the receiver. The rest are then parked
+       * for slots reserved at that rate.
+       */
+      const backlog = async (rate: number, count: number, arrived: number) => {
+        const endpoint = await createEndpoint({ rateLimitPerSecond: rate });
+        for (let i = 0; i < count; i++) await sendEvent({ i });
+        await waitFor(async () => receiver.requests.length >= arrived);
+        return endpoint;
+      };
+
+      it('lowering the limit applies it to the backlog, not only to new events', async () => {
+        // 30 events at 10 a second: 10 go at once, the rest were reserved 100 ms apart.
+        const endpoint = await backlog(10, 30, 5);
+        const before = receiver.requests.length;
+        await patchEndpoint(endpoint.id, { rateLimitPerSecond: 2 });
+
+        // A few deliveries may already have been on their way; after them the
+        // arrivals are 500 ms apart, where the old reservations were 100 ms.
+        await waitFor(async () => receiver.requests.length >= before + 6, {
+          timeoutMs: 8000,
+        });
+        const [, , , a, b, c] = receiver.requests
+          .slice(before, before + 6)
+          .map((r) => r.receivedAt.getTime());
+        expect(b - a).toBeGreaterThan(350);
+        expect(c - b).toBeGreaterThan(350);
+      });
+
+      it('lowering the limit does not make a new event queue behind the old schedule', async () => {
+        const endpoint = await backlog(10, 30, 5);
+        await patchEndpoint(endpoint.id, { rateLimitPerSecond: 2 });
+        await sendEvent({ n: 'new' });
+
+        // The old reservations left about 20 tokens of debt in the bucket. At the
+        // new 2 a second that would be 10 s for the new event, but the new limit
+        // has a bucket of its own.
+        await waitFor(
+          async () =>
+            receiver.requests.some(
+              (r) => JSON.parse(r.rawBody.toString()).data?.n === 'new',
+            ),
+          { timeoutMs: 4000 },
+        );
+      });
+
+      it('a job woken before its slot goes back to sleep until it', async () => {
+        const queue = worker.get<Queue>(getQueueToken(DELIVERY_QUEUE));
+        // 4 events at 2 a second: two go at once, the others have slots 0.5 s
+        // and 1 s ahead and are parked.
+        await createEndpoint({ rateLimitPerSecond: 2 });
+        for (let i = 0; i < 4; i++) await sendEvent({ i });
+        await waitFor(async () => (await queue.getDelayedCount()) === 2);
+
+        // Wake them now, as a worker whose clock is behind would (or, one day, an
+        // event-driven re-wake that finds the rate unchanged).
+        for (const job of await queue.getDelayed()) await job.promote();
+
+        await waitFor(async () => receiver.requests.length === 4);
+        const times = receiver.requests.map((r) => r.receivedAt.getTime());
+        // They kept to their slots: the last is a second after the first, not at once.
+        expect(times[3] - times[0]).toBeGreaterThan(800);
+      });
+    });
   });
 
   describe('secret rotation', () => {
