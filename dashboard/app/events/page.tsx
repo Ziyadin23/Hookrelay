@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { Badge } from '@/components/Badge';
 import { InvalidListParams } from '@/components/InvalidListParams';
+import { withApiProblem } from '@/components/withApiProblem';
 import { api } from '@/lib/api';
 import { relativeTime } from '@/lib/format';
 import { parseListParams, type SearchParams } from '@/lib/list-params';
@@ -9,7 +10,7 @@ import { nextPageHref } from '@/lib/pager';
 
 export const dynamic = 'force-dynamic';
 
-export default async function EventsPage({
+export default withApiProblem(async function EventsPage({
   searchParams,
 }: {
   searchParams: Promise<SearchParams>;
@@ -107,4 +108,4 @@ export default async function EventsPage({
       )}
     </>
   );
-}
+});

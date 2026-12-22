@@ -3,6 +3,7 @@ import { replayFailed, replayToEndpoint } from '@/app/actions';
 import { AutoRefresh } from '@/components/AutoRefresh';
 import { Badge } from '@/components/Badge';
 import { SubmitButton } from '@/components/SubmitButton';
+import { withApiProblem } from '@/components/withApiProblem';
 import { api } from '@/lib/api';
 import { lookupEndpoints } from '@/lib/endpoint-lookup';
 import { destination, duration, relativeTime } from '@/lib/format';
@@ -11,7 +12,7 @@ import type { DeliverySummary } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
-export default async function EventPage({
+export default withApiProblem(async function EventPage({
   params,
 }: {
   params: Promise<{ id: string }>;
@@ -187,4 +188,4 @@ export default async function EventPage({
       </section>
     </>
   );
-}
+});

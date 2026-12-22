@@ -3,6 +3,7 @@ import { setEndpointEnabled } from '@/app/actions';
 import { Badge } from '@/components/Badge';
 import { InvalidListParams } from '@/components/InvalidListParams';
 import { SubmitButton } from '@/components/SubmitButton';
+import { withApiProblem } from '@/components/withApiProblem';
 import { api } from '@/lib/api';
 import { destination } from '@/lib/format';
 import { parseListParams, type SearchParams } from '@/lib/list-params';
@@ -11,7 +12,7 @@ import { nextPageHref } from '@/lib/pager';
 
 export const dynamic = 'force-dynamic';
 
-export default async function EndpointsPage({
+export default withApiProblem(async function EndpointsPage({
   searchParams,
 }: {
   searchParams: Promise<SearchParams>;
@@ -107,4 +108,4 @@ export default async function EndpointsPage({
       )}
     </>
   );
-}
+});
