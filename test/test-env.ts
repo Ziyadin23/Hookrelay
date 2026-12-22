@@ -1,3 +1,8 @@
+// A worktree gets its own port from .env.test, so two suites can run at once.
+export const FAKE_TELEGRAM_PORT = Number(
+  process.env.TEST_TELEGRAM_PORT ?? 47555,
+);
+
 /**
  * Environment for integration tests. Defaults point at the local compose stack's
  * separate `hookrelay_test` database; CI overrides them with its own services.
@@ -22,7 +27,5 @@ export const TEST_ENV = {
   ALLOW_PRIVATE_URLS: 'true',
   LOG_LEVEL: 'silent',
   // A fake Telegram Bot API (a MockReceiver) listens here in telegram tests.
-  TELEGRAM_API_URL: 'http://127.0.0.1:47555',
+  TELEGRAM_API_URL: `http://127.0.0.1:${FAKE_TELEGRAM_PORT}`,
 };
-
-export const FAKE_TELEGRAM_PORT = 47555;
