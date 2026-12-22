@@ -20,7 +20,7 @@ jobs:
       # The shard count is the length of this list (`strategy.job-total` below),
       # so changing it can't leave some test files out of the run.
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
 
     # Real Postgres and Redis, same versions as docker-compose.yml. Each shard
     # runs on its own machine with its own two containers, so the suites can't
