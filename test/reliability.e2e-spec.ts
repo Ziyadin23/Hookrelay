@@ -180,6 +180,49 @@ describe('Reliability', () => {
       expect(ep.consecutiveFailures).toBe(0);
     });
 
+    // Receivers keep a 5-minute tolerance on webhook-timestamp, and a retry may
+    // be sent hours after the first attempt. That only works if every attempt is
+    // signed when it is SENT, not once per delivery.
+    it('every retry is signed afresh: a later webhook-timestamp, a signature over it, the same webhook-id', async () => {
+      const endpoint = await createEndpoint();
+      // The timestamp is in whole seconds and these retries are milliseconds
+      // apart, so left alone every attempt would fall in the same second. The
+      // receiver therefore answers a failure (500) only once the clock has reached
+      // the next second: whatever the (jittered) retry delay, the next attempt is
+      // then sent in a later second than the one before. (A short RETRY_SCHEDULE
+      // would not do: the delay is random between 0 and the schedule, so even
+      // 30 s retries share a second now and then.)
+      const untilNextSecond = () => 1000 - (Date.now() % 1000) + 5;
+      let calls = 0;
+      receiver.respondWith(() =>
+        ++calls <= 2
+          ? { status: 500, delayMs: untilNextSecond() }
+          : { status: 200 },
+      );
+      const event = await sendEvent();
+      await settled(event.id, 15_000);
+
+      expect(receiver.requests).toHaveLength(3);
+      const timestamps = receiver.requests.map((r) =>
+        Number(r.headers['webhook-timestamp']),
+      );
+      timestamps.slice(1).forEach((timestamp, i) => {
+        expect(timestamp).toBeGreaterThan(timestamps[i]);
+      });
+      // Each signature is over its own attempt's timestamp and body.
+      for (const { headers, rawBody } of receiver.requests) {
+        expect(() =>
+          verifyWebhook(endpoint.secret, headers, rawBody),
+        ).not.toThrow();
+      }
+      // The same event on every attempt: what receivers dedupe on.
+      expect(receiver.requests.map((r) => r.headers['webhook-id'])).toEqual([
+        event.id,
+        event.id,
+        event.id,
+      ]);
+    });
+
     it('a slow receiver times out once, then succeeds on the retry', async () => {
       await createEndpoint();
       let calls = 0;
