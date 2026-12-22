@@ -7,6 +7,7 @@ import {
   relativeTime,
   summarize,
   tone,
+  utcTime,
 } from './format.ts';
 
 const now = new Date('2026-12-07T12:00:00Z');
@@ -69,6 +70,22 @@ describe('humanize / destination / summarize', () => {
     assert.equal(
       summarize(['SUCCEEDED', 'FAILED', 'SUCCEEDED']),
       '2 succeeded · 1 failed',
+    );
+  });
+});
+
+describe('utcTime', () => {
+  it('writes the instant in UTC, with the zone, whatever the machine’s zone is', () => {
+    assert.equal(
+      utcTime('2026-12-22T10:21:09.501Z'),
+      '2026-12-22 10:21:09 UTC',
+    );
+  });
+
+  it('converts an offset to UTC', () => {
+    assert.equal(
+      utcTime('2026-12-22T15:21:09+05:00'),
+      '2026-12-22 10:21:09 UTC',
     );
   });
 });

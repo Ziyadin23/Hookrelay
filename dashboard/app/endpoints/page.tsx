@@ -3,6 +3,7 @@ import { setEndpointEnabled } from '@/app/actions';
 import { ActionForm } from '@/components/ActionForm';
 import { Badge } from '@/components/Badge';
 import { InvalidListParams } from '@/components/InvalidListParams';
+import { TableScroll } from '@/components/TableScroll';
 import { withApiProblem } from '@/components/withApiProblem';
 import { api } from '@/lib/api';
 import { destination } from '@/lib/format';
@@ -32,68 +33,72 @@ export default withApiProblem(async function EndpointsPage({
           No endpoints yet. Create one with POST /v1/endpoints.
         </p>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>Destination</th>
-              <th>Event types</th>
-              <th>Status</th>
-              <th>Failure streak</th>
-              <th>Rate limit</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {endpoints.data.map((endpoint) => (
-              <tr key={endpoint.id}>
-                <td>
-                  <Link href={`/endpoints/${endpoint.id}`} className="strong">
-                    {destination(endpoint)}
-                  </Link>
-                  {endpoint.type === 'TELEGRAM' && (
-                    <span className="tag">telegram</span>
-                  )}
-                  {endpoint.description && (
-                    <div className="muted">{endpoint.description}</div>
-                  )}
-                </td>
-                <td>
-                  {endpoint.eventTypes.length ? (
-                    endpoint.eventTypes.join(', ')
-                  ) : (
-                    <span className="muted">all</span>
-                  )}
-                </td>
-                <td>
-                  <Badge value={endpoint.enabled ? 'enabled' : 'disabled'} />
-                  {endpoint.disabledReason && (
-                    <div className="error-text small">
-                      {endpoint.disabledReason}
-                    </div>
-                  )}
-                </td>
-                <td>{endpoint.consecutiveFailures}</td>
-                <td>
-                  {endpoint.rateLimitPerSecond
-                    ? `${endpoint.rateLimitPerSecond}/s`
-                    : '—'}
-                </td>
-                <td>
-                  <ActionForm
-                    action={setEndpointEnabled.bind(
-                      null,
-                      endpoint.id,
-                      !endpoint.enabled,
-                    )}
-                    variant={endpoint.enabled ? 'danger' : 'primary'}
-                  >
-                    {endpoint.enabled ? 'Disable' : 'Enable'}
-                  </ActionForm>
-                </td>
+        <TableScroll label="Endpoints">
+          <table>
+            <thead>
+              <tr>
+                <th>Destination</th>
+                <th>Event types</th>
+                <th>Status</th>
+                <th>Failure streak</th>
+                <th>Rate limit</th>
+                <th>
+                  <span className="visually-hidden">Actions</span>
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {endpoints.data.map((endpoint) => (
+                <tr key={endpoint.id}>
+                  <td>
+                    <Link href={`/endpoints/${endpoint.id}`} className="strong">
+                      {destination(endpoint)}
+                    </Link>
+                    {endpoint.type === 'TELEGRAM' && (
+                      <span className="tag">telegram</span>
+                    )}
+                    {endpoint.description && (
+                      <div className="muted">{endpoint.description}</div>
+                    )}
+                  </td>
+                  <td>
+                    {endpoint.eventTypes.length ? (
+                      endpoint.eventTypes.join(', ')
+                    ) : (
+                      <span className="muted">all</span>
+                    )}
+                  </td>
+                  <td>
+                    <Badge value={endpoint.enabled ? 'enabled' : 'disabled'} />
+                    {endpoint.disabledReason && (
+                      <div className="error-text small">
+                        {endpoint.disabledReason}
+                      </div>
+                    )}
+                  </td>
+                  <td>{endpoint.consecutiveFailures}</td>
+                  <td>
+                    {endpoint.rateLimitPerSecond
+                      ? `${endpoint.rateLimitPerSecond}/s`
+                      : '—'}
+                  </td>
+                  <td>
+                    <ActionForm
+                      action={setEndpointEnabled.bind(
+                        null,
+                        endpoint.id,
+                        !endpoint.enabled,
+                      )}
+                      variant={endpoint.enabled ? 'danger' : 'primary'}
+                    >
+                      {endpoint.enabled ? 'Disable' : 'Enable'}
+                    </ActionForm>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableScroll>
       )}
 
       {endpoints?.nextCursor && (

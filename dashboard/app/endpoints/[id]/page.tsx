@@ -3,9 +3,11 @@ import { replayToEndpoint, setEndpointEnabled } from '@/app/actions';
 import { ActionForm } from '@/components/ActionForm';
 import { Badge } from '@/components/Badge';
 import { InvalidListParams } from '@/components/InvalidListParams';
+import { TableScroll } from '@/components/TableScroll';
+import { RelativeTime } from '@/components/Time';
 import { withApiProblem } from '@/components/withApiProblem';
 import { api } from '@/lib/api';
-import { destination, relativeTime } from '@/lib/format';
+import { destination } from '@/lib/format';
 import { parseListParams, type SearchParams } from '@/lib/list-params';
 import { orBadRequest, orNotFound } from '@/lib/load';
 import { nextPageHref } from '@/lib/pager';
@@ -76,7 +78,7 @@ export default withApiProblem(async function EndpointPage({
         </ActionForm>
       </div>
 
-      <nav className="tabs">
+      <nav className="tabs" aria-label="Filter deliveries by status">
         {FILTERS.map((filter) => (
           <Link
             key={filter.label}
@@ -85,7 +87,7 @@ export default withApiProblem(async function EndpointPage({
                 ? `/endpoints/${id}?status=${filter.status}`
                 : `/endpoints/${id}`
             }
-            className={filter.status === status ? 'active' : undefined}
+            aria-current={filter.status === status ? 'page' : undefined}
           >
             {filter.label}
           </Link>
@@ -97,64 +99,68 @@ export default withApiProblem(async function EndpointPage({
       ) : deliveries.data.length === 0 ? (
         <p className="empty">Nothing here.</p>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>Event</th>
-              <th>Status</th>
-              <th>Attempts</th>
-              <th>Last error</th>
-              <th>Created</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {deliveries.data.map((delivery) => {
-              const replay = replayEligibility({
-                status: delivery.status,
-                isLatest: latestIds.has(delivery.id),
-                endpoint,
-              });
-              return (
-                <tr key={delivery.id}>
-                  <td>
-                    <Link
-                      href={`/events/${delivery.eventId}`}
-                      className="strong"
-                    >
-                      {delivery.eventType}
-                    </Link>
-                    {delivery.isReplay && <span className="tag">replay</span>}
-                    <div className="mono muted small">{delivery.eventId}</div>
-                  </td>
-                  <td>
-                    <Badge value={delivery.status} />
-                  </td>
-                  <td>{delivery.attemptCount}</td>
-                  <td className="error-text">{delivery.lastError ?? ''}</td>
-                  <td title={delivery.createdAt}>
-                    {relativeTime(delivery.createdAt)}
-                  </td>
-                  <td>
-                    {delivery.status === 'FAILED' && (
-                      <ActionForm
-                        action={replayToEndpoint.bind(
-                          null,
-                          delivery.eventId,
-                          endpoint.id,
-                        )}
-                        disabled={!replay.ok}
-                        reason={replay.ok ? undefined : replay.reason}
+        <TableScroll label="Deliveries">
+          <table>
+            <thead>
+              <tr>
+                <th>Event</th>
+                <th>Status</th>
+                <th>Attempts</th>
+                <th>Last error</th>
+                <th>Created</th>
+                <th>
+                  <span className="visually-hidden">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {deliveries.data.map((delivery) => {
+                const replay = replayEligibility({
+                  status: delivery.status,
+                  isLatest: latestIds.has(delivery.id),
+                  endpoint,
+                });
+                return (
+                  <tr key={delivery.id}>
+                    <td>
+                      <Link
+                        href={`/events/${delivery.eventId}`}
+                        className="strong"
                       >
-                        Replay
-                      </ActionForm>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                        {delivery.eventType}
+                      </Link>
+                      {delivery.isReplay && <span className="tag">replay</span>}
+                      <div className="mono muted small">{delivery.eventId}</div>
+                    </td>
+                    <td>
+                      <Badge value={delivery.status} />
+                    </td>
+                    <td>{delivery.attemptCount}</td>
+                    <td className="error-text">{delivery.lastError ?? ''}</td>
+                    <td>
+                      <RelativeTime iso={delivery.createdAt} />
+                    </td>
+                    <td>
+                      {delivery.status === 'FAILED' && (
+                        <ActionForm
+                          action={replayToEndpoint.bind(
+                            null,
+                            delivery.eventId,
+                            endpoint.id,
+                          )}
+                          disabled={!replay.ok}
+                          reason={replay.ok ? undefined : replay.reason}
+                        >
+                          Replay
+                        </ActionForm>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </TableScroll>
       )}
 
       {deliveries?.nextCursor && (

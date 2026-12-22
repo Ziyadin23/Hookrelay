@@ -19,7 +19,7 @@ export default function RootLayout({
           <Link href="/events" className="brand">
             Hookrelay
           </Link>
-          <nav>
+          <nav aria-label="Main">
             <Link href="/events">Events</Link>
             <Link href="/endpoints">Endpoints</Link>
           </nav>

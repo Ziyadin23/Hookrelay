@@ -3,10 +3,12 @@ import { replayFailed, replayToEndpoint } from '@/app/actions';
 import { ActionForm } from '@/components/ActionForm';
 import { AutoRefresh } from '@/components/AutoRefresh';
 import { Badge } from '@/components/Badge';
+import { TableScroll } from '@/components/TableScroll';
+import { RelativeTime } from '@/components/Time';
 import { withApiProblem } from '@/components/withApiProblem';
 import { api } from '@/lib/api';
 import { lookupEndpoints } from '@/lib/endpoint-lookup';
-import { destination, duration, relativeTime } from '@/lib/format';
+import { destination, duration, utcTime } from '@/lib/format';
 import { orNotFound, orNull } from '@/lib/load';
 import {
   failedReplaySummary,
@@ -47,9 +49,9 @@ export default withApiProblem(async function EventPage({
       <div className="page-header">
         <div>
           <h1>{event.eventType}</h1>
-          <p className="muted" title={event.createdAt}>
-            Received {relativeTime(event.createdAt)} ·{' '}
-            {new Date(event.createdAt).toLocaleString()}
+          <p className="muted">
+            Received <RelativeTime iso={event.createdAt} /> ·{' '}
+            {utcTime(event.createdAt)}
           </p>
         </div>
         <ActionForm
@@ -79,61 +81,72 @@ export default withApiProblem(async function EventPage({
             No endpoint was subscribed to this event type.
           </p>
         ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>Endpoint</th>
-                <th>Status</th>
-                <th>Attempts</th>
-                <th>Next attempt</th>
-                <th>Last error</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {event.deliveries.map((delivery) => {
-                const endpoint = endpointsById.get(delivery.endpointId);
-                const replay = replayEligibility({
-                  status: delivery.status,
-                  isLatest: latest.get(delivery.endpointId)?.id === delivery.id,
-                  endpoint,
-                });
-                return (
-                  <tr key={delivery.id}>
-                    <td>
-                      <Link href={`/endpoints/${delivery.endpointId}`}>
-                        {endpoint ? destination(endpoint) : delivery.endpointId}
-                      </Link>
-                      {delivery.isReplay && <span className="tag">replay</span>}
-                    </td>
-                    <td>
-                      <Badge value={delivery.status} />
-                    </td>
-                    <td>{delivery.attemptCount}</td>
-                    <td>
-                      {delivery.nextAttemptAt
-                        ? relativeTime(delivery.nextAttemptAt)
-                        : '—'}
-                    </td>
-                    <td className="error-text">{delivery.lastError ?? ''}</td>
-                    <td>
-                      <ActionForm
-                        action={replayToEndpoint.bind(
-                          null,
-                          event.id,
-                          delivery.endpointId,
+          <TableScroll label="Deliveries">
+            <table>
+              <thead>
+                <tr>
+                  <th>Endpoint</th>
+                  <th>Status</th>
+                  <th>Attempts</th>
+                  <th>Next attempt</th>
+                  <th>Last error</th>
+                  <th>
+                    <span className="visually-hidden">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {event.deliveries.map((delivery) => {
+                  const endpoint = endpointsById.get(delivery.endpointId);
+                  const replay = replayEligibility({
+                    status: delivery.status,
+                    isLatest:
+                      latest.get(delivery.endpointId)?.id === delivery.id,
+                    endpoint,
+                  });
+                  return (
+                    <tr key={delivery.id}>
+                      <td>
+                        <Link href={`/endpoints/${delivery.endpointId}`}>
+                          {endpoint
+                            ? destination(endpoint)
+                            : delivery.endpointId}
+                        </Link>
+                        {delivery.isReplay && (
+                          <span className="tag">replay</span>
                         )}
-                        disabled={!replay.ok}
-                        reason={replay.ok ? undefined : replay.reason}
-                      >
-                        Replay
-                      </ActionForm>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                      </td>
+                      <td>
+                        <Badge value={delivery.status} />
+                      </td>
+                      <td>{delivery.attemptCount}</td>
+                      <td>
+                        {delivery.nextAttemptAt ? (
+                          <RelativeTime iso={delivery.nextAttemptAt} />
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className="error-text">{delivery.lastError ?? ''}</td>
+                      <td>
+                        <ActionForm
+                          action={replayToEndpoint.bind(
+                            null,
+                            event.id,
+                            delivery.endpointId,
+                          )}
+                          disabled={!replay.ok}
+                          reason={replay.ok ? undefined : replay.reason}
+                        >
+                          Replay
+                        </ActionForm>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </TableScroll>
         )}
       </section>
 
@@ -142,47 +155,54 @@ export default withApiProblem(async function EventPage({
         {attempts.data.length === 0 ? (
           <p className="empty">No attempts yet.</p>
         ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>When</th>
-                <th>Endpoint</th>
-                <th>#</th>
-                <th>Outcome</th>
-                <th>HTTP</th>
-                <th>Time</th>
-                <th>Error / response</th>
-              </tr>
-            </thead>
-            <tbody>
-              {attempts.data.map((attempt) => {
-                const endpoint = endpointsById.get(attempt.endpointId);
-                return (
-                  <tr key={attempt.id}>
-                    <td title={attempt.createdAt}>
-                      {relativeTime(attempt.createdAt)}
-                    </td>
-                    <td className="truncate">
-                      {endpoint ? destination(endpoint) : attempt.endpointId}
-                    </td>
-                    <td>{attempt.attemptNumber}</td>
-                    <td>
-                      <Badge value={attempt.outcome} />
-                    </td>
-                    <td className="mono">{attempt.statusCode ?? '—'}</td>
-                    <td>{duration(attempt.responseTimeMs)}</td>
-                    <td className="response">
-                      {attempt.error ? (
-                        <span className="error-text">{attempt.error}</span>
-                      ) : (
-                        <code>{attempt.responseBody ?? ''}</code>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <TableScroll label="Attempt history">
+            <table>
+              <thead>
+                <tr>
+                  <th>When</th>
+                  <th>Endpoint</th>
+                  <th>#</th>
+                  <th>Outcome</th>
+                  <th>HTTP</th>
+                  <th>Time</th>
+                  <th>Error / response</th>
+                </tr>
+              </thead>
+              <tbody>
+                {attempts.data.map((attempt) => {
+                  const endpoint = endpointsById.get(attempt.endpointId);
+                  return (
+                    <tr key={attempt.id}>
+                      <td>
+                        <RelativeTime iso={attempt.createdAt} />
+                      </td>
+                      <td
+                        className="truncate"
+                        title={
+                          endpoint ? destination(endpoint) : attempt.endpointId
+                        }
+                      >
+                        {endpoint ? destination(endpoint) : attempt.endpointId}
+                      </td>
+                      <td>{attempt.attemptNumber}</td>
+                      <td>
+                        <Badge value={attempt.outcome} />
+                      </td>
+                      <td className="mono">{attempt.statusCode ?? '—'}</td>
+                      <td>{duration(attempt.responseTimeMs)}</td>
+                      <td className="response">
+                        {attempt.error ? (
+                          <span className="error-text">{attempt.error}</span>
+                        ) : (
+                          <code>{attempt.responseBody ?? ''}</code>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </TableScroll>
         )}
       </section>
     </>
