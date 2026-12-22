@@ -1,0 +1,6 @@
+# Orca runs this in every new worktree of the repository (it asks you to approve
+# the script first).
+scripts:
+  setup: |
+    npm ci
+    npm run setup:worktree
