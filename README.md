@@ -341,6 +341,30 @@ and payloads, replay deliveries and disable endpoints. `npm start` listens on
 every interface; keep it private (`npm start -- -H 127.0.0.1`, or a private
 network, or behind an auth proxy). See [`dashboard/README.md`](dashboard/README.md).
 
+## Database connections
+
+Every API and worker process keeps a pool of connections to Postgres, and Postgres
+refuses new ones past `max_connections` (100 by default, 3 of them reserved for
+superusers). `DATABASE_POOL_SIZE` is the most one process holds open; `0` (the
+default) is automatic: **10 for the API**, and for the worker
+**`WORKER_CONCURRENCY` (at least 10)**, because each running job reads its delivery
+and later records the attempt, and with fewer connections than jobs they queue for
+one. The load test measured that cost: a worker running 50 jobs on 10 connections
+delivered about 300-340 events/s, and on 50 connections about 490-526/s
+([docs/perf/db-pool.md](docs/perf/db-pool.md)).
+
+Budget, so the sum stays under `max_connections`:
+
+    API processes x API pool  +  workers x worker pool  +  about 5 (migrations, psql, backups)
+
+For example 2 API processes at 10 and one worker at 50 is 70 of 97 usable. Four APIs
+and two workers at 50 would be 140: raise `max_connections` on Postgres, lower
+`WORKER_CONCURRENCY` or `DATABASE_POOL_SIZE`, or put PgBouncer in front. If a process
+asks for a connection and none is free it waits; Prisma gives up on a transaction that
+waited 2 seconds and the request fails with "Unable to start a transaction". The load
+test could not produce that with a pool that was only too small (the waits are
+milliseconds); it takes a database that stalls.
+
 ## Performance
 
 On one laptop (Ryzen 7 5800H) with 4 API processes and 2 workers, at a
