@@ -41,6 +41,16 @@ describe('Ingestion token bucket (real Redis)', () => {
       String(ts),
     );
 
+  /**
+   * The bucket as a backwards clock step leaves it: `tokens` left, stamped an
+   * hour ahead of Redis's clock, and, since Redis keeps expiries as absolute
+   * times, a key that lives an hour longer than the 2 s it was given.
+   */
+  const stepBack = async (applicationId: string, tokens: number) => {
+    await setBucket(applicationId, tokens, Date.now() + 3_600_000);
+    await redis.pexpire(keyOf(applicationId), 3_600_000);
+  };
+
   /** `count` takes in a row; the answers in order. */
   const takes = async (
     limiter: IngestRateLimiter,
@@ -88,19 +98,48 @@ describe('Ingestion token bucket (real Redis)', () => {
   });
 
   describe('a refusal takes nothing (the bucket never goes into debt)', () => {
+    // The rule: a refusal takes no token and writes nothing, except that it
+    // sets a stamp in the future back to now. These are its two halves.
+
     it('changes nothing in Redis', async () => {
-      const limiter = limiterFor(3);
+      // At 1 per second a quarter of a token (and the 0.1 refilled since the
+      // stamp) is 650 ms short of one: longer than this test takes.
+      const limiter = limiterFor(1);
       const applicationId = randomUUID();
-      // A quarter of a token, stamped in the future so no time passes for it.
-      await setBucket(applicationId, 0.25, Date.now() + 3_600_000);
+      await setBucket(applicationId, 0.25, Date.now() - 100);
       const before = await redis.hgetall(keyOf(applicationId));
 
       const answers = await Promise.all(
         Array.from({ length: 100 }, () => limiter.tryTake(applicationId)),
       );
 
-      expect(new Set(answers)).toEqual(new Set([250])); // 0.75 token at 3/s
+      for (const answer of answers) {
+        expect(answer).toBeGreaterThan(0);
+        expect(answer).toBeLessThanOrEqual(650);
+      }
       expect(await redis.hgetall(keyOf(applicationId))).toEqual(before);
+    });
+
+    it('except that it sets a stamp in the future back to now, and nothing else', async () => {
+      const limiter = limiterFor(1);
+      const applicationId = randomUUID();
+      const key = keyOf(applicationId);
+      await stepBack(applicationId, 0.25);
+
+      expect(await limiter.tryTake(applicationId)).toBeGreaterThan(0);
+      const after = await redis.hgetall(key);
+
+      // The stamp is the present again. No time is counted for the step, so the
+      // tokens are as they were, and the key's expiry is left alone.
+      expect(Math.abs(Number(after.ts) - Date.now())).toBeLessThan(5_000);
+      expect(after.tokens).toBe('0.25');
+      expect(await redis.pttl(key)).toBeGreaterThan(3_500_000);
+
+      // From then on it is an ordinary refusal: more of them write nothing.
+      await Promise.all(
+        Array.from({ length: 100 }, () => limiter.tryTake(applicationId)),
+      );
+      expect(await redis.hgetall(key)).toEqual(after);
     });
 
     it('so hammering an empty bucket does not push the next token further away', async () => {
@@ -134,6 +173,21 @@ describe('Ingestion token bucket (real Redis)', () => {
 
     // The wait for one token at 3 per second, not an hour.
     expect(await limiter.tryTake(applicationId)).toBe(334);
+  });
+
+  it('recovers from a clock that stepped backwards: it admits requests again after a refill interval, not an hour', async () => {
+    const limiter = limiterFor(3);
+    const applicationId = randomUUID();
+    await stepBack(applicationId, 0); // empty at the step, so it refuses
+
+    expect(await limiter.tryTake(applicationId)).toBe(334);
+
+    const startedAt = Date.now();
+    await waitFor(async () => (await limiter.tryTake(applicationId)) === 0, {
+      timeoutMs: 3000,
+    });
+    // A token takes at most 334 ms to appear; the rest is polling slack.
+    expect(Date.now() - startedAt).toBeLessThan(1000);
   });
 
   it('keeps one bucket per application', async () => {

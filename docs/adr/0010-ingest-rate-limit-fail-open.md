@@ -25,7 +25,11 @@ off by accident.
 
 Over the limit the API answers **429** with a `Retry-After` header: whole
 seconds, rounded up, at least 1. A refusal takes nothing and writes nothing, so a
-client hammering an empty bucket can't push its next token further away.
+client hammering an empty bucket can't push its next token further away. The one
+exception is a clock step (#95): when Redis's clock steps backwards the bucket's
+timestamp is in the future, and a refusal sets it back to now (and writes nothing
+else). Otherwise nothing would be written, the bucket would not refill, and the
+application would be refused for as long as the step.
 
 The limiter **fails open**. If Redis returns an error, or hasn't answered within
 100 ms, the event is accepted without a limit, and a warning is logged at most

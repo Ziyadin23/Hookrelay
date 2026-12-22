@@ -28,7 +28,8 @@ import { REDIS } from '../redis/redis.module.js';
  * and every job for the endpoint would wait that long. The timestamp is
  * rewritten with the current time on every take (not kept as the later of the
  * two, which would stay in the future and stop the refill), so the bucket
- * refills as usual from the next take on. The ingest bucket has the same guard.
+ * refills as usual from the next take on. (The ingest bucket doesn't write when
+ * it refuses, so it has to set a stamp in the future back to now itself.)
  */
 const TAKE_TOKEN = `
 local rate = tonumber(ARGV[1])
