@@ -95,7 +95,10 @@ meant to be reached, and it has its own API-key authentication. The `api` and
 `worker` containers restart on failure and after a reboot (`restart:
 unless-stopped`) until you stop them yourself.
 
-Or run everything in containers: `docker compose --profile app up -d --build`.
+Or run the backend in containers: `docker compose --profile app up -d --build`
+starts Postgres, Redis, the migrations, the **API** (port 3000) and the **worker**.
+It does not include the dashboard, which has no image: run it on your machine
+next to the containers ([Dashboard](#dashboard)), pointing at port 3000.
 The containers read your `.env` too: every setting in `.env.example` reaches them
 (with the app's own default when `.env` leaves it out), except `NODE_ENV`
 (production in the image), `PORT` (fixed at 3000) and the two URLs (the containers
@@ -324,9 +327,19 @@ cd dashboard && cp .env.example .env.local   # API URL + an application's API ke
 npm install && npm run dev                   # http://localhost:3001
 ```
 
-It shows events with delivery status, attempt history per event, and endpoints
-with their dead-letter queue, with buttons to enable/disable and replay. The API
-key stays on the dashboard's server. See [`dashboard/README.md`](dashboard/README.md).
+It shows events with delivery status (filter by exact event type), attempt
+history per event, and endpoints with their dead-letter queue, with buttons to
+enable/disable and replay. The API key stays on the dashboard's server. It works
+with either way of running the backend: `HOOKRELAY_API_URL` is
+`http://localhost:3000` for `npm run start:dev` and for the containers alike, and
+the key is the `apiKey` of an application (step 1 of the walkthrough above, not
+the admin key).
+
+For a production build: `npm run build && npm start` (port 3001). **The dashboard
+has no login**: whoever can open it acts as its application, can read its events
+and payloads, replay deliveries and disable endpoints. `npm start` listens on
+every interface; keep it private (`npm start -- -H 127.0.0.1`, or a private
+network, or behind an auth proxy). See [`dashboard/README.md`](dashboard/README.md).
 
 ## Performance
 
