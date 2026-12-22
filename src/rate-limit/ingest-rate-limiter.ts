@@ -15,8 +15,19 @@ import { REDIS } from '../redis/redis.module.js';
  * HTTP request can't wait: it is answered now. So with a token the request
  * takes it and goes ahead, and without one it is refused, takes nothing, and is
  * told how many ms until one exists. A refusal doesn't even write: a client
- * hammering an empty bucket can't push its own next token further away, and the
- * bucket is full again a second after the flood stops.
+ * hammering an empty bucket can't push its own next token further away (and a
+ * flood of refusals costs Redis only reads), and the bucket is full again a
+ * second after the flood stops.
+ *
+ * The one thing a refusal does write is a stamp in the future. A backwards step
+ * of Redis's clock leaves one, and with nothing written the bucket would not
+ * refill until the clock caught up: every request refused, for as long as the
+ * step. So that stamp is set back to now, and nothing else is written. The stamp
+ * only ever moves earlier, so the key's expiry (2 s after the stamp, when it was
+ * written) is still long enough and needs no renewal. Rewriting the stamp on
+ * every refusal would not do: it would have to store the refill since the old
+ * stamp too, or it would throw that refill away and a client that keeps asking
+ * would never see a token, and it would have to renew the expiry as well.
  *
  * `rate` is at least 1 (0 never gets here), so the bucket can hold a whole token.
  */
@@ -27,8 +38,15 @@ local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 local bucket = redis.call('HMGET', KEYS[1], 'tokens', 'ts')
 local tokens = tonumber(bucket[1]) or rate
 local ts = tonumber(bucket[2]) or now
--- max(0, ...): after a clock step backwards, the wait must not turn into hours
-tokens = math.min(rate, tokens + math.max(0, now - ts) * rate / 1000)
+if ts > now then
+  -- The clock stepped backwards: the stamp is in the future. Set it back to
+  -- now, and write it even if this request is refused, or the bucket would not
+  -- refill for as long as the step. Only the stamp: no time is counted for the
+  -- step, so the tokens stay as they were.
+  ts = now
+  redis.call('HSET', KEYS[1], 'ts', tostring(now))
+end
+tokens = math.min(rate, tokens + (now - ts) * rate / 1000)
 if tokens < 1 then
   return math.ceil((1 - tokens) * 1000 / rate)
 end
