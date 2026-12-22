@@ -1,4 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { EndpointsService } from '../src/endpoints/endpoints.service.js';
 import {
   appAuth,
@@ -7,6 +8,7 @@ import {
   resetDatabase,
   TestContext,
 } from './helpers/test-app.js';
+import { configWith } from './helpers/config-override.js';
 
 describe('Endpoints', () => {
   let ctx: TestContext;
@@ -448,6 +450,109 @@ describe('Endpoints', () => {
       const ep = await createEndpoint();
       await ctx.http().delete(`/v1/endpoints/${ep.id}`).set(auth).expect(204);
       await ctx.http().get(`/v1/endpoints/${ep.id}`).set(auth).expect(404);
+    });
+  });
+
+  // An application may have at most MAX_ENDPOINTS_PER_APPLICATION endpoints,
+  // because every event is fanned out to all of them in one transaction.
+  describe('the limit on endpoints per application', () => {
+    const CAP = 3;
+    let capped: TestContext;
+    let capAuth: { Authorization: string };
+    let applicationId: string;
+
+    beforeAll(async () => {
+      capped = await createTestApp((b) =>
+        b
+          .overrideProvider(ConfigService)
+          .useValue(configWith({ MAX_ENDPOINTS_PER_APPLICATION: String(CAP) })),
+      );
+    });
+    beforeEach(async () => {
+      await resetDatabase(capped.prisma);
+      const app = await createApplication(capped);
+      applicationId = app.id;
+      capAuth = appAuth(app.apiKey);
+    });
+    afterAll(() => capped.app.close());
+
+    const create = (headers = capAuth) =>
+      capped
+        .http()
+        .post('/v1/endpoints')
+        .set(headers)
+        .send({ url: 'https://example.com/hook' });
+
+    const count = (id = applicationId) =>
+      capped.prisma.endpoint.count({ where: { applicationId: id } });
+
+    /** Endpoints written straight to the database, past what the API allows. */
+    const insertDirectly = (n: number) =>
+      capped.prisma.endpoint.createMany({
+        data: Array.from({ length: n }, () => ({
+          applicationId,
+          url: 'https://example.com/hook',
+          secret: 'whsec_x',
+        })),
+      });
+
+    it('answers 409 and says why when the application is at the limit', async () => {
+      for (let i = 0; i < CAP; i++) await create().expect(201);
+
+      const res = await create().expect(409);
+
+      expect(res.body.message).toContain(`at most ${CAP} endpoints`);
+      expect(await count()).toBe(CAP);
+    });
+
+    it("counts only the application's own endpoints, and a delete makes room", async () => {
+      const first = (await create().expect(201)).body.id;
+      await create().expect(201);
+      await create().expect(201);
+      const other = appAuth((await createApplication(capped, 'Other')).apiKey);
+      await create(other).expect(201);
+
+      await create().expect(409);
+      await capped.http().delete(`/v1/endpoints/${first}`).set(capAuth);
+      await create().expect(201);
+    });
+
+    // Two creates that both count CAP-1 endpoints must not both insert.
+    it('lets exactly one of several concurrent creates take the last place', async () => {
+      await insertDirectly(CAP - 1);
+
+      const results = await Promise.all(
+        Array.from({ length: 6 }, () => create().then((res) => res.status)),
+      );
+
+      expect(results.filter((status) => status === 201)).toHaveLength(1);
+      expect(results.filter((status) => status === 409)).toHaveLength(5);
+      expect(await count()).toBe(CAP);
+    });
+
+    it('keeps an application that is already over the limit working, and refuses only new endpoints', async () => {
+      await insertDirectly(CAP + 2);
+
+      await create().expect(409);
+      const listed = await capped.http().get('/v1/endpoints').set(capAuth);
+      expect(listed.body.data).toHaveLength(CAP + 2);
+      // Events still go to all of them.
+      await capped
+        .http()
+        .post('/v1/events')
+        .set(capAuth)
+        .send({ eventType: 'a.b', payload: {} })
+        .expect(202);
+      expect(await capped.prisma.delivery.count()).toBe(CAP + 2);
+      // Deleting down to 2 (under the limit of 3) makes room for one more.
+      const ids = (
+        await capped.prisma.endpoint.findMany({ select: { id: true } })
+      ).map((e) => e.id);
+      for (const id of ids.slice(0, 3)) {
+        await capped.http().delete(`/v1/endpoints/${id}`).set(capAuth);
+      }
+      await create().expect(201);
+      await create().expect(409);
     });
   });
 });

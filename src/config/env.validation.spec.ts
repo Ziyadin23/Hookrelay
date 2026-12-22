@@ -60,6 +60,22 @@ describe('validateEnv', () => {
       { INGEST_RATE_LIMIT_PER_SECOND: '' },
       'INGEST_RATE_LIMIT_PER_SECOND',
     ],
+    // 0 would refuse every endpoint; a blank value is read as 0.
+    [
+      'zero MAX_ENDPOINTS_PER_APPLICATION',
+      { MAX_ENDPOINTS_PER_APPLICATION: '0' },
+      'MAX_ENDPOINTS_PER_APPLICATION',
+    ],
+    [
+      'blank MAX_ENDPOINTS_PER_APPLICATION',
+      { MAX_ENDPOINTS_PER_APPLICATION: '' },
+      'MAX_ENDPOINTS_PER_APPLICATION',
+    ],
+    [
+      'fractional MAX_ENDPOINTS_PER_APPLICATION',
+      { MAX_ENDPOINTS_PER_APPLICATION: '1.5' },
+      'MAX_ENDPOINTS_PER_APPLICATION',
+    ],
     // Every endpoint needs at least one slot, or it could never be delivered to.
     [
       'zero ENDPOINT_MAX_CONCURRENCY',

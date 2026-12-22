@@ -177,6 +177,15 @@ instead of being cleaned up: nesting deeper than 64 levels, a NUL character
 and a number out of range (such as `1e999`). They are 4xx and not 5xx because a
 producer retries a 5xx, and would send the same event for ever.
 
+**Endpoint limit.** An application may have `MAX_ENDPOINTS_PER_APPLICATION`
+endpoints (default 1,000), because every event is fanned out to all of them in
+one transaction: at 1,000 an event takes about 0.4 s, and at 25,000 it fails.
+Creating one more answers `409` ("An application can have at most N endpoints;
+delete one first"). It is a conflict with the application's current state, not
+a bad request, and deleting an endpoint makes room. Only creating is refused: an
+application already over the limit (say, after the limit was lowered) keeps its
+endpoints and keeps receiving events.
+
 **Ingestion rate limit.** An application may send `INGEST_RATE_LIMIT_PER_SECOND`
 events a second (default 100, also the burst size; `0` turns the limit off).
 Over it, `POST /v1/events` answers `429` with a `Retry-After` header, in whole
