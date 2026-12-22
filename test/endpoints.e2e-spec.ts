@@ -8,6 +8,7 @@ import {
   resetDatabase,
   TestContext,
 } from './helpers/test-app.js';
+import { UNSENDABLE_URLS } from './helpers/unsendable-urls.js';
 import { configWith } from './helpers/config-override.js';
 
 describe('Endpoints', () => {
@@ -338,6 +339,37 @@ describe('Endpoints', () => {
         23 * 60 * 60 * 1000,
       );
     });
+  });
+
+  // ALLOW_PRIVATE_URLS=true here (the test default). The strict policy has its
+  // own copy of these in ssrf.e2e-spec.ts.
+  describe('URLs that cannot be sent to', () => {
+    it.each(UNSENDABLE_URLS)(
+      'POST refuses %s with 400',
+      async (url, message) => {
+        const res = await ctx
+          .http()
+          .post('/v1/endpoints')
+          .set(auth)
+          .send({ url })
+          .expect(400);
+        expect(res.body.message).toMatch(message);
+      },
+    );
+
+    it.each(UNSENDABLE_URLS)(
+      'PATCH refuses %s with 400',
+      async (url, message) => {
+        const ep = await createEndpoint();
+        const res = await ctx
+          .http()
+          .patch(`/v1/endpoints/${ep.id}`)
+          .set(auth)
+          .send({ url })
+          .expect(400);
+        expect(res.body.message).toMatch(message);
+      },
+    );
   });
 
   describe('PATCH /v1/endpoints/:id', () => {
