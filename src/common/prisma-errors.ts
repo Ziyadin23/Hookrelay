@@ -65,3 +65,18 @@ export function isDataException(error: unknown): boolean {
   const sqlState = postgresSqlState(error);
   return sqlState !== undefined && /^22[0-9A-Z]{3}$/.test(sqlState);
 }
+
+/**
+ * True when Postgres aborted the transaction as the victim of a deadlock
+ * (SQLSTATE 40P01): two transactions each waited for a lock the other held, and
+ * Postgres rolled one of them back, as a whole, to let the other go on. Running
+ * it again from the start is safe, and usually works, because the other
+ * transaction has finished by then.
+ *
+ * Prisma gives a deadlock the same code and kind as a serialization failure
+ * (P2034, `TransactionWriteConflict`; the SQLSTATE of that one is 40001), so
+ * only the SQLSTATE tells the two apart.
+ */
+export function isDeadlock(error: unknown): boolean {
+  return postgresSqlState(error) === '40P01';
+}

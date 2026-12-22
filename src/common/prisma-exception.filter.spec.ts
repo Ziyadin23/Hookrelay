@@ -97,13 +97,38 @@ const rawQueryDataException = prismaError(
   },
 );
 
+/**
+ * What Prisma 7.10.1 with @prisma/adapter-pg throws when Postgres aborts a
+ * statement as the victim of a deadlock (captured with a probe test against
+ * Postgres 17, `stack` left out). A serialization failure (40001) comes out as
+ * the same P2034 with the same kind, so only the SQLSTATE tells them apart.
+ */
+const deadlock = prismaError(
+  'Transaction failed due to a write conflict or a deadlock. Please retry your transaction',
+  'P2034',
+  {
+    modelName: 'Endpoint',
+    driverAdapterError: driverAdapterError({
+      originalCode: '40P01',
+      originalMessage: 'deadlock detected',
+      kind: 'TransactionWriteConflict',
+    }),
+  },
+);
+
 interface Answer {
   status: number;
   body: unknown;
 }
 
-/** What the filter sends back for `error`, through a stand-in for the HTTP adapter. */
-function answerTo(error: Prisma.PrismaClientKnownRequestError): Answer {
+/**
+ * What the filter sends back for `error`, through a stand-in for the HTTP
+ * adapter. The headers it sets on the response are added to `headers`.
+ */
+function answerTo(
+  error: Prisma.PrismaClientKnownRequestError,
+  headers: Record<string, string> = {},
+): Answer {
   let answer: Answer | undefined;
   const adapter = {
     isHeadersSent: () => false,
@@ -112,7 +137,15 @@ function answerTo(error: Prisma.PrismaClientKnownRequestError): Answer {
     },
     end: () => undefined,
   } as unknown as AbstractHttpAdapter;
-  const host = { getArgByIndex: () => ({}) } as unknown as ArgumentsHost;
+  const response = {
+    setHeader: (name: string, value: string) => {
+      headers[name] = value;
+    },
+  };
+  const host = {
+    getArgByIndex: () => response,
+    switchToHttp: () => ({ getResponse: () => response }),
+  } as unknown as ArgumentsHost;
 
   new PrismaExceptionFilter(adapter).catch(error, host);
 
@@ -228,6 +261,49 @@ describe('PrismaExceptionFilter', () => {
     });
   });
 
+  describe('a deadlock (SQLSTATE 40P01)', () => {
+    it('answers 503 with a Retry-After of one second, not 500', () => {
+      const headers: Record<string, string> = {};
+
+      const answer = answerTo(deadlock, headers);
+
+      expect(answer).toEqual({
+        status: 503,
+        body: {
+          statusCode: 503,
+          error: 'Service Unavailable',
+          message:
+            'The request conflicted with another one and was not applied; try it again',
+        },
+      });
+      // Whole seconds, and the least there is: the other transaction is short.
+      expect(headers).toEqual({ 'Retry-After': '1' });
+    });
+
+    it('decides by the SQLSTATE, whatever Prisma code carries it', () => {
+      for (const code of ['P2034', 'P2010', 'P2039']) {
+        const error = prismaError('x', code, {
+          driverAdapterError: driverAdapterError({ originalCode: '40P01' }),
+        });
+        expect(answerTo(error).status).toBe(503);
+      }
+    });
+
+    it('does not repeat what the database said', () => {
+      const sent = JSON.stringify(answerTo(deadlock).body);
+      expect(sent).not.toMatch(/deadlock|write conflict|Endpoint|P20/i);
+    });
+
+    it('logs it: a deadlock that gets past a retry is worth a look', () => {
+      answerTo(deadlock);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        { prismaCode: 'P2034' },
+        expect.stringContaining('deadlock'),
+      );
+    });
+  });
+
   describe('everything else stays a 500', () => {
     const internalServerError = {
       status: 500,
@@ -241,6 +317,15 @@ describe('PrismaExceptionFilter', () => {
           driverAdapterError: driverAdapterError({
             originalCode: '23503',
             kind: 'ForeignKeyConstraintViolation',
+          }),
+        }),
+      ],
+      [
+        'a serialization failure (40001), which Prisma reports like a deadlock',
+        prismaError('serialization', 'P2034', {
+          driverAdapterError: driverAdapterError({
+            originalCode: '40001',
+            kind: 'TransactionWriteConflict',
           }),
         }),
       ],
