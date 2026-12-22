@@ -245,7 +245,8 @@ After the last attempt the delivery is `FAILED` (dead-letter). An endpoint with
 **5 dead-lettered deliveries in a row** (`ENDPOINT_DISABLE_THRESHOLD`) is disabled,
 with the reason recorded; a success resets the streak. Re-enable it with
 `PATCH /v1/endpoints/:id {"enabled":true}` and replay what it missed. Rate-limited
-deliveries wait for a token without using up an attempt.
+deliveries wait for a token without using up an attempt (see Known limitations
+for a limit that changes while they wait).
 
 **One slow receiver can't hold up the others.** At most `ENDPOINT_MAX_CONCURRENCY`
 attempts (default 5) to the same endpoint are in flight at once, counted across
@@ -368,6 +369,14 @@ The full plan and every deviation from it: [`docs/PLAN.md`](docs/PLAN.md).
   gets about 10 deliveries a second at the default of 5. The setting is global
   (there is no per-endpoint override), and jobs waiting for a free slot check
   again by polling, in no particular order.
+- **A rate limit that changes while deliveries wait.** A delivery that cannot go
+  yet reserves a slot in the endpoint's limit and sleeps until it, so a backlog
+  costs nothing while it waits. New deliveries use the new limit at once. A
+  lowered limit reaches the backlog too: at its slot each waiting delivery takes
+  a token at the new rate. A raised or removed limit does not hurry it: the
+  deliveries already waiting stay asleep until their reserved slots, so that
+  backlog drains at the old pace. Disabling the endpoint is the same: its waiting
+  deliveries are dead-lettered as their slots come, not at once.
 - **Dashboard has no login:** it acts as one application. Keep it on a private
   network or behind an auth proxy.
 - Postgres `jsonb` doesn't keep object key order, so payload keys may be

@@ -6,6 +6,8 @@ import type { EnvironmentVariables } from '../config/env.validation.js';
 import type { DeliveryJobData } from '../queue/queue.constants.js';
 import {
   type DeliveryAttemptService,
+  EndpointBusyError,
+  RateLimitedError,
   RecordFailedError,
 } from './delivery-attempt.service.js';
 import { DeliveryProcessor } from './delivery.processor.js';
@@ -88,11 +90,11 @@ describe('DeliveryProcessor, when the record is refused after the send', () => {
     expect(secondRunAt - Date.now()).toBeGreaterThan(4_000); // half of the second 10s, less the time taken
   });
 
-  it('gives back a rate-limit token the send has used up, so the next send takes a new one', async () => {
+  it('forgets the rate-limit slot the send has used up, so the next send takes a new one', async () => {
     const job = fakeJob({
       deliveryId: 'd1',
       attemptNumber: 1,
-      rateLimitReserved: true,
+      rateLimitReservation: { rate: 5, until: Date.now() },
     });
 
     await processorFailingWith(refused)
@@ -103,7 +105,6 @@ describe('DeliveryProcessor, when the record is refused after the send', () => {
       deliveryId: 'd1',
       attemptNumber: 1,
       recordFailures: 1,
-      rateLimitReserved: false,
     });
   });
 
@@ -140,5 +141,90 @@ describe('DeliveryProcessor, when the record is refused after the send', () => {
     expect(job.updateData).not.toHaveBeenCalled();
     expect(job.moveToDelayed).not.toHaveBeenCalled();
     expect(logError).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * What the processor does with a job that has to wait for its endpoint: the
+ * service decides how long and with which reservation, the processor keeps the
+ * job's data and its place in the queue. The queue is faked here; the waiting
+ * itself is tested against a real queue in test/reliability.e2e-spec.ts.
+ */
+describe('DeliveryProcessor, when the job has to wait for its endpoint', () => {
+  const reservation = { rate: 2, until: Date.now() + 30_000 };
+
+  const processorWith = (attempt: () => Promise<never>) =>
+    new DeliveryProcessor(
+      { attempt } as unknown as DeliveryAttemptService,
+      {} as ConfigService<EnvironmentVariables, true>,
+    );
+
+  const fakeJob = (data: DeliveryJobData) => {
+    const job = {
+      data,
+      updateData: jest.fn(async (updated: DeliveryJobData) => {
+        job.data = updated;
+      }),
+      moveToDelayed: jest.fn(async () => undefined),
+    };
+    return job;
+  };
+
+  it('keeps the reservation the service hands back and sleeps until its slot', async () => {
+    const job = fakeJob({ deliveryId: 'd1', attemptNumber: 1 });
+    const before = Date.now();
+
+    // The slot is 30 s away: the job sleeps until it, in one piece.
+    await expect(
+      processorWith(() =>
+        Promise.reject(new RateLimitedError(30_000, reservation)),
+      ).process(job as unknown as Job<DeliveryJobData>, 'lock-token'),
+    ).rejects.toBeInstanceOf(DelayedError);
+
+    expect(job.data.rateLimitReservation).toEqual(reservation);
+    const [runAt, token] = job.moveToDelayed.mock.calls[0] as unknown as [
+      number,
+      string,
+    ];
+    expect(token).toBe('lock-token');
+    expect(runAt - before).toBeGreaterThanOrEqual(30_000);
+    expect(runAt - before).toBeLessThan(30_500);
+  });
+
+  it('hands the reservation a job holds to the service on its next run', async () => {
+    const attempt = jest.fn(async () => 'succeeded' as const);
+    const job = fakeJob({
+      deliveryId: 'd1',
+      attemptNumber: 2,
+      rateLimitReservation: reservation,
+    });
+
+    await new DeliveryProcessor(
+      { attempt } as unknown as DeliveryAttemptService,
+      {} as ConfigService<EnvironmentVariables, true>,
+    ).process(job as unknown as Job<DeliveryJobData>, 'token');
+
+    expect(attempt).toHaveBeenCalledWith('d1', 2, {
+      rateLimitReservation: reservation,
+    });
+  });
+
+  it('puts a job back for a busy endpoint without touching its data, so it keeps its reservation', async () => {
+    const job = fakeJob({
+      deliveryId: 'd1',
+      attemptNumber: 1,
+      rateLimitReservation: reservation,
+    });
+
+    await expect(
+      processorWith(() => Promise.reject(new EndpointBusyError(4_000))).process(
+        job as unknown as Job<DeliveryJobData>,
+        'token',
+      ),
+    ).rejects.toBeInstanceOf(DelayedError);
+
+    expect(job.updateData).not.toHaveBeenCalled();
+    expect(job.data.rateLimitReservation).toEqual(reservation);
+    expect(job.moveToDelayed).toHaveBeenCalledTimes(1);
   });
 });

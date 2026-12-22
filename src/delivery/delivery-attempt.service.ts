@@ -14,6 +14,7 @@ import {
 } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { DeliveryQueue } from '../queue/delivery-queue.js';
+import { RateLimitReservation } from '../queue/queue.constants.js';
 import { EndpointConcurrencyLimiter } from '../rate-limit/endpoint-concurrency-limiter.js';
 import { TokenBucket } from '../rate-limit/token-bucket.js';
 import { BlockedUrlError, UrlPolicy } from '../security/url-policy.js';
@@ -65,12 +66,16 @@ export type AttemptResult =
   | 'skipped';
 
 /**
- * The endpoint is over its rate limit. Not a failure and not an attempt: a
- * token was reserved for this job, and the processor puts the job back in the
- * queue to run (and send) after `retryInMs`.
+ * The endpoint is over its rate limit, or this job holds a slot in it that has
+ * not come yet. Not a failure and not an attempt: the processor puts the job
+ * back in the queue, with its `reservation`, to run again after `retryInMs`,
+ * when the slot comes.
  */
 export class RateLimitedError extends Error {
-  constructor(readonly retryInMs: number) {
+  constructor(
+    readonly retryInMs: number,
+    readonly reservation: RateLimitReservation,
+  ) {
     super(`Rate limited, retry in ${retryInMs}ms`);
   }
 }
@@ -125,7 +130,10 @@ interface Decision {
  *    more than ENDPOINT_MAX_CONCURRENCY attempts to one endpoint are in flight
  *    at once, and a rate-limit token if the endpoint has a rate limit. If
  *    either must wait, nothing is sent and no attempt is used: the job is put
- *    back in the queue to run later (EndpointBusyError, RateLimitedError).
+ *    back in the queue to run later (EndpointBusyError, RateLimitedError). Each
+ *    run reads the delivery and its endpoint again, so a job that waited
+ *    notices, when it wakes, a limit that changed or an endpoint that was
+ *    disabled in the meantime.
  * 3. Send the signed request. (A crash after this line means the job reruns and
  *    sends again: that is at-least-once delivery, and why receivers dedupe on
  *    webhook-id.) The slot is given back as soon as the send is over.
@@ -173,7 +181,9 @@ export class DeliveryAttemptService {
   async attempt(
     deliveryId: string,
     attemptNumber: number,
-    { rateLimitReserved = false }: { rateLimitReserved?: boolean } = {},
+    {
+      rateLimitReservation,
+    }: { rateLimitReservation?: RateLimitReservation } = {},
   ): Promise<AttemptResult> {
     const delivery = await this.prisma.delivery.findUnique({
       where: { id: deliveryId },
@@ -194,7 +204,7 @@ export class DeliveryAttemptService {
     const result = await this.sendWithinLimits(
       delivery,
       attemptNumber,
-      rateLimitReserved,
+      rateLimitReservation,
     );
     // A URL blocked by the SSRF guard won't become allowed by retrying.
     const outcome = result.blocked
@@ -240,15 +250,29 @@ export class DeliveryAttemptService {
    *    nothing, however many times it comes back. (With the token first, a
    *    job would spend one on a send that doesn't happen, and the moment the
    *    token was reserved for would pass while the job waits for a slot.)
-   * 2. Then the token. If the bucket says wait, the job sleeps until its
-   *    reserved token exists, and must not hold the slot meanwhile, so the
-   *    `finally` gives it back before the error reaches the processor. When
-   *    the job wakes it asks for a slot again.
-   * 3. A job that wakes from a rate-limit wait already holds its token
-   *    (`rateLimitReserved`): it takes a slot but no second token. A job put
-   *    back for a full endpoint is not touched by this, so it keeps the flag
-   *    it came with and still never takes a second token.
-   * 4. The slot is given back as soon as the send is over, before the attempt
+   * 2. Then the token. If the bucket says wait, the job RESERVES the next slot
+   *    in line (the bucket goes into debt for it) and sleeps until then, once:
+   *    nothing wakes it in between, so a backlog costs nothing while it waits.
+   *    It must not hold the endpoint's slot meanwhile, so the `finally` gives it
+   *    back before the error reaches the processor. When the job wakes it asks
+   *    for a slot again.
+   * 3. A job that wakes from a rate-limit wait holds its reservation: it takes
+   *    a slot but no second token. A job put back for a full endpoint keeps the
+   *    reservation it came with, so it never takes a second token either.
+   * 4. A reservation only counts under the rate it was made at, because the
+   *    slots were spaced 1/rate apart and the debt is in that rate's bucket. So
+   *    it is looked at first, before anything is asked for:
+   *    - the endpoint's rate is not the one it was made at (lowered, raised, or
+   *      removed): it is dropped, and the job takes a token at the current
+   *      rate, or none if the endpoint has no limit any more. That is how a
+   *      lowered limit reaches a backlog reserved at the old rate: at each
+   *      job's slot (issue #90). A raised or removed limit does not hurry a job
+   *      that is still asleep, only the deliveries that come after it;
+   *    - the slot has not come yet (the job was woken early: clock skew between
+   *      workers, a promoted job): it goes back to sleep for the rest, taking
+   *      and asking for nothing;
+   *    - it has: the job sends, as in 3.
+   * 5. The slot is given back as soon as the send is over, before the attempt
    *    is recorded in Postgres, so a slow database doesn't hold up the
    *    endpoint's next attempt.
    *
@@ -261,9 +285,17 @@ export class DeliveryAttemptService {
   private async sendWithinLimits(
     delivery: DeliveryWithRelations,
     attemptNumber: number,
-    rateLimitReserved: boolean,
+    reservation: RateLimitReservation | undefined,
   ): Promise<SendResult> {
     const { id: deliveryId, endpointId, endpoint } = delivery;
+    const rate = endpoint.rateLimitPerSecond; // null: no limit
+    const held =
+      reservation && reservation.rate === rate ? reservation : undefined;
+    const now = Date.now();
+    if (held && held.until > now) {
+      throw new RateLimitedError(held.until - now, held);
+    }
+
     const lease = await this.concurrency.tryAcquire(
       endpointId,
       this.maxConcurrency,
@@ -279,12 +311,18 @@ export class DeliveryAttemptService {
       throw new EndpointBusyError(retryInMs);
     }
     try {
-      if (endpoint.rateLimitPerSecond && !rateLimitReserved) {
+      if (rate && !held) {
+        // The bucket is keyed by the rate too: when the limit changes it starts
+        // afresh, so the debt of slots reserved at the old rate is neither
+        // charged to the new one nor counted twice by jobs that now take again.
         const waitMs = await this.rateLimiter.take(
-          endpointId,
-          endpoint.rateLimitPerSecond,
+          `${endpointId}:${rate}`,
+          rate,
         );
-        if (waitMs > 0) throw new RateLimitedError(waitMs);
+        if (waitMs > 0) {
+          const reserved = { rate, until: Date.now() + waitMs };
+          throw new RateLimitedError(waitMs, reserved);
+        }
       }
       return await this.send(delivery);
     } finally {
