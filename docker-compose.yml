@@ -7,8 +7,10 @@ services:
       POSTGRES_USER: hookrelay
       POSTGRES_PASSWORD: hookrelay
       POSTGRES_DB: hookrelay
+    # Loopback only: the password is in this file. Reached by the processes on
+    # this machine (npm run start:dev, the tests); containers use the service name.
     ports:
-      - '5432:5432'
+      - '127.0.0.1:5432:5432'
     volumes:
       - postgres-data:/var/lib/postgresql/data
       # Creates the separate hookrelay_test database used by integration tests.
@@ -23,8 +25,9 @@ services:
     image: docker.io/library/redis:7-alpine
     # AOF persistence: queued jobs survive a Redis restart.
     command: ['redis-server', '--appendonly', 'yes']
+    # Loopback only: Redis has no password.
     ports:
-      - '6379:6379'
+      - '127.0.0.1:6379:6379'
     volumes:
       - redis-data:/data
     healthcheck:
@@ -35,6 +38,8 @@ services:
 
   # --- The application itself (profile "app") -------------------------------
 
+  # One-shot: it runs the migrations and exits, and api and worker wait for it to
+  # complete successfully, so it has no restart policy.
   migrate:
     profiles: [app]
     build: { context: ., target: migrate }
@@ -64,8 +69,11 @@ services:
       INGEST_RATE_LIMIT_PER_SECOND: ${INGEST_RATE_LIMIT_PER_SECOND:-100}
       MAX_ENDPOINTS_PER_APPLICATION: ${MAX_ENDPOINTS_PER_APPLICATION:-1000}
       EVENT_RETENTION_DAYS: ${EVENT_RETENTION_DAYS:-30}
+    # All interfaces, on purpose: this is the service meant to be reached, and
+    # it has its own authentication (API keys).
     ports:
       - '3000:3000'
+    restart: unless-stopped
     depends_on: &app-deps
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
@@ -75,6 +83,7 @@ services:
     build: { context: ., target: worker }
     environment: *app-env
     depends_on: *app-deps
+    restart: unless-stopped
     # Time to finish in-flight deliveries after SIGTERM (default is 10s).
     stop_grace_period: 30s
 
