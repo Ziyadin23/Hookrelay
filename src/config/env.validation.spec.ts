@@ -76,6 +76,28 @@ describe('validateEnv', () => {
       { MAX_ENDPOINTS_PER_APPLICATION: '1.5' },
       'MAX_ENDPOINTS_PER_APPLICATION',
     ],
+    // 0 means "automatic", so a blank value (which reads as 0) is allowed; the
+    // rest must be a whole number of connections, not absurdly many.
+    [
+      'negative DATABASE_POOL_SIZE',
+      { DATABASE_POOL_SIZE: '-1' },
+      'DATABASE_POOL_SIZE',
+    ],
+    [
+      'fractional DATABASE_POOL_SIZE',
+      { DATABASE_POOL_SIZE: '2.5' },
+      'DATABASE_POOL_SIZE',
+    ],
+    [
+      'non-numeric DATABASE_POOL_SIZE',
+      { DATABASE_POOL_SIZE: 'many' },
+      'DATABASE_POOL_SIZE',
+    ],
+    [
+      'huge DATABASE_POOL_SIZE',
+      { DATABASE_POOL_SIZE: '100000' },
+      'DATABASE_POOL_SIZE',
+    ],
     // Every endpoint needs at least one slot, or it could never be delivered to.
     [
       'zero ENDPOINT_MAX_CONCURRENCY',

@@ -15,7 +15,7 @@ import { SecurityModule } from './security/security.module.js';
   imports: [
     ConfigModule,
     LoggingModule.forRoot('api'),
-    PrismaModule,
+    PrismaModule.forRoot('api'),
     RedisModule.forRoot('producer'),
     SecurityModule,
     AuthModule,
