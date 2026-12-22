@@ -105,6 +105,12 @@ curl -s localhost:4100/stats                    # delivery rate + end-to-end lat
 
 `MODE=closed VUS=100` finds the maximum instead.
 
+## The connection pool
+
+Whether the 10-connection default pool limits the worker at `WORKER_CONCURRENCY=50`, and
+whether it explains a failed run seen once, is in [perf/db-pool.md](perf/db-pool.md): it limited
+throughput (the worker now sizes its pool from its concurrency), and no pool size produced errors.
+
 ## What wasn't tested
 
 - Several endpoints per event: fan-out multiplies worker load by the number of
