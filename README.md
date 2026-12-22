@@ -157,6 +157,18 @@ been deleted ([ADR 0007](docs/adr/0007-cursor-pagination.md)).
 path that can't be one of ours (anything but 1 to 64 letters, digits, `_` and
 `-`).
 
+**Rotating a signing secret.** `POST /v1/endpoints/:id/secret/rotate` returns the
+new `secret` and `previousSecretValidUntil`. Until then (24 hours) every
+delivery carries two signatures, one per secret, so a receiver can switch with no
+downtime. Only **one** old secret is kept: rotating again inside the 24 hours
+ends the earlier overlap at once (the first old secret stops signing) and starts
+a new 24 hours for the secret you just replaced. That is on purpose: if a secret
+leaks, rotate twice and the leaked one is gone immediately; refusing the second
+rotation would leave it valid for a day. Receivers still on the oldest secret
+after a second rotation will answer 401, so wait for the first overlap to end
+unless you need it gone. Two rotations at the same moment are safe: they run one
+after the other, and every secret returned is stored.
+
 **Sending events.** `payload` is any JSON object up to 256 KB. It is stored,
 signed and delivered exactly as sent, so keys like `constructor` or `toString`
 are kept. Input that can't be stored is refused with a `400` that says where,
