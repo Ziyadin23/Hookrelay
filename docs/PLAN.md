@@ -279,7 +279,7 @@ JSON, and authenticate with `Authorization: Bearer <key>`.
 | GET | `/v1/endpoints` | app | Paginated; secret omitted |
 | GET | `/v1/endpoints/:id` | app | Secret omitted |
 | GET | `/v1/endpoints/:id/secret` | app | Get the signing secret |
-| POST | `/v1/endpoints/:id/secret/rotate` | app | New secret; old one valid for 24h *(addition, Phase 3)* |
+| POST | `/v1/endpoints/:id/secret/rotate` | app | New secret; old one valid for 24h *(addition, Phase 3)*. One atomic `UPDATE`; a second rotation inside the overlap replaces the old secret (only one is kept) *(#84)* |
 | GET | `/v1/endpoints/:id/deliveries` | app | `?status=FAILED` = this endpoint's dead-letter view *(addition, Phase 3)* |
 | PATCH | `/v1/endpoints/:id` | app | url, description, eventTypes, enabled, rateLimitPerSecond. Re-enabling clears `disabledReason` and resets the failure counter |
 | DELETE | `/v1/endpoints/:id` | app | |
