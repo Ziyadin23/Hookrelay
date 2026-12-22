@@ -109,7 +109,7 @@ describe('createGuardedLookup', () => {
         );
         expect(error).toBeInstanceOf(BlockedAddressError);
         expect(error).toMatchObject({
-          message: `URL resolves to a private or reserved address (${ip})`,
+          message: 'URL resolves to a private or reserved address',
           address: ip,
         });
         expect(rest).toEqual([]); // like dns.lookup, an error comes alone

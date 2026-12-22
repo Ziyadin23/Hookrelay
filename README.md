@@ -186,6 +186,12 @@ refuses (25, 587, 2049, 5060, 6000 and the rest of the
 endpoint stored before this check fails with one permanent attempt, not the
 whole retry schedule.
 
+A refused private address is reported as "URL resolves to a private or reserved
+address" without the address itself, in the 400 and in the stored attempt
+(`error`, `lastError`): the tenant picks the host name and the operator's DNS
+answers it, so the address would leak the operator's internal names. It is in
+the server log (`blockedAddress`).
+
 **Endpoint limit.** An application may have `MAX_ENDPOINTS_PER_APPLICATION`
 endpoints (default 1,000), because every event is fanned out to all of them in
 one transaction: at 1,000 an event takes about 0.4 s, and at 25,000 it fails.
