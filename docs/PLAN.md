@@ -423,8 +423,9 @@ above is `DELIVERY_TIMEOUT_MS`.)
   being put back again and again costs the rate limiter nothing. With the token
   first, the job would spend one on a send that doesn't happen.
 - A job told to wait for a token gives its slot back first, so nobody sleeps on a
-  slot. When it wakes it asks for a slot again, and it keeps its reserved token
-  (`rateLimitReserved`): it takes a slot but no second token.
+  slot. When it wakes it asks for a slot again, and it keeps its reservation
+  (`rateLimitReservation`): it takes a slot but no second token. A job whose slot
+  has not come yet goes back to sleep before it asks for anything (5.6, #90).
 - Releasing before recording means a slow database can't hold up the endpoint's
   next attempt.
 - If Redis fails while taking the slot, the job fails and BullMQ retries it, like
@@ -490,7 +491,7 @@ warning. A scheduler that exists is left alone.
 
 ### 5.6 Per-endpoint rate limiting: Redis token bucket
 
-The key `ratelimit:{endpointId}` stores `{tokens, lastRefill}`. A Lua script refills
+The key `ratelimit:{endpointId}:{rate}` stores `{tokens, lastRefill}`. A Lua script refills
 `rate × elapsed`, caps at `rate` (so the burst equals one second's worth), and takes
 a token or returns how many ms to wait. **Why Lua?** It runs atomically inside
 Redis, so two workers can't both read "1 token left" and both take it. When no
@@ -503,6 +504,38 @@ seconds away) instead of the same short wait. The job is marked
 `rateLimitReserved` and sends without taking another token when it wakes. Before
 this, a backlog of N jobs all woke together and retried every 1/rate seconds,
 which cost O(N) Postgres and Redis calls per round and sent in random order.
+
+*Changed in #90:* a reservation was a promise made once, and a job sleeps until its
+slot with nothing waking it in between: that is what makes a waiting backlog cost
+nothing. So a backlog went on at the pace of the limit in force when it reserved,
+whatever happened to the limit. Measured: after a limit of 10/s was lowered to 1/s,
+the waiting deliveries still went at 10/s, and a new event queued behind the whole
+old debt (the debt is in tokens, repaid at the new, slower rate). Now the
+reservation is `{ rate, until }` in the job's data, and it only counts under the
+rate it was made at; the bucket's key includes the rate, so a changed limit starts
+a fresh bucket and no debt is counted twice. When a job wakes at its slot, the run
+that happens anyway reads the endpoint again. Same rate: it sends with the token it
+holds. A different rate: it drops the reservation and takes a token at the current
+one, so a lowered limit holds the backlog back, and new events don't wait behind the
+old debt. No limit any more: it sends. Endpoint disabled: the delivery is
+dead-lettered. A job woken before its slot (clock skew between workers, a promoted
+job) goes back to sleep for the rest.
+
+What this does **not** do: a raised or removed limit does not hurry a backlog that is
+already waiting. Its jobs are asleep until their reserved slots, so it drains at the
+old pace; deliveries that arrive after the change use the new limit at once. A
+disabled endpoint's waiting deliveries are likewise dead-lettered as their slots
+come, not at once. Not taken: waking every waiting job now and then to look at its
+endpoint again (a Postgres read per waiting job per interval, for as long as the
+backlog lasts: a Telegram endpoint at 1 message a second, fed at the default 100
+events a second, collects about 360,000 waiting jobs an hour, which at one look
+every 30 s is 12,000 wake-ups a second), and capping how far ahead a job may reserve
+(the part of the backlog beyond the cap would take again every round, which is the
+herd above). What would make raising, removing and disabling prompt too is to wake
+the jobs when the limit changes instead of on a timer: a PATCH that changes
+`rateLimitPerSecond` or `enabled` starts a one-off job that pages the endpoint's
+PENDING deliveries and promotes their delayed jobs, a cost paid once per change.
+Not built yet.
 
 ### 5.7 Signing (Standard Webhooks)
 
