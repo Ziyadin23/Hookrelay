@@ -36,6 +36,10 @@ USER node
 
 FROM runtime AS api
 EXPOSE 3000
+# Liveness, not readiness: /health answers while the process can serve requests
+# and asks neither Redis nor Postgres (/health/ready does). Podman's OCI images
+# drop HEALTHCHECK, so docker-compose.yml states the same check for the api
+# service; src/config/compose-env.spec.ts keeps the two in step.
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s \
   CMD wget -qO- http://127.0.0.1:3000/health || exit 1
 # exec form: node is PID 1 and receives SIGTERM directly -> graceful shutdown
@@ -47,7 +51,7 @@ FROM runtime AS worker
 # once the last beat is 30 s old: a blocked event loop, or a consumer that stopped.
 # It does not ask Redis or Postgres. Podman builds OCI images unless told
 # `--format docker`, and OCI drops HEALTHCHECK, so docker-compose.yml states the
-# same check for the worker service.
+# same check for the worker service (src/config/compose-env.spec.ts compares them).
 HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=2 \
   CMD ["node", "dist/worker-healthcheck.js"]
 CMD ["node", "dist/worker.js"]

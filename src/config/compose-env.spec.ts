@@ -140,3 +140,58 @@ describe('docker-compose.yml restart policies', () => {
     expect(serviceLines('migrate').join('\n')).not.toContain('restart:');
   });
 });
+
+/**
+ * The HEALTHCHECK of one Dockerfile stage, written the way a compose
+ * `healthcheck:` block states it: `--start-period=10s` is `start_period`, and
+ * the shell form of CMD is `CMD-SHELL`.
+ */
+function dockerfileHealthcheck(stage: string): Record<string, unknown> {
+  const line = read('../../Dockerfile')
+    .replaceAll('\\\n', '') // join the continued lines
+    .split(/^FROM /m)
+    .find((part) => part.startsWith(`runtime AS ${stage}\n`))
+    ?.split('\n')
+    .find((l) => l.startsWith('HEALTHCHECK '));
+  const match = /^HEALTHCHECK (.*?)\s+CMD (.*)$/.exec(line ?? '');
+  if (!match) throw new Error(`no HEALTHCHECK in the Dockerfile's "${stage}"`);
+  const [, options, command] = match;
+
+  const check: Record<string, unknown> = {
+    test: command.startsWith('[')
+      ? ['CMD', ...(JSON.parse(command) as string[])]
+      : ['CMD-SHELL', command],
+  };
+  for (const [, name, value] of options.matchAll(/--([a-z-]+)=(\S+)/g)) {
+    check[name.replaceAll('-', '_')] = value;
+  }
+  return check;
+}
+
+/** The `healthcheck:` block of one compose service; `{}` if it has none. */
+function composeHealthcheck(service: string): Record<string, unknown> {
+  const lines = serviceLines(service);
+  const start = lines.indexOf('    healthcheck:');
+  if (start === -1) return {};
+
+  const check: Record<string, unknown> = {};
+  for (const line of lines.slice(start + 1)) {
+    if (line.trim() === '' || line.trim().startsWith('#')) continue;
+    if (!line.startsWith('      ')) break; // the block is over
+    const match = /^\s*([a-z_]+): (.+)$/.exec(line);
+    if (!match) throw new Error(`cannot read healthcheck line: ${line}`);
+    const [, key, value] = match;
+    // `test` is a list written ['CMD', ...]: JSON but for the quotes.
+    check[key] =
+      key === 'test' ? JSON.parse(value.replaceAll("'", '"')) : value;
+  }
+  return check;
+}
+
+describe('docker-compose.yml health checks vs the Dockerfile', () => {
+  // Podman builds OCI images, which drop a Dockerfile HEALTHCHECK, so the
+  // compose file states each check again (#116). This keeps the copies in step.
+  it.each(['api', 'worker'])('states the same check for %s', (service) => {
+    expect(composeHealthcheck(service)).toEqual(dockerfileHealthcheck(service));
+  });
+});
