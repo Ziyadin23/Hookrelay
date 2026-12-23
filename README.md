@@ -440,7 +440,7 @@ The full plan and every deviation from it: [`docs/PLAN.md`](docs/PLAN.md).
 | `npm test` | Unit + integration tests (run `docker compose up -d` first) against real Postgres and Redis |
 | `npm run lint` · `npm run typecheck` · `npm run build` | oxlint (type-aware) · `tsc` · Nest build |
 | `npm run format` · `npm run format:check` | Prettier: rewrite · only check, on the files CI checks |
-| `npm run check` | What CI's main job runs: format check, lint, typecheck, build, tests (needs `docker compose up -d`) |
+| `npm run check` | What CI's `Lint, typecheck, build, test` check covers: format check, lint, typecheck, build, tests (needs `docker compose up -d`) |
 | `npm run check:dashboard` | What CI's dashboard job runs (after `npm ci` in `dashboard/`) |
 | `npm run db:migrate -- --name <change>` | New migration after editing `prisma/schema.prisma` |
 | `docker build --target api\|worker\|migrate .` | Production images (non-root, ~330 MB) |
