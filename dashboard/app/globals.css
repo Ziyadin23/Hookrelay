@@ -146,7 +146,7 @@ tbody tr + tr td { border-top: 1px solid var(--border); }
   border-radius: 6px;
 }
 
-.tabs { display: flex; gap: 4px; margin-bottom: 12px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; }
 .tabs a { padding: 6px 12px; border-radius: 6px; color: var(--muted); }
 /* aria-current marks the open tab for screen readers; the style follows it */
 .tabs a[aria-current='page'] { background: var(--surface); border: 1px solid var(--border); color: var(--text); }
