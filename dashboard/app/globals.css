@@ -42,18 +42,33 @@ a:hover { text-decoration: underline; }
 .topbar nav a { color: var(--muted); }
 .topbar nav a:hover { color: var(--text); text-decoration: none; }
 
-.container { max-width: 1180px; margin: 0 auto; padding: 24px; }
+.container {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 24px;
+  /* A word wider than its box (a long event type, the API's URL in an error)
+     breaks instead of widening the page. Table columns still fit their words. */
+  overflow-wrap: break-word;
+}
 
 h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: -0.01em; }
 h2 { font-size: 15px; margin: 0 0 12px; }
 
 .page-header {
   display: flex;
+  flex-wrap: wrap; /* the filter or button goes under the title when out of room */
   justify-content: space-between;
   align-items: flex-start;
   gap: 16px;
   margin-bottom: 16px;
 }
+/* The title block asks for 320px and takes what is left of the line. By default
+   a flex item is as wide as its longest word, even past the page: `max-width`
+   caps that. */
+.page-header > div { flex: 1 1 320px; max-width: 100%; }
+/* The button and its note: never wider than the line, and at most 30rem, so a
+   long answer from the API wraps under the button, not squeezing the title. */
+.page-header > .action-form { max-width: min(100%, 30rem); }
 .crumbs { color: var(--muted); margin: 0 0 8px; }
 
 .panel {
@@ -121,7 +136,8 @@ tbody tr + tr td { border-top: 1px solid var(--border); }
 .button-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .button-danger { color: var(--bad); }
 
-.filter { display: flex; gap: 8px; align-items: center; }
+/* `min-width: 0`: the input's 280px no longer sets the form's smallest width. */
+.filter { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
 .filter input {
   font: inherit;
   padding: 6px 10px;
@@ -171,4 +187,5 @@ pre { margin: 0; padding: 12px; background: var(--bg); border-radius: 6px; overf
 .table-scroll table { min-width: 560px; }
 
 .action-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.action-note { font-size: 12px; }
+/* `min-width: 0`: a long URL in a note breaks instead of holding the note wide. */
+.action-note { font-size: 12px; min-width: 0; }
