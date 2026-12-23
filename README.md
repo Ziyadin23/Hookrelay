@@ -86,11 +86,35 @@ npm run start:dev                 # API on :3000, docs at http://localhost:3000/
 npm run start:worker:dev          # in a second terminal: the worker
 ```
 
-Or run everything in containers: `docker compose --profile app up -d --build`.
+Postgres (5432) and Redis (6379) are published on `127.0.0.1` only: Postgres has a
+password written in `docker-compose.yml` and Redis has none, so they must not
+answer on your network. Processes on the same machine (`npm run start:dev`, the
+tests) reach them as `localhost`; the containers below use the service names.
+Only the API's port 3000 is published on every interface, because it is the one
+meant to be reached, and it has its own API-key authentication. The `api` and
+`worker` containers restart on failure and after a reboot (`restart:
+unless-stopped`) until you stop them yourself.
+
+Or run the backend in containers: `docker compose --profile app up -d --build`
+starts Postgres, Redis, the migrations, the **API** (port 3000) and the **worker**.
+It does not include the dashboard, which has no image: run it on your machine
+next to the containers ([Dashboard](#dashboard)), pointing at port 3000.
 The containers read your `.env` too: every setting in `.env.example` reaches them
 (with the app's own default when `.env` leaves it out), except `NODE_ENV`
 (production in the image), `PORT` (fixed at 3000) and the two URLs (the containers
 reach Postgres and Redis by service name). A test keeps the two lists in sync.
+
+The worker has no HTTP port, so its health check is a heartbeat: while all of its
+queue consumers are running it touches a file every 10 seconds, and the container's
+check (`node dist/worker-healthcheck.js`, which an orchestrator can also run as an
+exec probe) fails once the last beat is 30 seconds old. That catches a worker that is
+up but wedged: a blocked event loop, or a consumer loop that has stopped. `docker
+compose ps` then shows it `unhealthy`, and nothing restarts it for you. It does not
+ask Redis or Postgres (that is readiness, which `GET /health/ready` answers for the
+API). The beat needs a writable temp directory: mount a tmpfs on `/tmp` if you make
+the root filesystem read-only. The check is in the compose file as well as the
+Dockerfile because Podman builds OCI images by default, and those drop a Dockerfile
+`HEALTHCHECK`.
 
 Two settings in `.env.example` need care:
 
@@ -186,6 +210,12 @@ refuses (25, 587, 2049, 5060, 6000 and the rest of the
 endpoint stored before this check fails with one permanent attempt, not the
 whole retry schedule.
 
+A refused private address is reported as "URL resolves to a private or reserved
+address" without the address itself, in the 400 and in the stored attempt
+(`error`, `lastError`): the tenant picks the host name and the operator's DNS
+answers it, so the address would leak the operator's internal names. It is in
+the server log (`blockedAddress`).
+
 **Endpoint limit.** An application may have `MAX_ENDPOINTS_PER_APPLICATION`
 endpoints (default 1,000), because every event is fanned out to all of them in
 one transaction: at 1,000 an event takes about 0.4 s, and at 25,000 it fails.
@@ -230,7 +260,8 @@ After the last attempt the delivery is `FAILED` (dead-letter). An endpoint with
 **5 dead-lettered deliveries in a row** (`ENDPOINT_DISABLE_THRESHOLD`) is disabled,
 with the reason recorded; a success resets the streak. Re-enable it with
 `PATCH /v1/endpoints/:id {"enabled":true}` and replay what it missed. Rate-limited
-deliveries wait for a token without using up an attempt.
+deliveries wait for a token without using up an attempt (see Known limitations
+for a limit that changes while they wait).
 
 **One slow receiver can't hold up the others.** At most `ENDPOINT_MAX_CONCURRENCY`
 attempts (default 5) to the same endpoint are in flight at once, counted across
@@ -308,9 +339,43 @@ cd dashboard && cp .env.example .env.local   # API URL + an application's API ke
 npm install && npm run dev                   # http://localhost:3001
 ```
 
-It shows events with delivery status, attempt history per event, and endpoints
-with their dead-letter queue, with buttons to enable/disable and replay. The API
-key stays on the dashboard's server. See [`dashboard/README.md`](dashboard/README.md).
+It shows events with delivery status (filter by exact event type), attempt
+history per event, and endpoints with their dead-letter queue, with buttons to
+enable/disable and replay. The API key stays on the dashboard's server. It works
+with either way of running the backend: `HOOKRELAY_API_URL` is
+`http://localhost:3000` for `npm run start:dev` and for the containers alike, and
+the key is the `apiKey` of an application (step 1 of the walkthrough above, not
+the admin key).
+
+For a production build: `npm run build && npm start` (port 3001). **The dashboard
+has no login**: whoever can open it acts as its application, can read its events
+and payloads, replay deliveries and disable endpoints. `npm start` listens on
+every interface; keep it private (`npm start -- -H 127.0.0.1`, or a private
+network, or behind an auth proxy). See [`dashboard/README.md`](dashboard/README.md).
+
+## Database connections
+
+Every API and worker process keeps a pool of connections to Postgres, and Postgres
+refuses new ones past `max_connections` (100 by default, 3 of them reserved for
+superusers). `DATABASE_POOL_SIZE` is the most one process holds open; `0` (the
+default) is automatic: **10 for the API**, and for the worker
+**`WORKER_CONCURRENCY` (at least 10)**, because each running job reads its delivery
+and later records the attempt, and with fewer connections than jobs they queue for
+one. The load test measured that cost: a worker running 50 jobs on 10 connections
+delivered about 300-340 events/s, and on 50 connections about 490-526/s
+([docs/perf/db-pool.md](docs/perf/db-pool.md)).
+
+Budget, so the sum stays under `max_connections`:
+
+    API processes x API pool  +  workers x worker pool  +  about 5 (migrations, psql, backups)
+
+For example 2 API processes at 10 and one worker at 50 is 70 of 97 usable. Four APIs
+and two workers at 50 would be 140: raise `max_connections` on Postgres, lower
+`WORKER_CONCURRENCY` or `DATABASE_POOL_SIZE`, or put PgBouncer in front. If a process
+asks for a connection and none is free it waits; Prisma gives up on a transaction that
+waited 2 seconds and the request fails with "Unable to start a transaction". The load
+test could not produce that with a pool that was only too small (the waits are
+milliseconds); it takes a database that stalls.
 
 ## Performance
 
@@ -353,6 +418,14 @@ The full plan and every deviation from it: [`docs/PLAN.md`](docs/PLAN.md).
   gets about 10 deliveries a second at the default of 5. The setting is global
   (there is no per-endpoint override), and jobs waiting for a free slot check
   again by polling, in no particular order.
+- **A rate limit that changes while deliveries wait.** A delivery that cannot go
+  yet reserves a slot in the endpoint's limit and sleeps until it, so a backlog
+  costs nothing while it waits. New deliveries use the new limit at once. A
+  lowered limit reaches the backlog too: at its slot each waiting delivery takes
+  a token at the new rate. A raised or removed limit does not hurry it: the
+  deliveries already waiting stay asleep until their reserved slots, so that
+  backlog drains at the old pace. Disabling the endpoint is the same: its waiting
+  deliveries are dead-lettered as their slots come, not at once.
 - **Dashboard has no login:** it acts as one application. Keep it on a private
   network or behind an auth proxy.
 - Postgres `jsonb` doesn't keep object key order, so payload keys may be

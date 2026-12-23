@@ -12,17 +12,22 @@ import { isPrivateAddress } from './private-address.js';
  */
 export const BLOCKED_ADDRESS_CODE = 'HOOKRELAY_BLOCKED_ADDRESS';
 
-/** The wording of a refused address, shared by the save-time check and the connection. */
-export function blockedAddressMessage(address: string): string {
-  return `URL resolves to a private or reserved address (${address})`;
-}
+/**
+ * The wording of a refused address, shared by the save-time check and the
+ * connection. It never contains the address: it reaches the API caller and the
+ * stored attempt, and the tenant chooses the host name while the operator's DNS
+ * answers it, so telling them the answer would map the operator's internal
+ * names to addresses. The address is kept on the error, for the server's log.
+ */
+export const BLOCKED_ADDRESS_MESSAGE =
+  'URL resolves to a private or reserved address';
 
 /** The guarded lookup refused the connection: the host resolves to a private or reserved address. */
 export class BlockedAddressError extends Error {
   readonly code = BLOCKED_ADDRESS_CODE;
 
   constructor(readonly address: string) {
-    super(blockedAddressMessage(address));
+    super(BLOCKED_ADDRESS_MESSAGE);
     this.name = 'BlockedAddressError';
   }
 }
@@ -33,12 +38,12 @@ export class BlockedAddressError extends Error {
  */
 export function findBlockedAddressError(
   error: unknown,
-): { message: string } | undefined {
+): { message: string; address?: string } | undefined {
   let current = error;
   for (let depth = 0; depth < 5; depth++) {
     if (typeof current !== 'object' || current === null) return undefined;
     if ((current as { code?: unknown }).code === BLOCKED_ADDRESS_CODE) {
-      return current as { message: string };
+      return current as { message: string; address?: string };
     }
     current = (current as { cause?: unknown }).cause;
   }

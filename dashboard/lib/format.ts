@@ -16,6 +16,15 @@ export function relativeTime(iso: string, now: Date = new Date()): string {
   return diffMs < 0 ? `${value} ago` : `in ${value}`;
 }
 
+/**
+ * An instant as "2026-12-22 10:21:09 UTC". The pages are rendered on the
+ * server, so a locale-formatted time would use the SERVER's language and time
+ * zone, and show neither. UTC is the same wherever it is read, and says so.
+ */
+export function utcTime(iso: string): string {
+  return `${new Date(iso).toISOString().slice(0, 19).replace('T', ' ')} UTC`;
+}
+
 /** 87 -> "87 ms", 1530 -> "1.5 s". */
 export function duration(ms: number): string {
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;

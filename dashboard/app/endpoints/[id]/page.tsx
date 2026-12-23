@@ -1,13 +1,17 @@
 import Link from 'next/link';
 import { replayToEndpoint, setEndpointEnabled } from '@/app/actions';
+import { ActionForm } from '@/components/ActionForm';
 import { Badge } from '@/components/Badge';
 import { InvalidListParams } from '@/components/InvalidListParams';
-import { SubmitButton } from '@/components/SubmitButton';
+import { TableScroll } from '@/components/TableScroll';
+import { RelativeTime } from '@/components/Time';
+import { withApiProblem } from '@/components/withApiProblem';
 import { api } from '@/lib/api';
-import { destination, relativeTime } from '@/lib/format';
+import { destination } from '@/lib/format';
 import { parseListParams, type SearchParams } from '@/lib/list-params';
 import { orBadRequest, orNotFound } from '@/lib/load';
 import { nextPageHref } from '@/lib/pager';
+import { latestRowIds, replayEligibility } from '@/lib/replay';
 import type { DeliveryStatus } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -19,7 +23,7 @@ const FILTERS: { label: string; status?: DeliveryStatus }[] = [
   { label: 'Succeeded', status: 'SUCCEEDED' },
 ];
 
-export default async function EndpointPage({
+export default withApiProblem(async function EndpointPage({
   params,
   searchParams,
 }: {
@@ -35,6 +39,11 @@ export default async function EndpointPage({
       orNotFound(api.listEndpointDeliveries(id, { status, cursor })),
     ),
   ]);
+
+  // Only the newest row of an event can be replayed. This page knows the rows
+  // it shows (newest first); a newer one hidden by the filter or on an earlier
+  // page is not known here, and the API's 409 comes back as a message.
+  const latestIds = latestRowIds(deliveries?.data ?? []);
 
   return (
     <>
@@ -61,16 +70,15 @@ export default async function EndpointPage({
             )}
           </p>
         </div>
-        <form
+        <ActionForm
           action={setEndpointEnabled.bind(null, endpoint.id, !endpoint.enabled)}
+          variant={endpoint.enabled ? 'danger' : 'primary'}
         >
-          <SubmitButton variant={endpoint.enabled ? 'danger' : 'primary'}>
-            {endpoint.enabled ? 'Disable' : 'Enable'}
-          </SubmitButton>
-        </form>
+          {endpoint.enabled ? 'Disable' : 'Enable'}
+        </ActionForm>
       </div>
 
-      <nav className="tabs">
+      <nav className="tabs" aria-label="Filter deliveries by status">
         {FILTERS.map((filter) => (
           <Link
             key={filter.label}
@@ -79,7 +87,7 @@ export default async function EndpointPage({
                 ? `/endpoints/${id}?status=${filter.status}`
                 : `/endpoints/${id}`
             }
-            className={filter.status === status ? 'active' : undefined}
+            aria-current={filter.status === status ? 'page' : undefined}
           >
             {filter.label}
           </Link>
@@ -91,54 +99,68 @@ export default async function EndpointPage({
       ) : deliveries.data.length === 0 ? (
         <p className="empty">Nothing here.</p>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>Event</th>
-              <th>Status</th>
-              <th>Attempts</th>
-              <th>Last error</th>
-              <th>Created</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {deliveries.data.map((delivery) => (
-              <tr key={delivery.id}>
-                <td>
-                  <Link href={`/events/${delivery.eventId}`} className="strong">
-                    {delivery.eventType}
-                  </Link>
-                  {delivery.isReplay && <span className="tag">replay</span>}
-                  <div className="mono muted small">{delivery.eventId}</div>
-                </td>
-                <td>
-                  <Badge value={delivery.status} />
-                </td>
-                <td>{delivery.attemptCount}</td>
-                <td className="error-text">{delivery.lastError ?? ''}</td>
-                <td title={delivery.createdAt}>
-                  {relativeTime(delivery.createdAt)}
-                </td>
-                <td>
-                  {delivery.status === 'FAILED' && (
-                    <form
-                      action={replayToEndpoint.bind(
-                        null,
-                        delivery.eventId,
-                        endpoint.id,
-                      )}
-                    >
-                      <SubmitButton disabled={!endpoint.enabled}>
-                        Replay
-                      </SubmitButton>
-                    </form>
-                  )}
-                </td>
+        <TableScroll label="Deliveries">
+          <table>
+            <thead>
+              <tr>
+                <th>Event</th>
+                <th>Status</th>
+                <th>Attempts</th>
+                <th>Last error</th>
+                <th>Created</th>
+                <th>
+                  <span className="visually-hidden">Actions</span>
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {deliveries.data.map((delivery) => {
+                const replay = replayEligibility({
+                  status: delivery.status,
+                  isLatest: latestIds.has(delivery.id),
+                  endpoint,
+                });
+                return (
+                  <tr key={delivery.id}>
+                    <td>
+                      <Link
+                        href={`/events/${delivery.eventId}`}
+                        className="strong"
+                      >
+                        {delivery.eventType}
+                      </Link>
+                      {delivery.isReplay && <span className="tag">replay</span>}
+                      <div className="mono muted small">{delivery.eventId}</div>
+                    </td>
+                    <td>
+                      <Badge value={delivery.status} />
+                    </td>
+                    <td>{delivery.attemptCount}</td>
+                    <td className="error-text">{delivery.lastError ?? ''}</td>
+                    <td>
+                      <RelativeTime iso={delivery.createdAt} />
+                    </td>
+                    <td>
+                      {delivery.status === 'FAILED' && (
+                        <ActionForm
+                          action={replayToEndpoint.bind(
+                            null,
+                            delivery.eventId,
+                            endpoint.id,
+                          )}
+                          disabled={!replay.ok}
+                          reason={replay.ok ? undefined : replay.reason}
+                        >
+                          Replay
+                        </ActionForm>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </TableScroll>
       )}
 
       {deliveries?.nextCursor && (
@@ -156,4 +178,4 @@ export default async function EndpointPage({
       )}
     </>
   );
-}
+});

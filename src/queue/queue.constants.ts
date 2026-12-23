@@ -8,14 +8,24 @@ export const MAINTENANCE_QUEUE = 'maintenance';
  */
 export const RETENTION_QUEUE = 'retention';
 
+/**
+ * The slot a job reserved in its endpoint's rate limit when it had to wait for
+ * one. The job already holds the token, so when `until` comes it sends without
+ * taking another. The slot was spaced out at one rate, so it is only worth
+ * something while the endpoint still has that rate (see sendWithinLimits).
+ */
+export interface RateLimitReservation {
+  /** The endpoint's `rateLimitPerSecond` when the slot was reserved. */
+  rate: number;
+  /** When the slot comes (epoch ms). */
+  until: number;
+}
+
 export interface DeliveryJobData {
   deliveryId: string;
   attemptNumber: number;
-  /**
-   * Set when the job was delayed by the endpoint's rate limit. It already
-   * holds a reserved token, so it sends without taking another.
-   */
-  rateLimitReserved?: boolean;
+  /** Set once the job has waited for a slot in its endpoint's rate limit. */
+  rateLimitReservation?: RateLimitReservation;
   /**
    * How many times the request was sent but Postgres refused the record of it.
    * The job waits after each, for longer each time (see recordRetryDelayMs).

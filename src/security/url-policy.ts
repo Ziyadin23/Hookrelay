@@ -8,11 +8,22 @@ import { ConfigService } from '@nestjs/config';
 import { isIP } from 'node:net';
 import { EnvironmentVariables, NodeEnv } from '../config/env.validation.js';
 import { DNS_RESOLVER, type Resolver } from './dns-resolver.js';
-import { blockedAddressMessage } from './guarded-lookup.js';
+import { BLOCKED_ADDRESS_MESSAGE } from './guarded-lookup.js';
 import { isPrivateAddress } from './private-address.js';
 import { unsendableUrlReason } from './url-syntax.js';
 
-export class BlockedUrlError extends Error {}
+export class BlockedUrlError extends Error {
+  /**
+   * The private address behind the refusal, if there was one. For the
+   * server's log only: the message is what the API caller sees.
+   */
+  constructor(
+    message: string,
+    readonly address?: string,
+  ) {
+    super(message);
+  }
+}
 
 /** The URL cannot be parsed, or uses a port fetch refuses: see unsendableUrlReason. */
 export class InvalidUrlError extends BlockedUrlError {}
@@ -124,5 +135,5 @@ function hostnameOf(url: string): string {
 
 function assertPublic(addresses: string[]): void {
   const bad = addresses.find(isPrivateAddress);
-  if (bad) throw new BlockedUrlError(blockedAddressMessage(bad));
+  if (bad) throw new BlockedUrlError(BLOCKED_ADDRESS_MESSAGE, bad);
 }

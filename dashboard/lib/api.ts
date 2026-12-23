@@ -109,6 +109,11 @@ async function request<T>(
 // 1 to 64 letters, digits, `_` and `-`. Keep the two in step.
 const RESOURCE_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
+/** Can this be one of our ids? Server Actions use it to refuse a forged one with notFound(). */
+export function isResourceId(id: unknown): id is string {
+  return typeof id === 'string' && RESOURCE_ID_PATTERN.test(id);
+}
+
 // Every id that goes into an API path goes through here, so there is one place
 // to get right. A Server Action takes whatever the browser posts, so the id is
 // checked before it is used. One that can't be ours gets the answer the API
@@ -116,9 +121,7 @@ const RESOURCE_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 // for an id that passes; it is there so that, if the rule is ever loosened, a
 // `/` or `?` still can't leave its segment.
 function segment(id: unknown): string {
-  if (typeof id !== 'string' || !RESOURCE_ID_PATTERN.test(id)) {
-    throw new ApiError(404, 'Not found');
-  }
+  if (!isResourceId(id)) throw new ApiError(404, 'Not found');
   return encodeURIComponent(id);
 }
 

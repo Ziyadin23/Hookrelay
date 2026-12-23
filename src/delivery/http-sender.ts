@@ -38,16 +38,26 @@ export interface SendResult {
    * the text of `error`. The same URL fails the same way every time.
    */
   invalidUrl?: true;
+  /**
+   * The private address behind `blocked`, for the worker's log. Never stored
+   * and never part of `error`: a tenant can read the attempts.
+   */
+  blockedAddress?: string;
 }
 
 /** An attempt the SSRF guard refused: it never left. */
-export function blockedResult(message: string, responseTimeMs = 0): SendResult {
+export function blockedResult(
+  message: string,
+  responseTimeMs = 0,
+  address?: string,
+): SendResult {
   return {
     statusCode: null,
     responseTimeMs,
     responseBody: null,
     error: storableText(`Blocked: ${message}`),
     blocked: true,
+    ...(address ? { blockedAddress: address } : {}),
   };
 }
 
@@ -89,7 +99,7 @@ export async function sendWebhook(request: SendRequest): Promise<SendResult> {
     };
   } catch (error) {
     const block = findBlockedAddressError(error);
-    if (block) return blockedResult(block.message, elapsed());
+    if (block) return blockedResult(block.message, elapsed(), block.address);
     return {
       statusCode: null,
       responseTimeMs: elapsed(),

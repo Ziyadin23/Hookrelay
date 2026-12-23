@@ -215,24 +215,163 @@
     status, applications by age), measured before and after:
     [`perf/list-filter-indexes.md`](perf/list-filter-indexes.md)
 
-- **Follow-ups** (2026-12-20): issues #63 and #64, fixed in PRs #68 and #67
-  - #63 (PR #68): `docker-compose.yml` passes every setting in `.env.example` to
-    the app containers through `app-env`, with the defaults of
-    `env.validation.ts`. It had skipped `WORKER_CONCURRENCY`,
-    `DELIVERY_TIMEOUT_MS`, `RETRY_SCHEDULE`, `ENDPOINT_DISABLE_THRESHOLD` and
-    `EVENT_RETENTION_DAYS`. Left out on purpose: `NODE_ENV` (the Dockerfile sets
-    it) and `PORT` (the mapping is fixed at 3000).
-    `src/config/compose-env.spec.ts` fails when the two lists drift apart or a
-    compose default differs from the app's
-  - #64 (PR #67): the ingest rate limit and events specs use the shared
-    `configWith` helper instead of their own copies
+- **Hardening round 4** (2026-12-20 to 2026-12-22): a review of the dashboard and
+  another of the backend, plus the two follow-ups before them. Issues #62–#64,
+  #69–#73, #75–#77, #82–#92 and #95, fixed in PRs #67, #68, #78–#81, #93, #94,
+  #96–#99, #101, #103, #105, #107–#114, one worker agent per issue as before. All
+  merged; 1,021 tests in 55 suites passing on `main` (CI, `591c1fb`). With #92 the
+  round closed every issue the two reviews filed, except #74, which waits for a
+  decision. ADRs 0003, 0005, 0008 and 0010 were updated
+  - **Follow-ups**
+    - #63 (PR #68): `docker-compose.yml` passes every setting in `.env.example` to
+      the app containers through `app-env`, with the defaults of
+      `env.validation.ts`. It had skipped `WORKER_CONCURRENCY`,
+      `DELIVERY_TIMEOUT_MS`, `RETRY_SCHEDULE`, `ENDPOINT_DISABLE_THRESHOLD` and
+      `EVENT_RETENTION_DAYS`. Left out on purpose: `NODE_ENV` (the Dockerfile sets
+      it) and `PORT` (the mapping is fixed at 3000).
+      `src/config/compose-env.spec.ts` fails when the two lists drift apart or a
+      compose default differs from the app's
+    - #64 (PR #67): the ingest rate limit and events specs use the shared
+      `configWith` helper instead of their own copies
+  - **Dashboard review** (`dashboard/`, its own package; 95 unit tests)
+    - #69 (PR #79): every id the dashboard puts into an API path goes through
+      `segment()` in `lib/api.ts`: the API's own rule (1 to 64 letters, digits,
+      `_`, `-`), then `encodeURIComponent`. A Server Action is a public POST
+      endpoint and `action.bind(null, id)` doesn't hide the id, so it takes
+      whatever a browser posts; an id that can't be ours is not-found and no
+      request is made
+    - #73 (PR #80): a bad event type or a hand-edited cursor no longer shows the
+      error page. The list says "Invalid event type" (the box keeps what was
+      typed) or "Invalid filter or cursor" with a link back; only a 400 is caught
+      (`orBadRequest`), and the first value of a repeated parameter is used
+    - #76 (PR #78): `AutoRefresh` polls only while the tab is visible and a pending
+      delivery is due within 60 s (`shouldPoll`, a pure function), not for the
+      whole 10 h of a long backoff
+    - #72 (PR #81): every API call from the dashboard times out after 10 s
+      (`AbortSignal.timeout`, which also covers reading the body) with its own
+      "timed out" message
+    - #71 (PR #108): Next.js hides the message of an error thrown from a Server
+      Component in production, so "Can't reach the API" and "Invalid API key" only
+      showed under `next dev` (checked with `next start`: HTTP 500 and a digest).
+      `withApiProblem` renders an `ApiError` as a panel (the cause and what to
+      check, never the key); "Try again" is `router.refresh()` in a transition,
+      then `reset()`, which alone never re-ran the server render
+    - #70 (PR #109): a replay button is offered only where the API will accept it
+      (`lib/replay.ts`: the latest delivery of an endpoint, never PENDING, an
+      endpoint that exists and is enabled), with the reason as text. The replay
+      and enable actions return their result (`useActionState`: "Replay queued",
+      "2 endpoints skipped: disabled", or the API's refusal) instead of throwing.
+      Checked in a real browser: a stale click showed the error page before and a
+      message after. The endpoint page only knows the rows it shows, so a newer
+      delivery on another page is caught by the API's 409, shown as a message
+    - #75 (PR #110): `loading.tsx`; a labelled exact-match filter; hidden "Actions"
+      headers; named navs and `aria-current` tabs; every table in a focusable
+      scroll region (the old tables silently clipped columns on a phone); times in
+      UTC, shown; `--muted` nudged from 4.49:1 to 4.68:1, with a test that reads
+      the real CSS. Disable stays without a confirmation: Enable undoes it
+    - #77 (PR #111): the dashboard README has the production commands and the
+      "no login, keep it private" warning; the root README no longer says the
+      compose `app` profile runs "everything" (the dashboard isn't in it)
+  - **Backend review**
+    - #82 (PR #93): when Postgres refused the record of an attempt after the
+      request had gone out, the job failed, BullMQ ran it again (a run starts by
+      sending), and then the reconciler re-added it: the webhook was sent over and
+      over, with nothing in the log. The job now waits in Redis (5 s, doubling to
+      10 min, jittered) with no BullMQ attempt, and BullMQ worker errors, failures
+      and stalls are logged (`LoggingWorkerHost`). Deleting the delivery meanwhile
+      is `not-found`, not a retry. ADR 0005
+    - #83 (PR #96): deleting an endpoint or application could answer 500: the
+      cascade locks the endpoint row and then its delivery rows, `record()` the
+      other way round, and Postgres aborts one side of the deadlock. The delete
+      now removes the deliveries first and the endpoint (or application) after,
+      in one transaction: `record()`'s order. With a real worker recording 40
+      failing deliveries (40 trials): `main` answered 500 for 34 and Postgres
+      counted 60 deadlocks; now every delete answers 204 and there are none.
+      `isDeadlock` (SQLSTATE `40P01`) and a 503 with `Retry-After` in
+      `PrismaExceptionFilter` stay as a safety net
+    - #84 (PR #98): rotating a secret is one `UPDATE ... RETURNING`, so two
+      rotations at once serialize and every returned secret is stored. A second
+      rotation inside the 24 h overlap is allowed and ends the first overlap (only
+      one old secret is kept), so a leaked secret can be killed at once
+    - #85 (PR #99): `MAX_ENDPOINTS_PER_APPLICATION` (default 1,000). An event
+      fans out to all endpoints in one transaction: 0.4 s at 1,000, a 500 and
+      nothing stored at 25,000. Creating one more answers 409; an application
+      already over the limit keeps what it has. The create locks the application
+      row with `FOR NO KEY UPDATE`, so concurrent creates at the limit admit one
+    - #86 (PR #101): URLs that `@IsUrl` accepts but `new URL()`/fetch can't use
+      (`foo.0x1`, an IPv6 zone id, a zero width joiner) or that fetch refuses by
+      port (25, 587, 2049, 5060, 6000, ...) answer 400 at save time under both
+      `ALLOW_PRIVATE_URLS` settings. A stored one is `invalidUrl` and PERMANENT
+      (one attempt, then FAILED, from a flag, not the text). U+00AD parses fine,
+      so it stays accepted
+    - #87 (PR #107): Postgres and Redis are published on `127.0.0.1` only; the
+      API's port stays open (it has its own auth). `api` and `worker` restart
+      unless stopped; the one-shot `migrate` doesn't
+    - #88 (PR #94): the delivery token bucket clamps elapsed time to 0 (as the
+      ingest one did). A backward step of Redis's clock used to put an endpoint's
+      bucket in debt: a 3,600,199 ms wait where 200 ms is right
+    - #95 (PR #97, found while fixing #88): the ingest bucket kept refusing after
+      a backward step, because a refusal writes nothing and the stamp stayed in
+      the future. A refusal now sets a future stamp back to now, and nothing else
+    - #89 (PR #105): `168.63.129.16` (Azure's WireServer) is blocked, its IPv6
+      forms too. The "private or reserved address" message no longer says which
+      address (the 400, the stored attempt, `lastError`): a tenant could map the
+      operator's internal names. The address is in the server log, with the ids
+    - #90 (PR #103): a rate-limit reservation now holds only under the rate it was
+      made at, so lowering a limit applies to a waiting backlog at once (before,
+      it kept the old rate: all 40 in 3.1 s at a new 1/s). Raising or removing a
+      limit still reaches a waiting backlog only as its slots come, now
+      documented (README, PLAN 5.6, ADR 0008). A first version woke every waiting
+      job on a timer; it was dropped for its cost (#104)
+    - #91 (PR #112): a test (no production change) that every retry carries a
+      later `webhook-timestamp` with a signature over it and the same
+      `webhook-id`
+    - #62 (PR #113): measured first (`perf/db-pool.md`): at `WORKER_CONCURRENCY=50`
+      the 10-connection pool queued 40 jobs and held the worker to 301–343
+      deliveries/s against 489–526/s on 50 connections, and no pool size down to 3
+      produced a transaction error. `DATABASE_POOL_SIZE` (0 = automatic: 10 for the
+      API, `WORKER_CONCURRENCY` with a floor of 10 for the worker), and the
+      `max_connections` budget in the README. The original 1,603 failed requests
+      did not reproduce and stay unexplained
+    - #92 (PR #114): two operations items. The CI workflow's token is read-only
+      (`permissions: contents: read`; no step needs more, and the three job names
+      that branch protection requires are unchanged). The worker, which has no
+      port, gets a liveness check: a timer in the worker process touches a
+      heartbeat file every 10 s, but only while all three BullMQ consumers
+      (deliveries, maintenance, retention) are still running, and a `HEALTHCHECK`
+      fails once the file is 30 s old (three missed beats). It is stated in the
+      `Dockerfile` and again in `docker-compose.yml`, because podman builds OCI
+      images, which drop `HEALTHCHECK` (the compose entry works whatever the image
+      format). Checked on the real image by freezing the worker with `SIGSTOP`:
+      `healthy`, then `unhealthy` after 45 s, then `healthy` again after
+      `SIGCONT`. It makes a wedged worker visible; nothing restarts it
+  - **Tooling** (PR #102): `format` and `format:check` cover the same files as
+    CI; `npm run check` runs what CI's main job runs, `npm run check:dashboard`
+    the dashboard job; a Claude Code hook formats each file Claude's Edit and
+    Write tools change
 
 ## Status
-**All six phases are done, and so are the hardening rounds above.** Nothing is
-in progress.
+**All six phases are done, and so are the hardening rounds above.** Nothing is in
+progress: round 4 closed every issue the two reviews filed, except #74.
 
-Open follow-ups, filed and not started:
-- #62: size the worker's Postgres pool for `WORKER_CONCURRENCY` (measure first)
+Open, filed and not started:
+- #74: needs a decision first. The dashboard's delivery counts and dead-letter
+  view count every delivery row, so after a successful replay the list says "1
+  failed, 1 succeeded" while the event page, which judges by the latest delivery,
+  says nothing failed. Either label the counts as including replays and mark an old
+  row "replayed" (no API change), or count only the latest delivery per endpoint
+  (an API change, and a change of meaning for API clients)
+- #104 (low priority): wake an endpoint's waiting backlog when its rate limit
+  changes, event-driven. Nothing is wrong, a raised limit is only slower to take
+  effect; decide whether the machinery is worth it
+- #116: the API container has no health check under `podman compose`, for the
+  reason #92 gave the worker's check a compose entry: podman's OCI images drop
+  the Dockerfile's `HEALTHCHECK`. The same block in the compose `api` service
+  fixes it
+- #117: the "Docker images build" CI job passes `type=gha` cache flags that look
+  inert (no cache import or export lines in its log, before or after #92). Either
+  make the cache work and measure the time saved, or remove the flags so the
+  workflow doesn't suggest a cache it doesn't use
 
 Possible next steps, none started: encrypt secrets at rest, a dashboard login.
 
@@ -363,6 +502,80 @@ Possible next steps, none started: encrypt secrets at rest, a dashboard login.
    has to outlast the send (timeout + 5s), or the slot would go to someone else
    while it is still in use.
 
+**Hardening round 4**
+1. **A retry is only safe before a side effect, and two retry clocks multiply
+   (#82).** Sending a webhook and recording that we sent it can't be one
+   transaction: the HTTP request can't be rolled back. If the job fails before the
+   send, running it again repeats a read. If it fails after, running it again
+   sends again, and BullMQ's retry can't tell the two apart. Worse, there were two
+   clocks: BullMQ retried the job 5 times, and when it gave up, the reconciler
+   (which re-adds any overdue delivery without a job) started the five again, so
+   one refused write became an endless send loop. The fix doesn't retry: after
+   the send the job *waits* (5 s, doubling to 10 min, jittered, with no BullMQ
+   attempt), so the reconciler sees a job and leaves it alone, and Postgres stays
+   the only record. It still allows a duplicate send, paced: that is at-least-once.
+2. **One lock order beats a retry (#83).** A deadlock needs two transactions that
+   take the same two locks in opposite orders: A holds X and wants Y while B holds
+   Y and wants X, and Postgres aborts one after a second. `record()` locks the
+   delivery row and then the endpoint row; deleting an endpoint locked the
+   endpoint row and then, in the foreign-key cascade, its deliveries. The first
+   fix was the usual one, retry the aborted delete once. Measured with a real
+   worker it still failed 9 to 11 deletes in 40 (two runs), because workers keep
+   arriving while the delete waits. Taking the locks in the worker's order (delete the
+   deliveries first, in the same transaction) removed the deadlock: 0 in 40.
+   Retry is the fallback for when you can't control the order, and here the
+   cascade picked its own order until we spelled it out. The 503 with
+   `Retry-After` is what's left for what slips through.
+3. **Read-modify-write in one statement (#84).** Reading a secret, then writing
+   `previous = <what I read>`, lets two requests start from the same value: the
+   later write erases the earlier, and one caller is handed a secret that was
+   never stored (a lost update). `UPDATE ... SET previous = secret, secret = $new
+   RETURNING ...` reads and writes under the row lock, and the second statement
+   sees the first one's result. The alternatives (`SELECT ... FOR UPDATE` in a
+   transaction, or a version check with a retry) are longer for the same result.
+   The rule for a second rotation inside the overlap was a product decision: allow
+   it, because the emergency is a leaked secret, and a 409 would leave it valid
+   for a day.
+4. **An exact cap without a hot row (#85).** "Count, then insert" lets two creates
+   at the limit minus one both count the same number and both insert. Locking the
+   application row first makes them queue. The mode matters: events take `FOR KEY
+   SHARE` on that row (the foreign key of their insert), and `FOR NO KEY UPDATE`
+   doesn't conflict with it, so creating an endpoint serialises creates and never
+   slows ingestion. `FOR UPDATE` would have blocked every event for the length of
+   a create. Check on the way in, never on the way out: an application already
+   over the limit keeps what it has.
+5. **Polling costs by the backlog, sleeping costs nothing, events give both
+   (#90, #104).** A delivery that finds no rate-limit token reserves the next
+   slot and sleeps until it. Nobody tells it if the limit changes meanwhile. The
+   obvious fix, every waiting job looks again every N seconds, costs in proportion
+   to the backlog for as long as it lasts: a Telegram endpoint at 1 message/s fed
+   100 events/s builds about 360,000 waiting jobs an hour, which at a 30 s recheck
+   is 12,000 wake-ups a second. So the reservation now records the rate it was made
+   at (lowering a limit applies at once) and a raise is documented as slow. Being
+   *told* when something changes (a PATCH enqueues one job that promotes the
+   endpoint's waiting jobs) would cost once per change: that is #104.
+6. **Errors that cross the server/client boundary are redacted (#71, #70).** In
+   production, Next.js replaces the message of an error thrown from a Server
+   Component or Server Action with a generic text and a digest, since it can't
+   know the message has no secrets. "The API is down" and "wrong key" are the
+   product's own behaviour, not secrets, so they are treated as data: the page
+   catches the expected error where it happens and renders it, and an action
+   *returns* `{ ok, message }` for what the API refuses (a 409, a 404) instead of
+   throwing. What still throws is a bug, and shows a digest. The button is also
+   only offered when the rules say it can work (the latest delivery, not pending,
+   an enabled endpoint), with the API's refusal as the safety net for what the
+   page can't know.
+7. **Measure first, and a pool is a queue with a size (#62).** The worker held 50
+   jobs on 10 database connections, and the suspicion was errors. A load test with
+   the pool's own wait count and `pg_stat_activity` said otherwise: no errors at
+   any pool size (the queue of 40 waits milliseconds, far below Prisma's 2 s
+   `maxWait`), but the pool capped throughput: 209/s on 3 connections, 301–343/s
+   on 10, 489–526/s on 50. So the answer was a setting and a default sized from
+   the concurrency, not a bugfix, and the write-up says plainly that the failure
+   that started the question did not reproduce. A bigger pool costs Postgres
+   connections too, so the budget (processes x pool against `max_connections`) is
+   written down.
+
 ## Open questions
 - None blocking. See "Notes for review" below.
 
@@ -372,6 +585,28 @@ Possible next steps, none started: encrypt secrets at rest, a dashboard login.
   `prisma.config.ts`, so user input never reaches it. The other advisories are in
   dev tooling (`minimatch` under Nest CLI and Jest). We'll pick up fixes as Prisma
   and Nest release them.
+- Found in round 4 and not fixed, from the review and not confirmed (none is
+  reproduced; each would need measuring first):
+  - Name lookup (`dns.lookup`) runs on libuv's thread pool (4 threads). Many
+    deliveries to hosts whose DNS never answers could fill it and slow every
+    other lookup and file operation in the worker
+  - BullMQ logged "Missing key for job ... moveToDelayed" errors once, under load
+    while endpoints were being deleted. Not investigated further
+  - Telegram allows a bot about 20 messages a minute to the same group, and the
+    default rate for a TELEGRAM endpoint is 1 message a second (60 a minute): to a
+    busy group Telegram will answer 429, which the delivery retries
+- Known limits written down in round 4: a raised or removed rate limit reaches a
+  waiting backlog only as its reserved slots come (README, PLAN 5.6, ADR 0008;
+  #104 would change it); the dashboard's endpoint page can't know a newer
+  delivery hidden by its filter or on an earlier page (the API's 409 is shown
+  as a message; an exact answer needs a field from the API); the dashboard has no
+  login (README); the worker's health check shows a wedged worker but nothing
+  restarts it (Docker never does, podman only with `--health-on-failure`), and
+  it doesn't see a half-open Redis connection or a worker whose slots are all busy
+  with slow attempts
+- The 1,603 failed `POST /v1/events` seen once during the #44 load test were not
+  reproduced in 10 runs at any pool size (`perf/db-pool.md`). Probably a stall of
+  the shared machine or database; not proven
 
 ## Environment notes
 - GitHub: https://github.com/Ziyadin23/Hookrelay (public).

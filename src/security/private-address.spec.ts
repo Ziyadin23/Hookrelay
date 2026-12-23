@@ -9,6 +9,12 @@ describe('isPrivateAddress', () => {
     '172.31.255.255',
     '192.168.1.1',
     '169.254.169.254', // cloud metadata
+    '168.63.129.16', // Azure WireServer / platform DNS
+    '::ffff:168.63.129.16', // the same host, IPv4-mapped
+    '::ffff:a83f:8110', // ... in the hex form the URL parser writes
+    '64:ff9b::a83f:8110', // ... through NAT64
+    '64:ff9b::168.63.129.16',
+    '2002:a83f:8110::1', // ... through 6to4
     '100.64.0.1',
     '0.0.0.0',
     '224.0.0.1',
@@ -70,6 +76,8 @@ describe('isPrivateAddress', () => {
     '93.184.215.14',
     '172.15.255.255', // just below 172.16/12
     '172.32.0.0', // just above
+    '168.63.129.15', // the neighbours of the one Azure address
+    '168.63.129.17',
     '2606:4700:4700::1111',
     '::ffff:8.8.8.8',
     // DNS64 maps public IPv4-only sites into the NAT64 prefix: must stay allowed

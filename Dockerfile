@@ -42,6 +42,14 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=10s \
 CMD ["node", "dist/main.js"]
 
 FROM runtime AS worker
+# Liveness, not readiness: the worker has no port, so it beats a file every 10 s
+# while all its queue consumers run (src/queue/worker-heartbeat.ts), and this fails
+# once the last beat is 30 s old: a blocked event loop, or a consumer that stopped.
+# It does not ask Redis or Postgres. Podman builds OCI images unless told
+# `--format docker`, and OCI drops HEALTHCHECK, so docker-compose.yml states the
+# same check for the worker service.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=2 \
+  CMD ["node", "dist/worker-healthcheck.js"]
 CMD ["node", "dist/worker.js"]
 
 FROM deps AS migrate

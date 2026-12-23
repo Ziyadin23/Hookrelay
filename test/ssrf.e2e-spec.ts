@@ -1,3 +1,5 @@
+import { jest } from '@jest/globals';
+import { Logger } from '@nestjs/common';
 import { TestingModule } from '@nestjs/testing';
 import type { LookupFunction } from 'node:net';
 import { Agent } from 'undici';
@@ -92,7 +94,33 @@ describe('SSRF guard', () => {
       .set(auth)
       .send({ url })
       .expect(400);
-    expect(res.body.message).toMatch(/private or reserved address/);
+    expect(res.body.message).toBe(
+      'URL resolves to a private or reserved address',
+    );
+  });
+
+  // The tenant chooses the host name; the operator's DNS answers. Telling the
+  // tenant what it answered would let them map internal names to addresses.
+  it('does not tell the tenant which address a name resolved to, and logs it for the operator', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn');
+    dns.reset(['10.1.2.3']);
+
+    const res = await api
+      .http()
+      .post('/v1/endpoints')
+      .set(auth)
+      .send({ url: 'https://vault.internal.corp.example/hook' })
+      .expect(400);
+
+    expect(res.body.message).toBe(
+      'URL resolves to a private or reserved address',
+    );
+    expect(JSON.stringify(res.body)).not.toContain('10.1.2.3');
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ blockedAddress: '10.1.2.3' }),
+      expect.any(String),
+    );
+    warn.mockRestore();
   });
 
   it.each(UNSENDABLE_URLS)(
@@ -253,6 +281,7 @@ describe('SSRF guard', () => {
   ])(
     'never connects to a name that resolves to $name when the worker connects, though it was public when saved',
     async ({ answer, shown }) => {
+      const info = jest.spyOn(Logger.prototype, 'log');
       const port = new URL(receiver.url).port;
       dns.answer = ['93.184.215.14'];
       const { body: endpoint } = await api
@@ -271,9 +300,21 @@ describe('SSRF guard', () => {
         expect.objectContaining({
           outcome: 'PERMANENT_FAILURE', // retrying won't make it allowed
           statusCode: null,
-          error: `Blocked: URL resolves to a private or reserved address (${shown})`,
+          error: 'Blocked: URL resolves to a private or reserved address',
         }),
       ]);
+      // Nothing a tenant can read has the address: not the attempt, not lastError.
+      expect(JSON.stringify(delivery)).not.toContain(shown);
+      // The operator's log has it, with the delivery to look at.
+      expect(info).toHaveBeenCalledWith(
+        expect.objectContaining({
+          deliveryId: delivery.id,
+          endpointId: endpoint.id,
+          blockedAddress: shown,
+        }),
+        'delivery attempt',
+      );
+      info.mockRestore();
     },
   );
 
