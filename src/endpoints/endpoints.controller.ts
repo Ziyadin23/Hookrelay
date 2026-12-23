@@ -74,6 +74,13 @@ export class EndpointsController {
     return this.endpoints.rotateSecret(app.id, id);
   }
 
+  /**
+   * This endpoint's deliveries, newest first; `?status=FAILED` is its dead letters.
+   *
+   * @remarks `hasNewerDelivery` is true on a delivery whose event was delivered
+   * to this endpoint again later (a replay), even if the filter or the page does
+   * not show that later delivery.
+   */
   @Get(':id/deliveries')
   listDeliveries(
     @CurrentApplication() app: AuthenticatedApplication,
