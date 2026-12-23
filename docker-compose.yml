@@ -78,6 +78,15 @@ services:
     depends_on: &app-deps
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
+    # Liveness (/health), not readiness (/health/ready): a Redis or Postgres outage
+    # must not mark the API unhealthy. The check is in the Dockerfile too, but
+    # podman builds OCI images by default and those drop a Dockerfile HEALTHCHECK,
+    # so it is stated twice (src/config/compose-env.spec.ts keeps them in step).
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:3000/health || exit 1']
+      interval: 10s
+      timeout: 3s
+      start_period: 10s
 
   worker:
     profiles: [app]
