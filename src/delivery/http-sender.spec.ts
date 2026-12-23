@@ -262,9 +262,9 @@ describe('sendWebhook through a guarded Agent', () => {
       statusCode: null,
       responseTimeMs: expect.any(Number),
       responseBody: null,
-      error:
-        'Blocked: URL resolves to a private or reserved address (127.0.0.1)',
+      error: 'Blocked: URL resolves to a private or reserved address',
       blocked: true,
+      blockedAddress: '127.0.0.1', // for the worker's log, never stored
     });
     expect(hosts).toEqual([]);
   });
@@ -276,9 +276,9 @@ describe('sendWebhook through a guarded Agent', () => {
 
     expect(result).toMatchObject({
       statusCode: null,
-      error:
-        'Blocked: URL resolves to a private or reserved address (10.0.0.5)',
+      error: 'Blocked: URL resolves to a private or reserved address',
       blocked: true,
+      blockedAddress: '10.0.0.5',
     });
     expect(hosts).toEqual([]);
   });
@@ -290,9 +290,8 @@ describe('sendWebhook through a guarded Agent', () => {
 
     expect(result).toMatchObject({
       statusCode: null,
-      error: expect.stringMatching(
-        /^Blocked: URL resolves to a private or reserved address \((127\.0\.0\.1|::1)\)$/,
-      ),
+      error: 'Blocked: URL resolves to a private or reserved address',
+      blockedAddress: expect.stringMatching(/^(127\.0\.0\.1|::1)$/),
       blocked: true,
     });
     expect(hosts).toEqual([]);

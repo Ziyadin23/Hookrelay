@@ -35,6 +35,8 @@ export function AutoRefresh({
     };
   }, [router, deliveries, everyMs]);
   return (
-    <p className="hint">Deliveries in progress, refreshing automatically.</p>
+    <p className="hint" role="status">
+      Deliveries in progress, refreshing automatically.
+    </p>
   );
 }

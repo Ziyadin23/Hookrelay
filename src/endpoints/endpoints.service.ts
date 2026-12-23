@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -67,6 +68,7 @@ export type EndpointView = Prisma.EndpointGetPayload<{
  */
 @Injectable()
 export class EndpointsService {
+  private readonly logger = new Logger(EndpointsService.name);
   private readonly maxEndpoints: number;
 
   constructor(
@@ -91,7 +93,9 @@ export class EndpointsService {
     if (!telegram && dto.telegram !== undefined) {
       throw new BadRequestException('telegram is only for TELEGRAM endpoints');
     }
-    if (dto.url !== undefined) await this.assertUrlAllowed(dto.url);
+    if (dto.url !== undefined) {
+      await this.assertUrlAllowed(dto.url, applicationId);
+    }
 
     return this.prisma.$transaction(async (tx) => {
       await this.assertRoomForAnotherEndpoint(tx, applicationId);
@@ -185,7 +189,9 @@ export class EndpointsService {
     if (!telegram && dto.telegram !== undefined) {
       throw new BadRequestException('telegram is only for TELEGRAM endpoints');
     }
-    if (dto.url !== undefined) await this.assertUrlAllowed(dto.url);
+    if (dto.url !== undefined) {
+      await this.assertUrlAllowed(dto.url, applicationId, id);
+    }
 
     const data: Prisma.EndpointUpdateInput = {
       url: dto.url,
@@ -277,11 +283,28 @@ export class EndpointsService {
     };
   }
 
-  private async assertUrlAllowed(url: string): Promise<void> {
+  private async assertUrlAllowed(
+    url: string,
+    applicationId: string,
+    endpointId?: string,
+  ): Promise<void> {
     try {
       await this.urlPolicy.assertAllowed(url);
     } catch (error) {
       if (error instanceof BlockedUrlError) {
+        // The caller is told that the address is private, not which one it is
+        // (see BLOCKED_ADDRESS_MESSAGE); the operator's log has it.
+        if (error.address) {
+          this.logger.warn(
+            {
+              applicationId,
+              endpointId,
+              host: new URL(url).hostname,
+              blockedAddress: error.address,
+            },
+            'endpoint URL refused: its host resolves to a private address',
+          );
+        }
         throw new BadRequestException(error.message);
       }
       throw error;

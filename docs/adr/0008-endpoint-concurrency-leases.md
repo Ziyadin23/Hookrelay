@@ -72,11 +72,17 @@ The order inside one attempt matters:
 - **No order among waiting jobs.** Whichever job checks when a slot is free gets
   it. (Delivery order was never guaranteed.)
 - **A reserved rate-limit token can be used late.** A job woken from a
-  rate-limit wait already holds its token (`rateLimitReserved`), and a job put
-  back for a full endpoint keeps that flag, so it never takes a second one. If it
-  then waits a long time for a slot, it sends after the moment its token was
+  rate-limit wait already holds its reservation (`rateLimitReservation`), and a
+  job put back for a full endpoint keeps it, so it never takes a second token. If
+  it then waits a long time for a slot, it sends after the moment its token was
   reserved for. After a long saturation an endpoint with a rate limit can briefly
   get more than its per-second rate.
+- **A limit that changes while jobs wait for their rate-limit slot is seen at
+  the slot.** A reservation only counts under the rate it was made at, so a job
+  that wakes and finds another rate drops it and takes a token at the current
+  one: a lowered limit reaches the backlog. A raised or removed limit does not
+  hurry a job that is still asleep, so that backlog drains at the old pace, while
+  deliveries that arrive afterwards use the new limit at once (PLAN.md 5.6, #90).
 - **Redis errors.** If Redis fails while taking the slot, the job fails and
   BullMQ retries it, like a failing token bucket, and nothing is sent. If giving
   the slot back fails, it is only logged: the lease expires by itself.

@@ -180,6 +180,49 @@ describe('Reliability', () => {
       expect(ep.consecutiveFailures).toBe(0);
     });
 
+    // Receivers keep a 5-minute tolerance on webhook-timestamp, and a retry may
+    // be sent hours after the first attempt. That only works if every attempt is
+    // signed when it is SENT, not once per delivery.
+    it('every retry is signed afresh: a later webhook-timestamp, a signature over it, the same webhook-id', async () => {
+      const endpoint = await createEndpoint();
+      // The timestamp is in whole seconds and these retries are milliseconds
+      // apart, so left alone every attempt would fall in the same second. The
+      // receiver therefore answers a failure (500) only once the clock has reached
+      // the next second: whatever the (jittered) retry delay, the next attempt is
+      // then sent in a later second than the one before. (A short RETRY_SCHEDULE
+      // would not do: the delay is random between 0 and the schedule, so even
+      // 30 s retries share a second now and then.)
+      const untilNextSecond = () => 1000 - (Date.now() % 1000) + 5;
+      let calls = 0;
+      receiver.respondWith(() =>
+        ++calls <= 2
+          ? { status: 500, delayMs: untilNextSecond() }
+          : { status: 200 },
+      );
+      const event = await sendEvent();
+      await settled(event.id, 15_000);
+
+      expect(receiver.requests).toHaveLength(3);
+      const timestamps = receiver.requests.map((r) =>
+        Number(r.headers['webhook-timestamp']),
+      );
+      timestamps.slice(1).forEach((timestamp, i) => {
+        expect(timestamp).toBeGreaterThan(timestamps[i]);
+      });
+      // Each signature is over its own attempt's timestamp and body.
+      for (const { headers, rawBody } of receiver.requests) {
+        expect(() =>
+          verifyWebhook(endpoint.secret, headers, rawBody),
+        ).not.toThrow();
+      }
+      // The same event on every attempt: what receivers dedupe on.
+      expect(receiver.requests.map((r) => r.headers['webhook-id'])).toEqual([
+        event.id,
+        event.id,
+        event.id,
+      ]);
+    });
+
     it('a slow receiver times out once, then succeeds on the retry', async () => {
       await createEndpoint();
       let calls = 0;
@@ -990,6 +1033,88 @@ describe('Reliability', () => {
       for (let i = 0; i < 6; i++) await sendEvent({ i });
       await waitFor(async () => receiver.requests.length === 6);
       expect(Date.now() - started).toBeLessThan(1500);
+    });
+
+    // A delivery that has to wait for its slot reserves it at the limit in force
+    // at the time, and sleeps until then (once: nothing wakes it in between).
+    // The reservation only counts under the rate it was made at, so a job that
+    // wakes at its slot and finds another rate takes a token at the current one.
+    // That is how a lowered limit reaches a backlog reserved at the old rate. A
+    // raised or removed limit does not wake a job that is still asleep, so those
+    // are not tested here (see PLAN.md 5.6).
+    describe('changing the limit while deliveries wait', () => {
+      const patchEndpoint = (id: string, body: object) =>
+        api
+          .http()
+          .patch(`/v1/endpoints/${id}`)
+          .set(auth)
+          .send(body)
+          .expect(200);
+
+      /**
+       * `count` events sent at once to an endpoint limited to `rate` a second,
+       * until `arrived` of them are at the receiver. The rest are then parked
+       * for slots reserved at that rate.
+       */
+      const backlog = async (rate: number, count: number, arrived: number) => {
+        const endpoint = await createEndpoint({ rateLimitPerSecond: rate });
+        for (let i = 0; i < count; i++) await sendEvent({ i });
+        await waitFor(async () => receiver.requests.length >= arrived);
+        return endpoint;
+      };
+
+      it('lowering the limit applies it to the backlog, not only to new events', async () => {
+        // 30 events at 10 a second: 10 go at once, the rest were reserved 100 ms apart.
+        const endpoint = await backlog(10, 30, 5);
+        const before = receiver.requests.length;
+        await patchEndpoint(endpoint.id, { rateLimitPerSecond: 2 });
+
+        // A few deliveries may already have been on their way; after them the
+        // arrivals are 500 ms apart, where the old reservations were 100 ms.
+        await waitFor(async () => receiver.requests.length >= before + 6, {
+          timeoutMs: 8000,
+        });
+        const [, , , a, b, c] = receiver.requests
+          .slice(before, before + 6)
+          .map((r) => r.receivedAt.getTime());
+        expect(b - a).toBeGreaterThan(350);
+        expect(c - b).toBeGreaterThan(350);
+      });
+
+      it('lowering the limit does not make a new event queue behind the old schedule', async () => {
+        const endpoint = await backlog(10, 30, 5);
+        await patchEndpoint(endpoint.id, { rateLimitPerSecond: 2 });
+        await sendEvent({ n: 'new' });
+
+        // The old reservations left about 20 tokens of debt in the bucket. At the
+        // new 2 a second that would be 10 s for the new event, but the new limit
+        // has a bucket of its own.
+        await waitFor(
+          async () =>
+            receiver.requests.some(
+              (r) => JSON.parse(r.rawBody.toString()).data?.n === 'new',
+            ),
+          { timeoutMs: 4000 },
+        );
+      });
+
+      it('a job woken before its slot goes back to sleep until it', async () => {
+        const queue = worker.get<Queue>(getQueueToken(DELIVERY_QUEUE));
+        // 4 events at 2 a second: two go at once, the others have slots 0.5 s
+        // and 1 s ahead and are parked.
+        await createEndpoint({ rateLimitPerSecond: 2 });
+        for (let i = 0; i < 4; i++) await sendEvent({ i });
+        await waitFor(async () => (await queue.getDelayedCount()) === 2);
+
+        // Wake them now, as a worker whose clock is behind would (or, one day, an
+        // event-driven re-wake that finds the rate unchanged).
+        for (const job of await queue.getDelayed()) await job.promote();
+
+        await waitFor(async () => receiver.requests.length === 4);
+        const times = receiver.requests.map((r) => r.receivedAt.getTime());
+        // They kept to their slots: the last is a second after the first, not at once.
+        expect(times[3] - times[0]).toBeGreaterThan(800);
+      });
     });
   });
 

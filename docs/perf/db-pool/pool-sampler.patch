@@ -1,0 +1,33 @@
+diff --git a/src/prisma/prisma.service.ts b/src/prisma/prisma.service.ts
+index 770dc8f..afcbc2b 100644
+--- a/src/prisma/prisma.service.ts
++++ b/src/prisma/prisma.service.ts
+@@ -5,6 +5,7 @@ import {
+ } from '@nestjs/common';
+ import { ConfigService } from '@nestjs/config';
+ import { PrismaPg } from '@prisma/adapter-pg';
++import pg from 'pg';
+ import { PrismaClient } from '../generated/prisma/client.js';
+ import { EnvironmentVariables } from '../config/env.validation.js';
+ 
+@@ -16,7 +17,19 @@ export class PrismaService
+   constructor(config: ConfigService<EnvironmentVariables, true>) {
+     const url = config.get('DATABASE_URL', { infer: true });
+     // Prisma 7 talks to Postgres through the `pg` driver via an adapter.
+-    super({ adapter: new PrismaPg({ connectionString: url }) });
++    // MEASUREMENT HOOK: pool size from POOL_MAX, and a 1 s sample of the pool.
++    const pool = new pg.Pool({
++      connectionString: url,
++      ...(process.env.POOL_MAX ? { max: Number(process.env.POOL_MAX) } : {}),
++    });
++    super({ adapter: new PrismaPg(pool) });
++    let maxWaiting = 0;
++    setInterval(() => {
++      maxWaiting = Math.max(maxWaiting, pool.waitingCount);
++      console.error(
++        `POOLSTAT ${JSON.stringify({ pid: process.pid, max: pool.options.max, total: pool.totalCount, idle: pool.idleCount, waiting: pool.waitingCount, maxWaiting })}`,
++      );
++    }, 1000).unref();
+   }
+ 
+   async onModuleInit(): Promise<void> {

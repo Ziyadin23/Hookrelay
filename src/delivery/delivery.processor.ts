@@ -43,23 +43,27 @@ export class DeliveryProcessor
       return await this.attempts.attempt(
         job.data.deliveryId,
         job.data.attemptNumber,
-        { rateLimitReserved: job.data.rateLimitReserved },
+        { rateLimitReservation: job.data.rateLimitReservation },
       );
     } catch (error) {
       if (error instanceof RateLimitedError) {
-        // Over the endpoint's rate limit: a token is reserved for this job, so
-        // put it back to run when that token exists, and mark it so it doesn't
-        // take a second one. DelayedError tells BullMQ it was rescheduled, not
-        // failed, so it uses up neither a BullMQ retry nor a delivery attempt.
-        await job.updateData({ ...job.data, rateLimitReserved: true });
+        // Over the endpoint's rate limit, or holding a slot that has not come
+        // yet: the job keeps the reservation it was given (so it doesn't take
+        // a second token) and sleeps until its slot. DelayedError tells BullMQ
+        // it was rescheduled, not failed, so it uses up neither a BullMQ retry
+        // nor a delivery attempt.
+        await job.updateData({
+          ...job.data,
+          rateLimitReservation: error.reservation,
+        });
         await job.moveToDelayed(Date.now() + error.retryInMs, token);
         throw new DelayedError();
       }
       if (error instanceof EndpointBusyError) {
         // The endpoint is at its concurrency limit. Put the job back to look
         // again later, the same way, but leave its data alone: this bounce took
-        // no rate-limit token, and one the job already holds (rateLimitReserved)
-        // must stay marked, or it would take a second.
+        // no rate-limit token, and a slot the job already holds
+        // (rateLimitReservation) must stay, or it would take a second token.
         await job.moveToDelayed(Date.now() + error.retryInMs, token);
         throw new DelayedError();
       }
@@ -110,12 +114,12 @@ export class DeliveryProcessor
       },
       'attempt was sent but could not be recorded; the job waits, then sends again',
     );
-    // The send used up the rate-limit token this job may have been holding
-    // (rateLimitReserved), and the next run sends again, so it takes a new one.
+    // The send used up the rate-limit slot this job may have been holding
+    // (rateLimitReservation), and the next run sends again, so it takes a new one.
     await job.updateData({
       ...job.data,
       recordFailures,
-      rateLimitReserved: false,
+      rateLimitReservation: undefined,
     });
     await job.moveToDelayed(Date.now() + retryInMs, token);
     throw new DelayedError();

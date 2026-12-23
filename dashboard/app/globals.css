@@ -2,7 +2,7 @@
   --bg: #f6f7f9;
   --surface: #ffffff;
   --text: #1c2430;
-  --muted: #677385;
+  --muted: #647082;
   --border: #e2e6ec;
   --accent: #3554d1;
   --good: #1f7a4d;
@@ -132,7 +132,8 @@ tbody tr + tr td { border-top: 1px solid var(--border); }
 
 .tabs { display: flex; gap: 4px; margin-bottom: 12px; }
 .tabs a { padding: 6px 12px; border-radius: 6px; color: var(--muted); }
-.tabs a.active { background: var(--surface); border: 1px solid var(--border); color: var(--text); }
+/* aria-current marks the open tab for screen readers; the style follows it */
+.tabs a[aria-current='page'] { background: var(--surface); border: 1px solid var(--border); color: var(--text); }
 
 pre, code { font-family: var(--mono); font-size: 12.5px; }
 pre { margin: 0; padding: 12px; background: var(--bg); border-radius: 6px; overflow: auto; max-height: 360px; }
@@ -149,3 +150,23 @@ pre { margin: 0; padding: 12px; background: var(--bg); border-radius: 6px; overf
 .hint { color: var(--warn); font-size: 13px; margin: 0 0 12px; }
 .pager { margin-top: 12px; }
 .error-panel { border-color: var(--bad-bg); }
+
+/* Text for screen readers only (a column header whose cells are buttons). */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* A wide table scrolls inside its box, not the page. */
+.table-scroll { overflow-x: auto; }
+.table-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.table-scroll table { min-width: 560px; }
+
+.action-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.action-note { font-size: 12px; }
