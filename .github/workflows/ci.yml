@@ -143,9 +143,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
+      # No `type=gha` cache: buildx gets the cache token only inside an action,
+      # not in a `run:` step, and drops the flags without saying so (#117). The
+      # targets still share layers within this job.
       - name: Build api, worker and migrate targets
         run: |
           for target in api worker migrate; do
-            docker buildx build --target "$target" --tag "hookrelay-$target" \
-              --cache-from type=gha --cache-to type=gha,mode=max .
+            docker buildx build --target "$target" --tag "hookrelay-$target" .
           done
