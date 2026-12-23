@@ -4,6 +4,7 @@ import {
   IsEnum,
   IsIn,
   IsInt,
+  IsOptional,
   IsUrl,
   IsString,
   Matches,
@@ -13,6 +14,7 @@ import {
   validateSync,
   ValidateBy,
 } from 'class-validator';
+import { parseEncryptionKey } from '../crypto/secret-box.js';
 
 export enum NodeEnv {
   Development = 'development',
@@ -29,6 +31,26 @@ export const LOG_LEVELS = [
   'trace',
   'silent',
 ] as const;
+
+/**
+ * 32 bytes written as standard base64. The message never includes the value:
+ * a mistyped key is still most of a key.
+ */
+const IsEncryptionKey = () =>
+  ValidateBy(
+    {
+      name: 'isEncryptionKey',
+      validator: {
+        validate: (value: unknown) =>
+          typeof value === 'string' && parseEncryptionKey(value) !== null,
+      },
+    },
+    {
+      message:
+        '$property must be 32 random bytes in base64 (the .env.example placeholder is not a key). ' +
+        `Generate one with: node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`,
+    },
+  );
 
 /**
  * Every environment variable the app reads, with its rules.
@@ -77,6 +99,26 @@ export class EnvironmentVariables {
     },
   )
   ADMIN_API_KEY: string;
+
+  /**
+   * Encrypts endpoint secrets and Telegram bot tokens before they are stored
+   * (ADR 0011). Every API and worker process needs the same one, and there is no
+   * way back from losing it. Required: nothing falls back to storing plain text.
+   */
+  @IsEncryptionKey()
+  SECRETS_ENCRYPTION_KEY: string;
+
+  /**
+   * The key that was used before SECRETS_ENCRYPTION_KEY, to read values it
+   * encrypted until `npm run secrets:encrypt` has rewritten them. Never used to
+   * encrypt. A blank value means there is none.
+   */
+  @Transform(({ value }) =>
+    typeof value === 'string' && value.trim() === '' ? undefined : value,
+  )
+  @IsOptional()
+  @IsEncryptionKey()
+  SECRETS_ENCRYPTION_KEY_PREVIOUS?: string;
 
   /** How long the worker waits for a receiver before giving up on an attempt. */
   @Type(() => Number)

@@ -8,6 +8,7 @@ const valid = {
   DATABASE_URL: 'postgresql://u:p@localhost:5432/db',
   REDIS_URL: 'redis://localhost:6379',
   ADMIN_API_KEY: 'x'.repeat(32),
+  SECRETS_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
 };
 
 describe('validateEnv', () => {
@@ -246,7 +247,7 @@ describe('validateEnv: the ADMIN_API_KEY placeholder', () => {
       ),
     );
 
-    it('is refused as shipped, for its admin key and nothing else', () => {
+    it('is refused as shipped, for its two keys and nothing else', () => {
       let message = '';
       try {
         validateEnv(example);
@@ -255,16 +256,96 @@ describe('validateEnv: the ADMIN_API_KEY placeholder', () => {
       }
 
       expect(message).toMatch(/- ADMIN_API_KEY:/);
-      expect(message.match(/^ {2}- /gm)).toHaveLength(1);
+      expect(message).toMatch(/- SECRETS_ENCRYPTION_KEY:/);
+      expect(message.match(/^ {2}- /gm)).toHaveLength(2);
     });
 
-    it('is accepted once the admin key is replaced', () => {
+    it('is accepted once both keys are replaced', () => {
       const env = validateEnv({
         ...example,
         ADMIN_API_KEY: randomBytes(32).toString('base64url'),
+        SECRETS_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
       });
 
       expect(env.NODE_ENV).toBe(NodeEnv.Development);
+    });
+  });
+});
+
+/**
+ * The key that encrypts endpoint secrets and bot tokens (ADR 0011). A wrong one
+ * must stop the start: there is no fallback to storing them as they are.
+ */
+describe('validateEnv: SECRETS_ENCRYPTION_KEY', () => {
+  const generateKeyCommand = `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`;
+  const errorFor = (override: Record<string, unknown>) => {
+    try {
+      validateEnv({ ...valid, ...override });
+    } catch (error) {
+      return (error as Error).message;
+    }
+    return '';
+  };
+
+  it('accepts 32 random bytes written as base64', () => {
+    const key = randomBytes(32).toString('base64'); // what the command prints
+    expect(
+      validateEnv({ ...valid, SECRETS_ENCRYPTION_KEY: key })
+        .SECRETS_ENCRYPTION_KEY,
+    ).toBe(key);
+  });
+
+  it.each([
+    ['missing', undefined],
+    ['blank', ''],
+    ['31 bytes long', randomBytes(31).toString('base64')],
+    ['33 bytes long', randomBytes(33).toString('base64')],
+    ['written as base64url', Buffer.alloc(32, 0xfb).toString('base64url')],
+    ['not base64', 'this is not a key, but it is long enough to look like one'],
+    ['the .env.example placeholder', 'change-me-to-32-random-bytes-in-base64'],
+  ])('rejects a key that is %s, and says how to make one', (_label, key) => {
+    const message = errorFor({ SECRETS_ENCRYPTION_KEY: key });
+
+    expect(message).toMatch(/- SECRETS_ENCRYPTION_KEY:[^\n]*32 random bytes/);
+    expect(message).toContain(generateKeyCommand);
+  });
+
+  it('never prints the key it refuses', () => {
+    const almost = randomBytes(31).toString('base64');
+
+    const message = errorFor({
+      SECRETS_ENCRYPTION_KEY: almost,
+      SECRETS_ENCRYPTION_KEY_PREVIOUS: almost,
+    });
+
+    expect(message).toContain('SECRETS_ENCRYPTION_KEY_PREVIOUS');
+    expect(message).not.toContain(almost);
+  });
+
+  describe('SECRETS_ENCRYPTION_KEY_PREVIOUS', () => {
+    it.each([
+      ['unset', undefined],
+      ['blank', ''],
+      ['only spaces', '   '],
+    ])('means there is no previous key when it is %s', (_label, key) => {
+      expect(
+        validateEnv({ ...valid, SECRETS_ENCRYPTION_KEY_PREVIOUS: key })
+          .SECRETS_ENCRYPTION_KEY_PREVIOUS,
+      ).toBeUndefined();
+    });
+
+    it('takes a valid key', () => {
+      const key = randomBytes(32).toString('base64');
+      expect(
+        validateEnv({ ...valid, SECRETS_ENCRYPTION_KEY_PREVIOUS: key })
+          .SECRETS_ENCRYPTION_KEY_PREVIOUS,
+      ).toBe(key);
+    });
+
+    it('is checked like the current key when set', () => {
+      expect(errorFor({ SECRETS_ENCRYPTION_KEY_PREVIOUS: 'old-key' })).toMatch(
+        /- SECRETS_ENCRYPTION_KEY_PREVIOUS:[^\n]*32 random bytes/,
+      );
     });
   });
 });

@@ -59,6 +59,8 @@ services:
       DATABASE_URL: postgresql://hookrelay:hookrelay@postgres:5432/hookrelay
       REDIS_URL: redis://redis:6379
       ADMIN_API_KEY: ${ADMIN_API_KEY:?set ADMIN_API_KEY in .env}
+      SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:?set SECRETS_ENCRYPTION_KEY in .env}
+      SECRETS_ENCRYPTION_KEY_PREVIOUS: ${SECRETS_ENCRYPTION_KEY_PREVIOUS:-}
       ALLOW_PRIVATE_URLS: ${ALLOW_PRIVATE_URLS:-false}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       RETRY_SCHEDULE: ${RETRY_SCHEDULE:-5s,5m,30m,2h,5h,10h}

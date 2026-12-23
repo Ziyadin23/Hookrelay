@@ -87,6 +87,16 @@ describe('docker-compose.yml app-env vs .env.example', () => {
     expect(undocumented).toEqual([]);
   });
 
+  it('makes compose refuse to start without the keys that have no default', () => {
+    for (const key of ['ADMIN_API_KEY', 'SECRETS_ENCRYPTION_KEY']) {
+      expect(appEnv[key]).toBe('${' + key + ':?set ' + key + ' in .env}');
+    }
+    // Blank is how the app reads "no previous key".
+    expect(appEnv.SECRETS_ENCRYPTION_KEY_PREVIOUS).toBe(
+      '${SECRETS_ENCRYPTION_KEY_PREVIOUS:-}',
+    );
+  });
+
   it('uses the default from env.validation.ts for every setting that has one', () => {
     const defaults = new EnvironmentVariables() as unknown as Record<
       string,
