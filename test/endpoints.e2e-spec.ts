@@ -1,5 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { SecretCipher } from '../src/crypto/secret-cipher.js';
 import { EndpointsService } from '../src/endpoints/endpoints.service.js';
 import {
   appAuth,
@@ -10,6 +11,7 @@ import {
 } from './helpers/test-app.js';
 import { UNSENDABLE_URLS } from './helpers/unsendable-urls.js';
 import { configWith } from './helpers/config-override.js';
+import { TEST_ENV } from './test-env.js';
 
 describe('Endpoints', () => {
   let ctx: TestContext;
@@ -282,12 +284,16 @@ describe('Endpoints', () => {
     const rotate = (id: string) =>
       ctx.http().post(`/v1/endpoints/${id}/secret/rotate`).set(auth);
 
+    /** The current and the previous secret, as stored, decrypted. */
     const storedSecrets = async (id: string) => {
       const row = await ctx.prisma.endpoint.findUniqueOrThrow({
         where: { id },
-        select: { secret: true, previousSecret: true },
+        select: { applicationId: true, secret: true, previousSecret: true },
       });
-      return [row.secret, row.previousSecret];
+      const cipher = new SecretCipher(TEST_ENV.SECRETS_ENCRYPTION_KEY);
+      const open = (stored: string) =>
+        cipher.decrypt(stored, row.applicationId);
+      return [open(row.secret), row.previousSecret && open(row.previousSecret)];
     };
 
     it('answers the new secret and keeps the old one signing for 24 hours', async () => {

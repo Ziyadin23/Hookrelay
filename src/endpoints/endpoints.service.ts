@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  InternalServerErrorException,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
@@ -13,6 +14,8 @@ import {
   toPage,
 } from '../common/pagination.js';
 import { EnvironmentVariables } from '../config/env.validation.js';
+import { SecretDecryptionError } from '../crypto/secret-box.js';
+import { SecretCipher } from '../crypto/secret-cipher.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { EndpointType } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -74,6 +77,7 @@ export class EndpointsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly urlPolicy: UrlPolicy,
+    private readonly cipher: SecretCipher,
     config: ConfigService<EnvironmentVariables, true>,
   ) {
     this.maxEndpoints = config.get('MAX_ENDPOINTS_PER_APPLICATION', {
@@ -97,25 +101,30 @@ export class EndpointsService {
       await this.assertUrlAllowed(dto.url, applicationId);
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    // Stored encrypted (ADR 0011); the caller gets the plain secret.
+    const secret = generateEndpointSecret();
+    const endpoint = await this.prisma.$transaction(async (tx) => {
       await this.assertRoomForAnotherEndpoint(tx, applicationId);
       return tx.endpoint.create({
         data: {
           applicationId,
           type,
           url: dto.url,
-          telegramBotToken: dto.telegram?.botToken,
+          telegramBotToken:
+            dto.telegram &&
+            this.cipher.encrypt(dto.telegram.botToken, applicationId),
           telegramChatId: dto.telegram?.chatId,
           description: dto.description,
           eventTypes: unique(dto.eventTypes ?? []),
           // Telegram allows a bot about one message per second per chat.
           rateLimitPerSecond:
             dto.rateLimitPerSecond ?? (telegram ? 1 : undefined),
-          secret: generateEndpointSecret(),
+          secret: this.cipher.encrypt(secret, applicationId),
         },
-        select: { ...endpointSelect, secret: true },
+        select: endpointSelect,
       });
     });
+    return { ...endpoint, secret };
   }
 
   /**
@@ -173,7 +182,18 @@ export class EndpointsService {
       select: { secret: true },
     });
     if (!endpoint) throw new NotFoundException('Endpoint not found');
-    return endpoint;
+    try {
+      return { secret: this.cipher.decrypt(endpoint.secret, applicationId) };
+    } catch (error) {
+      if (!(error instanceof SecretDecryptionError)) throw error;
+      // Our fault, not the caller's: the log says what to check, and the
+      // answer says only that it failed.
+      this.logger.error(
+        { applicationId, endpointId: id },
+        'cannot decrypt the signing secret: check SECRETS_ENCRYPTION_KEY',
+      );
+      throw new InternalServerErrorException();
+    }
   }
 
   async update(
@@ -195,7 +215,9 @@ export class EndpointsService {
 
     const data: Prisma.EndpointUpdateInput = {
       url: dto.url,
-      telegramBotToken: dto.telegram?.botToken,
+      telegramBotToken:
+        dto.telegram &&
+        this.cipher.encrypt(dto.telegram.botToken, applicationId),
       telegramChatId: dto.telegram?.chatId,
       description: dto.description,
       eventTypes: dto.eventTypes && unique(dto.eventTypes),
@@ -240,24 +262,30 @@ export class EndpointsService {
    *
    * A rotation inside an earlier overlap ends that overlap: only one old
    * secret is kept, valid for 24h from the latest rotation. See the README.
+   *
+   * Encryption (ADR 0011) keeps it one statement: `previous_secret = secret`
+   * copies the stored (encrypted) value, which still decrypts there because it
+   * is bound to the application, not to the column. The new secret is encrypted
+   * before the statement, and returned as generated, not read back.
    */
   async rotateSecret(applicationId: string, id: string) {
     const now = new Date();
     const expiresAt = new Date(now.getTime() + SECRET_ROTATION_OVERLAP_MS);
+    const secret = generateEndpointSecret();
     const rows = await this.prisma.$queryRaw<
-      { secret: string; previous_secret_expires_at: Date }[]
+      { previous_secret_expires_at: Date }[]
     >`
       UPDATE endpoints
       SET previous_secret = secret,
           previous_secret_expires_at = ${expiresAt},
-          secret = ${generateEndpointSecret()},
+          secret = ${this.cipher.encrypt(secret, applicationId)},
           updated_at = ${now}
       WHERE id = ${id} AND application_id = ${applicationId}
-      RETURNING secret, previous_secret_expires_at`;
+      RETURNING previous_secret_expires_at`;
     // No row: not found, or not ours (same answer, so nobody learns the ID exists).
     if (rows.length === 0) throw new NotFoundException('Endpoint not found');
     return {
-      secret: rows[0].secret,
+      secret,
       previousSecretValidUntil: rows[0].previous_secret_expires_at,
     };
   }
