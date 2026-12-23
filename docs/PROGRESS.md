@@ -631,8 +631,8 @@ Possible next steps, none started: encrypt secrets at rest, a dashboard login.
   waiting backlog only as its reserved slots come (README, PLAN 5.6, ADR 0008;
   #104, closed as not planned, would change it); the dashboard's endpoint page
   doesn't know a replay made after it was loaded (while that one is pending, the
-  API's 409 is shown as a message); the dashboard has no login (README); the worker's health check shows a wedged worker but nothing
-  restarts it (Docker never does, podman only with `--health-on-failure`), and
+  API's 409 is shown as a message); the dashboard has no login (README);
+  the worker's health check shows a wedged worker but nothing restarts it (Docker never does, podman only with `--health-on-failure`), and
   it doesn't see a half-open Redis connection or a worker whose slots are all busy
   with slow attempts
 - The 1,603 failed `POST /v1/events` seen once during the #44 load test were not
