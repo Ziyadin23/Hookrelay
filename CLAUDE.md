@@ -39,6 +39,11 @@ SWE student who must be able to explain every design decision in interviews.
 ## Commands
 - `podman compose up -d` (or `docker compose`): Postgres 17 + Redis 7. Creates
   `hookrelay` (dev) and `hookrelay_test` (tests) databases.
+- A git worktree needs its own test database, Redis db and fake-Telegram port:
+  `npm run setup:worktree` writes them to `.env.test`, which Jest loads (so
+  `npm test` and `npm run check` use them). Orca runs it for new worktrees
+  (`orca.yaml`); in a worktree that already exists, run it once. Without it, tests
+  there share the main checkout's database and Redis db.
 - `npm run start:dev` (API) and `npm run start:worker:dev` (worker) are two
   separate processes. `npm run demo:receiver` (with `WEBHOOK_SECRET`) is a local
   receiver.
