@@ -220,8 +220,8 @@
   #69–#73, #75–#77, #82–#92 and #95, fixed in PRs #67, #68, #78–#81, #93, #94,
   #96–#99, #101, #103, #105, #107–#114, one worker agent per issue as before. All
   merged; 1,021 tests in 55 suites passing on `main` (CI, `591c1fb`). With #92 the
-  round closed every issue the two reviews filed, except #74, which waits for a
-  decision. ADRs 0003, 0005, 0008 and 0010 were updated
+  round closed every issue the two reviews filed, except #74, which waited for a
+  decision (done since, below). ADRs 0003, 0005, 0008 and 0010 were updated
   - **Follow-ups**
     - #63 (PR #68): `docker-compose.yml` passes every setting in `.env.example` to
       the app containers through `app-env`, with the defaults of
@@ -350,28 +350,45 @@
     the dashboard job; a Claude Code hook formats each file Claude's Edit and
     Write tools change
 
+- **Round 4 follow-ups** (2026-12-23): issues #74, #116 and #117, plus two tooling
+  PRs. #104 was closed as not planned. All merged; 1,038 tests in 57 suites passing on
+  `main` (CI, `2592d81`)
+  - #74 (PR #120): replayed history is labelled, not hidden. The counts and the
+    `status=FAILED` filter still cover every delivery row (the events list now says
+    "including replays"), and a failed row with a later delivery is tagged
+    "replayed". The dead-letter tab filters the successful replay out, so the
+    dashboard couldn't know: `GET /v1/endpoints/:id/deliveries` has a new field,
+    `hasNewerDelivery`, from one extra query per page (4.5 ms for a page of 100 with
+    525,000 deliveries; no new index). Replay is no longer offered on a row whose
+    newer delivery is hidden by the filter or on another page
+  - #116 (PR #118): the API container has a health check under `podman compose`,
+    stated in the compose file as the worker's is. It asks `/health`, so an outage of
+    Postgres or Redis doesn't mark the API unhealthy. Checked on real containers:
+    `healthy` with both stopped, `unhealthy` 34 s after a `SIGSTOP`. A test
+    compares both services' checks with the Dockerfile's
+  - #117 (PR #119): the Docker job's `type=gha` cache flags are gone. They never
+    cached anything: GitHub gives the cache token to actions, not to `run:` steps,
+    and buildx drops the flags silently. A working cache wouldn't finish CI
+    sooner, because the test shards take longer than the Docker job
+  - PR #100: CI runs the tests in four shards, each with its own Postgres and Redis.
+    A small job keeps the check name that branch protection requires, and fails
+    unless every shard and the static checks passed
+  - PR #106: `npm run setup:worktree` gives a git worktree its own test database,
+    Redis db and fake-Telegram port (`.env.test`), so test runs in two worktrees
+    don't wipe each other's data
+
 ## Status
-**All six phases are done, and so are the hardening rounds above.** Nothing is in
-progress: round 4 closed every issue the two reviews filed, except #74.
+**All six phases are done, and so are the hardening rounds and their follow-ups
+above.** Nothing is in progress.
 
 Open, filed and not started:
-- #74: needs a decision first. The dashboard's delivery counts and dead-letter
-  view count every delivery row, so after a successful replay the list says "1
-  failed, 1 succeeded" while the event page, which judges by the latest delivery,
-  says nothing failed. Either label the counts as including replays and mark an old
-  row "replayed" (no API change), or count only the latest delivery per endpoint
-  (an API change, and a change of meaning for API clients)
-- #104 (low priority): wake an endpoint's waiting backlog when its rate limit
-  changes, event-driven. Nothing is wrong, a raised limit is only slower to take
-  effect; decide whether the machinery is worth it
-- #116: the API container has no health check under `podman compose`, for the
-  reason #92 gave the worker's check a compose entry: podman's OCI images drop
-  the Dockerfile's `HEALTHCHECK`. The same block in the compose `api` service
-  fixes it
-- #117: the "Docker images build" CI job passes `type=gha` cache flags that look
-  inert (no cache import or export lines in its log, before or after #92). Either
-  make the cache work and measure the time saved, or remove the flags so the
-  workflow doesn't suggest a cache it doesn't use
+- #121: at 375px wide, the dashboard's events and endpoint pages scroll sideways as a
+  whole (the filter form is too wide, and a hidden table header escapes its
+  scroll box)
+
+Decided against: #104, waking an endpoint's waiting backlog when its rate limit
+changes. Nothing is wrong without it, a raised limit is only slower to take effect,
+and that is documented. The issue keeps the event-driven design.
 
 Possible next steps, none started: encrypt secrets at rest, a dashboard login.
 
@@ -576,6 +593,21 @@ Possible next steps, none started: encrypt secrets at rest, a dashboard login.
    connections too, so the budget (processes x pool against `max_connections`) is
    written down.
 
+**Round 4 follow-ups**
+1. **Add a field, don't change a meaning (#74).** Counting only the latest delivery
+   would have made the dead-letter tab empty itself, but `deliveryCounts` and
+   `status=FAILED` would then mean something else to every client, with no error to
+   warn them. A new field can't break anyone. It has to come from the server,
+   because a filtered, paginated list can't tell a client what it left out. And
+   "latest" needs a tie-break: `(createdAt, id)`, the same order as pagination and
+   replay, or two rows of the same millisecond could both claim it.
+2. **The required check has to fail when it is skipped (#100).** GitHub skips a job
+   when one it `needs` has failed, and counts a skipped required check as passed. So
+   the job that sums up the shards runs `if: always()` and checks every result.
+3. **Only the longest path sets the finish time (#100, #117).** CI jobs run side by
+   side, so splitting the longest one (the tests) makes the whole run shorter, and
+   caching a shorter one (Docker) does not.
+
 ## Open questions
 - None blocking. See "Notes for review" below.
 
@@ -597,11 +629,10 @@ Possible next steps, none started: encrypt secrets at rest, a dashboard login.
     busy group Telegram will answer 429, which the delivery retries
 - Known limits written down in round 4: a raised or removed rate limit reaches a
   waiting backlog only as its reserved slots come (README, PLAN 5.6, ADR 0008;
-  #104 would change it); the dashboard's endpoint page can't know a newer
-  delivery hidden by its filter or on an earlier page (the API's 409 is shown
-  as a message; an exact answer needs a field from the API); the dashboard has no
-  login (README); the worker's health check shows a wedged worker but nothing
-  restarts it (Docker never does, podman only with `--health-on-failure`), and
+  #104, closed as not planned, would change it); the dashboard's endpoint page
+  doesn't know a replay made after it was loaded (while that one is pending, the
+  API's 409 is shown as a message); the dashboard has no login (README);
+  the worker's health check shows a wedged worker but nothing restarts it (Docker never does, podman only with `--health-on-failure`), and
   it doesn't see a half-open Redis connection or a worker whose slots are all busy
   with slow attempts
 - The 1,603 failed `POST /v1/events` seen once during the #44 load test were not
