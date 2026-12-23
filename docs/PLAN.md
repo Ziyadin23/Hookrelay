@@ -765,6 +765,10 @@ Changes made during hardening (after Phase 6):
     logged when `ALLOW_PRIVATE_URLS=true` runs with `NODE_ENV=production`.
 38. **Indexes for the list filters** (#57), measured first:
     [perf/list-filter-indexes.md](perf/list-filter-indexes.md).
+39. **Replayed history is labelled, not hidden** (#74). Counts and filters keep
+    covering every delivery row. The API adds `hasNewerDelivery` to an endpoint's
+    deliveries, with one query per page on the `deliveries.event_id` index, and
+    the dashboard tags a failed row with a newer delivery as "replayed".
 
 ## 9. Known limitations (to go in the README)
 

@@ -12,6 +12,7 @@ import { destination, duration, utcTime } from '@/lib/format';
 import { orNotFound, orNull } from '@/lib/load';
 import {
   failedReplaySummary,
+  isReplayedFailure,
   latestByEndpoint,
   replayEligibility,
 } from '@/lib/replay';
@@ -98,10 +99,11 @@ export default withApiProblem(async function EventPage({
               <tbody>
                 {event.deliveries.map((delivery) => {
                   const endpoint = endpointsById.get(delivery.endpointId);
+                  const isLatest =
+                    latest.get(delivery.endpointId)?.id === delivery.id;
                   const replay = replayEligibility({
                     status: delivery.status,
-                    isLatest:
-                      latest.get(delivery.endpointId)?.id === delivery.id,
+                    isLatest,
                     endpoint,
                   });
                   return (
@@ -118,6 +120,10 @@ export default withApiProblem(async function EventPage({
                       </td>
                       <td>
                         <Badge value={delivery.status} />
+                        {isReplayedFailure({
+                          status: delivery.status,
+                          isLatest,
+                        }) && <span className="tag">replayed</span>}
                       </td>
                       <td>{delivery.attemptCount}</td>
                       <td>
