@@ -714,7 +714,8 @@ Changes made during Phase 5:
 22. **Dashboard = one application's view.** Configured with that application's
     API key on the server side, not a login system.
 23. **`GET /v1/events` returns `deliveryCounts`,** so the dashboard shows failures
-    at a glance without one request per event.
+    at a glance without one request per event. The counts cover every delivery
+    row, replays included.
 
 Changes made during Phase 6:
 
