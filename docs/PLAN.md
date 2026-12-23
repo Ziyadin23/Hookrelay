@@ -280,7 +280,7 @@ JSON, and authenticate with `Authorization: Bearer <key>`.
 | GET | `/v1/endpoints/:id` | app | Secret omitted |
 | GET | `/v1/endpoints/:id/secret` | app | Get the signing secret |
 | POST | `/v1/endpoints/:id/secret/rotate` | app | New secret; old one valid for 24h *(addition, Phase 3)*. One atomic `UPDATE`; a second rotation inside the overlap replaces the old secret (only one is kept) *(#84)* |
-| GET | `/v1/endpoints/:id/deliveries` | app | `?status=FAILED` = this endpoint's dead-letter view *(addition, Phase 3)* |
+| GET | `/v1/endpoints/:id/deliveries` | app | `?status=FAILED` = this endpoint's dead-letter view *(addition, Phase 3)*. `hasNewerDelivery` on each row: the event was delivered to this endpoint again later, whatever the filter or page shows *(#74)* |
 | PATCH | `/v1/endpoints/:id` | app | url, description, eventTypes, enabled, rateLimitPerSecond. Re-enabling clears `disabledReason` and resets the failure counter |
 | DELETE | `/v1/endpoints/:id` | app | |
 | POST | `/v1/events` | app | `Idempotency-Key` header. `202` new, `200` + `Idempotent-Replayed: true` repeat, `429` + `Retry-After` over the application's ingestion limit *(addition, hardening)* |
@@ -714,7 +714,8 @@ Changes made during Phase 5:
 22. **Dashboard = one application's view.** Configured with that application's
     API key on the server side, not a login system.
 23. **`GET /v1/events` returns `deliveryCounts`,** so the dashboard shows failures
-    at a glance without one request per event.
+    at a glance without one request per event. The counts cover every delivery
+    row, replays included.
 
 Changes made during Phase 6:
 
@@ -765,6 +766,10 @@ Changes made during hardening (after Phase 6):
     logged when `ALLOW_PRIVATE_URLS=true` runs with `NODE_ENV=production`.
 38. **Indexes for the list filters** (#57), measured first:
     [perf/list-filter-indexes.md](perf/list-filter-indexes.md).
+39. **Replayed history is labelled, not hidden** (#74). Counts and filters keep
+    covering every delivery row. The API adds `hasNewerDelivery` to an endpoint's
+    deliveries, with one query per page on the `deliveries.event_id` index, and
+    the dashboard tags a failed row with a newer delivery as "replayed".
 
 ## 9. Known limitations (to go in the README)
 

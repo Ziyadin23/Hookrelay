@@ -11,7 +11,7 @@ import { destination } from '@/lib/format';
 import { parseListParams, type SearchParams } from '@/lib/list-params';
 import { orBadRequest, orNotFound } from '@/lib/load';
 import { nextPageHref } from '@/lib/pager';
-import { latestRowIds, replayEligibility } from '@/lib/replay';
+import { isReplayedFailure, replayEligibility } from '@/lib/replay';
 import type { DeliveryStatus } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -39,11 +39,6 @@ export default withApiProblem(async function EndpointPage({
       orNotFound(api.listEndpointDeliveries(id, { status, cursor })),
     ),
   ]);
-
-  // Only the newest row of an event can be replayed. This page knows the rows
-  // it shows (newest first); a newer one hidden by the filter or on an earlier
-  // page is not known here, and the API's 409 comes back as a message.
-  const latestIds = latestRowIds(deliveries?.data ?? []);
 
   return (
     <>
@@ -115,9 +110,15 @@ export default withApiProblem(async function EndpointPage({
             </thead>
             <tbody>
               {deliveries.data.map((delivery) => {
+                // Replay is offered on the latest delivery of an event only. The
+                // API says which that is, also when the newer one is filtered
+                // out or on another page. A replay made after this page loaded
+                // is not in it: while that one is pending, the API answers 409,
+                // and the button shows why.
+                const isLatest = !delivery.hasNewerDelivery;
                 const replay = replayEligibility({
                   status: delivery.status,
-                  isLatest: latestIds.has(delivery.id),
+                  isLatest,
                   endpoint,
                 });
                 return (
@@ -134,6 +135,10 @@ export default withApiProblem(async function EndpointPage({
                     </td>
                     <td>
                       <Badge value={delivery.status} />
+                      {isReplayedFailure({
+                        status: delivery.status,
+                        isLatest,
+                      }) && <span className="tag">replayed</span>}
                     </td>
                     <td>{delivery.attemptCount}</td>
                     <td className="error-text">{delivery.lastError ?? ''}</td>

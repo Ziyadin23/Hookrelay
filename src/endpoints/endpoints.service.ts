@@ -274,13 +274,45 @@ export class EndpointsService {
       ...pageArgs(query, { endpointId: id, status: query.status }),
     });
     const page = toPage(rows, query.limit);
+    const latestIds = await this.latestDeliveryIds(
+      applicationId,
+      id,
+      page.data.map((delivery) => delivery.eventId),
+    );
     return {
       ...page,
       data: page.data.map(({ event, ...delivery }) => ({
         ...delivery,
         eventType: event.eventType,
+        hasNewerDelivery: !latestIds.has(delivery.id),
       })),
     };
+  }
+
+  /**
+   * The ids of the latest delivery of each of these events to this endpoint,
+   * "latest" by (createdAt, id), as in the replay of failed deliveries and in
+   * the page's own order. Read apart from the page, because its status filter
+   * and cursor can hide a later delivery. One query for the whole page, using
+   * the index on deliveries.event_id.
+   */
+  private async latestDeliveryIds(
+    applicationId: string,
+    endpointId: string,
+    eventIds: string[],
+  ): Promise<Set<string>> {
+    const deliveries = await this.prisma.delivery.findMany({
+      select: { id: true, eventId: true },
+      where: {
+        eventId: { in: eventIds },
+        endpointId,
+        endpoint: { applicationId },
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    // Oldest first, so the last one of each event wins.
+    const latest = new Map(deliveries.map((d) => [d.eventId, d.id]));
+    return new Set(latest.values());
   }
 
   private async assertUrlAllowed(

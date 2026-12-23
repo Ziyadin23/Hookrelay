@@ -71,7 +71,7 @@ export default withApiProblem(async function EventsPage({
               <tr>
                 <th>Type</th>
                 <th>Event ID</th>
-                <th>Deliveries</th>
+                <th>Deliveries (including replays)</th>
                 <th>Received</th>
               </tr>
             </thead>

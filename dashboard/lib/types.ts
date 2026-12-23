@@ -67,4 +67,6 @@ export interface Attempt {
 export interface EndpointDelivery extends Omit<DeliverySummary, 'endpointId'> {
   eventId: string;
   eventType: string;
+  /** This event was delivered to this endpoint again since (on any page). */
+  hasNewerDelivery: boolean;
 }

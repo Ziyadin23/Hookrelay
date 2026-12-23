@@ -158,7 +158,8 @@ curl -s -X POST localhost:3000/v1/events \
 curl -s localhost:3000/v1/events/<eventId> -H "Authorization: Bearer $KEY"
 curl -s localhost:3000/v1/events/<eventId>/attempts -H "Authorization: Bearer $KEY"
 
-# 5. Dead letters for an endpoint, and replaying them.
+# 5. Dead letters for an endpoint, and replaying them. A replay is a new delivery,
+#    so the failed one stays in this list, then with "hasNewerDelivery": true.
 curl -s "localhost:3000/v1/endpoints/<endpointId>/deliveries?status=FAILED" -H "Authorization: Bearer $KEY"
 curl -s -X POST localhost:3000/v1/events/<eventId>/replay -H "Authorization: Bearer $KEY"
 curl -s -X POST localhost:3000/v1/events/<eventId>/endpoints/<endpointId>/replay -H "Authorization: Bearer $KEY"

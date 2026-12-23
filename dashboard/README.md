@@ -65,9 +65,18 @@ will accept it (`lib/replay.ts`, from the latest delivery of each endpoint):
 A disabled button shows its reason as text next to it. The buttons that call the
 API (replay, enable and disable) show the result in the same place ("Replay
 queued", "2 endpoints skipped: disabled", or why the API refused) instead of
-opening the error page. On an endpoint's page only the rows on screen are known:
-a newer delivery hidden by the filter or on an earlier page is caught by the
-API's refusal, which is shown the same way.
+opening the error page.
+
+A replay adds a delivery and keeps the old one, so the history stays visible:
+
+- A **failed** delivery with a newer one to the same endpoint is tagged
+  **replayed**. The dead-letter tab still lists it.
+- The counts on the events list cover every delivery, replays included.
+
+On an endpoint's page the API says which rows have a newer delivery
+(`hasNewerDelivery`), so this holds when the newer one is hidden by the filter or
+is on another page. A replay made after the page was loaded is not known there:
+while it is pending, the API refuses a second one, and the page shows why.
 
 | Command | |
 |---|---|

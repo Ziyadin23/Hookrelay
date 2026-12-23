@@ -33,24 +33,6 @@ export function latestByEndpoint<
   return latest;
 }
 
-/**
- * The ids of the rows that are the latest delivery of their event, in a list
- * of ONE endpoint's deliveries, newest first: the first row of each event. A
- * row that is not in the set has a newer delivery to the same endpoint.
- */
-export function latestRowIds(
-  deliveries: { id: string; eventId: string }[],
-): Set<string> {
-  const seenEvents = new Set<string>();
-  const ids = new Set<string>();
-  for (const { id, eventId } of deliveries) {
-    if (seenEvents.has(eventId)) continue;
-    seenEvents.add(eventId);
-    ids.add(id);
-  }
-  return ids;
-}
-
 /** What a Server Action hands back to its form: shown next to the button. */
 export type ActionState = { ok: boolean; message: string } | null;
 
@@ -71,6 +53,17 @@ export function replayEligibility(row: {
     return { ok: false, reason: 'Endpoint is disabled' };
   }
   return { ok: true };
+}
+
+/**
+ * Should this row be tagged "replayed"? A failed delivery with a newer one to
+ * the same endpoint is history: the event has been sent there again.
+ */
+export function isReplayedFailure(row: {
+  status: DeliveryStatus;
+  isLatest: boolean;
+}): boolean {
+  return row.status === 'FAILED' && !row.isLatest;
 }
 
 /**

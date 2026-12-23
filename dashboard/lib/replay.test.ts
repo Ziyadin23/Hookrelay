@@ -2,20 +2,19 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   failedReplaySummary,
+  isReplayedFailure,
   latestByEndpoint,
-  latestRowIds,
   replayEligibility,
   replayErrorMessage,
   replayFailedMessage,
 } from './replay.ts';
 import type { DeliveryStatus } from './types.ts';
 
-const row = (
-  id: string,
-  endpointId: string,
-  status: DeliveryStatus,
-  eventId = 'e1',
-) => ({ id, endpointId, status, eventId });
+const row = (id: string, endpointId: string, status: DeliveryStatus) => ({
+  id,
+  endpointId,
+  status,
+});
 
 describe('latestByEndpoint', () => {
   it('keeps the last delivery of each endpoint, the API listing oldest first', () => {
@@ -27,18 +26,6 @@ describe('latestByEndpoint', () => {
 
     assert.equal(latest.get('x')?.id, 'd3');
     assert.equal(latest.get('y')?.id, 'd2');
-  });
-});
-
-describe('latestRowIds', () => {
-  it('marks the first row of each event in a newest-first list', () => {
-    const ids = latestRowIds([
-      row('new', 'x', 'PENDING', 'e1'),
-      row('other', 'x', 'FAILED', 'e2'),
-      row('old', 'x', 'FAILED', 'e1'), // superseded by `new`
-    ]);
-
-    assert.deepEqual([...ids].sort(), ['new', 'other']);
   });
 });
 
@@ -101,6 +88,33 @@ describe('replayEligibility', () => {
         endpoint: { enabled: false },
       }),
       { ok: false, reason: 'Endpoint is disabled' },
+    );
+  });
+});
+
+describe('isReplayedFailure', () => {
+  it('marks a failed delivery that has a newer one to the same endpoint', () => {
+    assert.equal(
+      isReplayedFailure({ status: 'FAILED', isLatest: false }),
+      true,
+    );
+  });
+
+  it('leaves the latest delivery alone: nothing has replayed it', () => {
+    assert.equal(
+      isReplayedFailure({ status: 'FAILED', isLatest: true }),
+      false,
+    );
+  });
+
+  it('marks only failures, not other old rows', () => {
+    assert.equal(
+      isReplayedFailure({ status: 'SUCCEEDED', isLatest: false }),
+      false,
+    );
+    assert.equal(
+      isReplayedFailure({ status: 'PENDING', isLatest: false }),
+      false,
     );
   });
 });
