@@ -110,10 +110,11 @@ export default withApiProblem(async function EndpointPage({
             </thead>
             <tbody>
               {deliveries.data.map((delivery) => {
-                // Only the latest delivery of an event can be replayed. The API
-                // says which that is, also when the newer one is filtered out or
-                // on another page. A replay made after this page was loaded is
-                // not in it: the API's 409 then comes back as a message.
+                // Replay is offered on the latest delivery of an event only. The
+                // API says which that is, also when the newer one is filtered
+                // out or on another page. A replay made after this page loaded
+                // is not in it: while that one is pending, the API answers 409,
+                // and the button shows why.
                 const isLatest = !delivery.hasNewerDelivery;
                 const replay = replayEligibility({
                   status: delivery.status,
