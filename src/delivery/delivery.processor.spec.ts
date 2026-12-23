@@ -9,6 +9,7 @@ import {
   EndpointBusyError,
   RateLimitedError,
   RecordFailedError,
+  UnreadableSecretError,
 } from './delivery-attempt.service.js';
 import { DeliveryProcessor } from './delivery.processor.js';
 
@@ -226,5 +227,93 @@ describe('DeliveryProcessor, when the job has to wait for its endpoint', () => {
     expect(job.updateData).not.toHaveBeenCalled();
     expect(job.data.rateLimitReservation).toEqual(reservation);
     expect(job.moveToDelayed).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * A secret that can't be decrypted: our fault, so the job waits (like a refused
+ * record) without using a delivery attempt or a BullMQ retry.
+ */
+describe('DeliveryProcessor, when the endpoint secret cannot be decrypted', () => {
+  const unreadable = new UnreadableSecretError('app_1', 'ep_1');
+
+  const process = (job: unknown, token = 'token') =>
+    new DeliveryProcessor(
+      {
+        attempt: () => Promise.reject(unreadable),
+      } as unknown as DeliveryAttemptService,
+      {} as ConfigService<EnvironmentVariables, true>,
+    )
+      .process(job as Job<DeliveryJobData>, token)
+      .catch((error: unknown) => error);
+
+  const fakeJob = (data: DeliveryJobData) => {
+    const job = {
+      data,
+      attemptsMade: 0,
+      updateData: jest.fn(async (updated: DeliveryJobData) => {
+        job.data = updated;
+      }),
+      moveToDelayed: jest.fn(async () => undefined),
+    };
+    return job;
+  };
+
+  let logError: jest.SpiedFunction<Logger['error']>;
+  beforeEach(() => {
+    logError = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    logError.mockRestore();
+  });
+
+  it('puts the job back to wait, longer each time, and drops its rate-limit slot', async () => {
+    const job = fakeJob({
+      deliveryId: 'd1',
+      attemptNumber: 3,
+      rateLimitReservation: { rate: 5, until: Date.now() },
+    });
+    const waits: number[] = [];
+
+    for (let i = 0; i < 3; i++) {
+      const before = Date.now();
+      expect(await process(job, 'lock-token')).toBeInstanceOf(DelayedError);
+      const [runAt, token] = job.moveToDelayed.mock.calls[i] as unknown as [
+        number,
+        string,
+      ];
+      expect(token).toBe('lock-token');
+      waits.push(runAt - before);
+    }
+
+    expect(job.data).toEqual({
+      deliveryId: 'd1',
+      attemptNumber: 3,
+      decryptFailures: 3,
+    });
+    // Between half of and all of 5 s, 10 s, 20 s.
+    expect(waits[0]).toBeGreaterThanOrEqual(2_500);
+    expect(waits[1]).toBeGreaterThanOrEqual(5_000);
+    expect(waits[2]).toBeGreaterThanOrEqual(10_000);
+    expect(waits[2]).toBeLessThan(20_500);
+  });
+
+  it('logs ids only', async () => {
+    await process(fakeJob({ deliveryId: 'd1', attemptNumber: 1 }));
+
+    expect(logError).toHaveBeenCalledTimes(1);
+    const [context, message] = logError.mock.calls[0];
+    expect(context).toEqual({
+      deliveryId: 'd1',
+      attempt: 1,
+      endpointId: 'ep_1',
+      applicationId: 'app_1',
+      decryptFailures: 1,
+      retryInMs: expect.any(Number),
+    });
+    expect(String(message)).toContain('cannot be decrypted');
+    expect(String(message)).toContain('SECRETS_ENCRYPTION_KEY');
   });
 });

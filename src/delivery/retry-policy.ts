@@ -82,6 +82,10 @@ export const RECORD_RETRY_MAX_MS = 600_000;
  * writes) would otherwise cost the receiver a duplicate every few seconds until
  * it ends.
  *
+ * A job whose endpoint secret can't be decrypted waits by the same rule
+ * (`failures` then counts those tries): it too is a fault of ours that a person
+ * has to fix.
+ *
  * Between half the ceiling and all of it, not the full jitter of the retry
  * schedule (ADR 0004): a pause near zero would send again at once, which is
  * what this exists to prevent. The randomness still spreads out the jobs that
