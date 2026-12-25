@@ -176,7 +176,7 @@ curl -s -X POST localhost:3000/v1/events/<eventId>/endpoints/<endpointId>/replay
 |---|---|
 | Applications (admin key) | `POST/GET /v1/applications`, `GET/PATCH/DELETE /v1/applications/:id`, `POST …/:id/rotate-key` |
 | Endpoints | `POST/GET /v1/endpoints`, `GET/PATCH/DELETE /v1/endpoints/:id`, `GET …/:id/secret`, `POST …/:id/secret/rotate`, `GET …/:id/deliveries`, `POST …/:id/test`, `POST …/:id/replay` |
-| Events | `POST/GET /v1/events`, `GET /v1/events/:id`, `GET …/:id/attempts`, `POST …/:id/replay`, `POST …/:id/endpoints/:endpointId/replay` |
+| Events | `POST/GET /v1/events`, `GET /v1/events/:id`, `GET …/:id/attempts`, `POST …/:id/replay`, `POST …/:id/endpoints/:endpointId/replay`, `POST …/:id/endpoints/:endpointId/retry` |
 | Health | `GET /health` (liveness), `GET /health/ready` (503 if Postgres is down; Redis down = 200 `degraded`) |
 
 **Lists** are cursor-paginated, newest first: `?limit=50&cursor=<nextCursor>`
@@ -294,6 +294,15 @@ deliveries that were told the same thing don't come back in the same instant.
 The schedule still decides how many attempts there are, and a value we can't
 read is ignored. It holds back that one delivery, not the endpoint (see Known
 limitations).
+
+**Retry now.** A failed delivery can wait hours for its next attempt. Once you
+have fixed the receiver,
+`POST /v1/events/:id/endpoints/:endpointId/retry` brings that attempt forward and
+answers `202` with the delivery. It adds no attempt and the rest of the schedule
+stays, and it also overrides a wait the receiver asked for. The endpoint's rate
+and concurrency limits still apply. A delivery that has finished, or is already
+due (being sent, or waiting for a slot), answers `409`, and so does a disabled
+endpoint. A `503` means the queue didn't confirm it: try again.
 
 After the last attempt the delivery is `FAILED` (dead-letter). An endpoint with
 **5 dead-lettered deliveries in a row** (`ENDPOINT_DISABLE_THRESHOLD`) is disabled,
