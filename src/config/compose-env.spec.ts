@@ -8,6 +8,9 @@ import { EnvironmentVariables } from './env.validation.js';
  * environment of the api and worker containers) from drifting apart. Before
  * this test, WORKER_CONCURRENCY and DELIVERY_TIMEOUT_MS were documented in
  * `.env.example` but never reached the containers (#63).
+ *
+ * Also guards what docker-compose.demo.yml promises: a project of its own,
+ * reachable from this machine only.
  */
 
 /** `.env.example` keys that are deliberately NOT in `app-env`, and why. */
@@ -101,6 +104,7 @@ describe('docker-compose.yml app-env vs .env.example', () => {
 });
 
 const COMPOSE = '../../docker-compose.yml';
+const DEMO = '../../docker-compose.demo.yml';
 
 /** The lines of one service (everything indented under its name). */
 function serviceLines(name: string, file = COMPOSE): string[] {
@@ -225,9 +229,69 @@ describe('docker-compose.yml health checks vs the Dockerfile', () => {
     [COMPOSE, 'api', '../../Dockerfile'],
     [COMPOSE, 'worker', '../../Dockerfile'],
     [COMPOSE, 'dashboard', DASHBOARD],
+    [DEMO, 'api', '../../Dockerfile'],
+    [DEMO, 'worker', '../../Dockerfile'],
+    [DEMO, 'dashboard', DASHBOARD],
+    [DEMO, 'demo', '../../Dockerfile'],
   ])('%s states the same check for %s', (compose, service, dockerfile) => {
     expect(composeHealthcheck(service, compose)).toEqual(
       dockerfileHealthcheck(service, dockerfile),
     );
+  });
+});
+
+describe('docker-compose.demo.yml', () => {
+  const text = read(DEMO);
+  /** The names at two spaces of indent, between `services:` and `volumes:`. */
+  const services = [
+    ...text.split(/^volumes:$/m)[0].matchAll(/^ {2}([a-z]+):$/gm),
+  ].map((match) => match[1]);
+
+  it('is a project of its own, so it shares no data with the others', () => {
+    expect(text).toMatch(/^name: hookrelay-demo$/m);
+    expect(services).toEqual([
+      'postgres',
+      'redis',
+      'migrate',
+      'api',
+      'worker',
+      'dashboard',
+      'demo',
+    ]);
+  });
+
+  it('publishes only the API and the dashboard, to this machine only', () => {
+    const published = services.flatMap((name) =>
+      publishedPorts(name, DEMO).map((port) => `${name} ${port}`),
+    );
+
+    expect(published).toEqual([
+      'api 127.0.0.1:${DEMO_API_PORT:-3000}:3000',
+      'dashboard 127.0.0.1:${DEMO_DASHBOARD_PORT:-3001}:3001',
+    ]);
+  });
+
+  // Without a name of its own, a build could take the tag of an image that
+  // someone built for something else.
+  it('names every image it builds after the project', () => {
+    const built = services.filter((name) =>
+      serviceLines(name, DEMO).some((line) => line.startsWith('    build:')),
+    );
+
+    expect(built).toEqual(['migrate', 'api', 'worker', 'dashboard', 'demo']);
+    for (const name of built) {
+      expect(serviceLines(name, DEMO)).toContain(
+        `    image: hookrelay-demo-${name}`,
+      );
+    }
+  });
+
+  it("takes nothing from a developer's .env but the two ports", () => {
+    const taken = new Set(text.match(/\$\{[^}]*\}/g));
+
+    expect([...taken].sort()).toEqual([
+      '${DEMO_API_PORT:-3000}',
+      '${DEMO_DASHBOARD_PORT:-3001}',
+    ]);
   });
 });

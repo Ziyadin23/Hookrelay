@@ -2,6 +2,7 @@
 #   docker build --target api     -t hookrelay-api .
 #   docker build --target worker  -t hookrelay-worker .
 #   docker build --target migrate -t hookrelay-migrate .   (runs prisma migrate deploy)
+# and `demo`, for docker-compose.demo.yml. The dashboard has its own, in dashboard/.
 
 FROM node:22-alpine AS base
 WORKDIR /app
@@ -25,6 +26,19 @@ COPY package.json package-lock.json ./
 # typescript and ~200 MB of tooling the running app never loads).
 RUN npm ci --omit=dev --omit=optional --omit=peer --ignore-scripts \
   && npm cache clean --force
+
+# The demo's stand-in for your application and its receivers
+# (docker-compose.demo.yml): one script without dependencies, which Node runs as
+# it is. package.json says it is an ES module.
+FROM base AS demo
+COPY package.json scripts/demo.ts ./
+# The demo writes the API key here, on a volume the dashboard reads it from. A
+# new volume takes this directory's owner.
+RUN mkdir /shared && chown node:node /shared
+USER node
+HEALTHCHECK --interval=5s --timeout=3s --start-period=30s \
+  CMD wget -qO- http://127.0.0.1:4000/health || exit 1
+CMD ["node", "demo.ts"]
 
 FROM base AS runtime
 ENV NODE_ENV=production
