@@ -1,4 +1,5 @@
 import {
+  isISO8601,
   ValidateBy,
   ValidateIf,
   ValidationArguments,
@@ -59,6 +60,34 @@ export function IsStorableText(options?: ValidationOptions): PropertyDecorator {
         validate: (value: unknown) => problemWith(value) === undefined,
         defaultMessage: (args?: ValidationArguments) =>
           `${args?.property ?? 'value'} contains ${problemWith(args?.value)}, which cannot be stored`,
+      },
+    },
+    options,
+  );
+}
+
+/** `2026-12-24T10:00:00Z`, or with an offset like `+05:00`; seconds are optional. */
+const ZONED_DATE_TIME =
+  /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/;
+
+/**
+ * For a point in time sent as a string. The zone is required: without one,
+ * `2026-12-24T10:00` would silently mean the server's local time.
+ */
+export function IsZonedDateTime(
+  options?: ValidationOptions,
+): PropertyDecorator {
+  return ValidateBy(
+    {
+      name: 'isZonedDateTime',
+      validator: {
+        validate: (value: unknown) =>
+          typeof value === 'string' &&
+          ZONED_DATE_TIME.test(value) &&
+          // The pattern checks the shape, this the calendar (no 30 February).
+          isISO8601(value, { strict: true }),
+        defaultMessage: (args?: ValidationArguments) =>
+          `${args?.property ?? 'value'} must be an ISO 8601 date and time with a zone, such as 2026-12-24T10:00:00Z or 2026-12-24T15:00:00+05:00`,
       },
     },
     options,
