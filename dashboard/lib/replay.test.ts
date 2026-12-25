@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   failedReplaySummary,
   isReplayedFailure,
+  isWaitingForRetry,
   latestByEndpoint,
   replayEligibility,
   replayErrorMessage,
@@ -166,6 +167,15 @@ describe('replayErrorMessage', () => {
     );
   });
 
+  it('passes it on too when the API says to try again (429, 503)', () => {
+    for (const [status, message] of [
+      [429, 'Rate limit exceeded: too many events. Retry in 3s.'],
+      [503, 'The queue did not confirm the retry; try again in a moment'],
+    ] as const) {
+      assert.equal(replayErrorMessage(status, message), message);
+    }
+  });
+
   it('gives the status for anything else, and the API’s message', () => {
     assert.equal(
       replayErrorMessage(500, 'Internal server error'),
@@ -199,5 +209,39 @@ describe('replayFailedMessage', () => {
       'Nothing replayed: 2 endpoints skipped: disabled.',
     );
     assert.equal(replayFailedMessage(0, 0), 'Nothing to replay.');
+  });
+});
+
+// The API's rule for POST …/retry: only the latest delivery of the endpoint,
+// still PENDING, with its next attempt ahead of it.
+describe('isWaitingForRetry', () => {
+  const now = Date.parse('2026-12-26T12:00:00.000Z');
+  const waiting = {
+    status: 'PENDING' as DeliveryStatus,
+    isLatest: true,
+    nextAttemptAt: '2026-12-26T12:05:00.000Z',
+  };
+
+  it('is true while a retry is waiting', () => {
+    assert.equal(isWaitingForRetry(waiting, now), true);
+  });
+
+  it('is false once the attempt is due, or when none is planned', () => {
+    for (const nextAttemptAt of ['2026-12-26T12:00:00.000Z', null]) {
+      assert.equal(
+        isWaitingForRetry({ ...waiting, nextAttemptAt }, now),
+        false,
+      );
+    }
+  });
+
+  it('is false for a finished delivery and for an older one', () => {
+    for (const status of ['FAILED', 'SUCCEEDED'] as DeliveryStatus[]) {
+      assert.equal(isWaitingForRetry({ ...waiting, status }, now), false);
+    }
+    assert.equal(
+      isWaitingForRetry({ ...waiting, isLatest: false }, now),
+      false,
+    );
   });
 });
