@@ -176,7 +176,15 @@ describe('Ingestion rate limit (POST /v1/events)', () => {
       const { responses } = body.paths['/v1/events'].post;
       // Adding a response decorator drops Swagger's default, so the success
       // responses must still be there.
-      expect(Object.keys(responses).sort()).toEqual(['200', '202', '429']);
+      expect(Object.keys(responses).sort()).toEqual([
+        '200',
+        '202',
+        '400',
+        '401',
+        '413',
+        '422',
+        '429',
+      ]);
       const tooMany = responses['429'];
       expect(tooMany.description).toMatch(/rate limit/i);
       expect(tooMany.headers['Retry-After'].schema.type).toBe('integer');

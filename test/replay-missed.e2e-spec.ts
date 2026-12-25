@@ -544,6 +544,12 @@ describe('Replaying everything an endpoint missed', () => {
     const { body } = await api.http().get('/docs-json').expect(200);
 
     const { responses } = body.paths['/v1/endpoints/{id}/replay'].post;
-    expect(Object.keys(responses).sort()).toEqual(['202', '400', '404', '409']);
+    expect(Object.keys(responses).sort()).toEqual([
+      '202',
+      '400',
+      '401',
+      '404',
+      '409',
+    ]);
   });
 });

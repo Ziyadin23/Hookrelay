@@ -6,6 +6,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { ApiTooManyRequestsResponse } from '@nestjs/swagger';
+import { ErrorResponse } from '../common/error.response.js';
 import type { Response } from 'express';
 import type { AuthenticatedRequest } from '../auth/authenticated-request.js';
 import { IngestRateLimiter } from './ingest-rate-limiter.js';
@@ -18,6 +19,7 @@ export function retryAfterSeconds(ms: number): number {
 /** The guard's 429 in the OpenAPI document, for every route that uses it. */
 export const ApiIngestRateLimitResponse = () =>
   ApiTooManyRequestsResponse({
+    type: ErrorResponse,
     description:
       'Rate limit exceeded: this application sent more than INGEST_RATE_LIMIT_PER_SECOND events in a second',
     headers: {

@@ -545,6 +545,7 @@ describe('Retrying a waiting delivery now', () => {
     const path = '/v1/events/{id}/endpoints/{endpointId}/retry';
     expect(Object.keys(body.paths[path].post.responses).sort()).toEqual([
       '202',
+      '401',
       '404',
       '409',
       '503',
