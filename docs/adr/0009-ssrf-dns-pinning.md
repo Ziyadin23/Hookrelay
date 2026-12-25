@@ -24,6 +24,9 @@ addresses that were checked.
   itself, asks for **all** the addresses, refuses the connection if **any** of
   them is private, and otherwise hands the socket exactly those addresses. There
   is no second lookup for a DNS server to answer differently.
+- The names are resolved with c-ares, not with `dns.lookup`, so that a name
+  server that never answers can't stall other lookups: see
+  [ADR 0012](0012-resolve-host-names-with-c-ares.md).
 - An IP-literal URL never reaches a lookup, so `UrlPolicy.assertIpLiteralAllowed`
   judges it, without DNS, just before sending.
 - The check when an endpoint is saved stays, as an early, friendly 400. It is

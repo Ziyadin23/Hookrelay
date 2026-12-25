@@ -125,7 +125,9 @@ Two settings in `.env.example` need care:
 - **`ALLOW_PRIVATE_URLS=true`** lets endpoints point at `localhost` while you
   develop. It also switches the SSRF guard off. Set it to `false` in production:
   when `NODE_ENV=production` and it is `true`, the API and the worker log a
-  warning at startup.
+  warning at startup. With it on, host names are looked up by the system
+  resolver, so an endpoint whose name server never answers can delay other
+  deliveries ([ADR 0012](docs/adr/0012-resolve-host-names-with-c-ares.md)).
 
 ## Using the API
 
@@ -232,6 +234,15 @@ address" without the address itself, in the 400 and in the stored attempt
 answers it, so the address would leak the operator's internal names. It is in
 the server log (`blockedAddress`).
 
+**How host names are resolved.** With the guard on, Hookrelay asks the name
+servers of `/etc/resolv.conf` itself (c-ares), about the name as written: it
+doesn't read `/etc/hosts`, mDNS or the search list. A lookup gives up after 5 s,
+and a failed one is retried like any network error, with its reason in the
+attempt (`ETIMEOUT: Could not resolve host "..."`). The usual `dns.lookup` isn't
+used: it runs on Node's thread pool, two lookups at a time, so two names whose
+server never answers would hold up every other one
+([ADR 0012](docs/adr/0012-resolve-host-names-with-c-ares.md)).
+
 **Endpoint limit.** An application may have `MAX_ENDPOINTS_PER_APPLICATION`
 endpoints (default 1,000), because every event is fanned out to all of them in
 one transaction: at 1,000 an event takes about 0.4 s, and at 25,000 it fails.
@@ -288,7 +299,9 @@ at the default), without using up an attempt. Without this, a receiver that
 never answers fills every worker slot, and other applications' deliveries wait
 behind it. In a test with 5 worker slots, a 2s timeout and 12 events for a hung
 receiver, an event for a healthy one took 3,955 ms before and about 40 ms after
-([ADR 0008](docs/adr/0008-endpoint-concurrency-leases.md)).
+([ADR 0008](docs/adr/0008-endpoint-concurrency-leases.md)). A name server that
+never answers can't either, with the SSRF guard on: looking a name up takes no
+thread ([ADR 0012](docs/adr/0012-resolve-host-names-with-c-ares.md)).
 
 Events, with their deliveries and attempts, are deleted after
 `EVENT_RETENTION_DAYS` (default 30) by an hourly job; events with a delivery
@@ -416,7 +429,8 @@ Short ADRs in [`docs/adr/`](docs/adr/):
 [cursor pagination](docs/adr/0007-cursor-pagination.md) ·
 [per-endpoint concurrency leases](docs/adr/0008-endpoint-concurrency-leases.md) ·
 [connecting to the checked address (DNS pinning)](docs/adr/0009-ssrf-dns-pinning.md) ·
-[the ingestion limit fails open](docs/adr/0010-ingest-rate-limit-fail-open.md).
+[the ingestion limit fails open](docs/adr/0010-ingest-rate-limit-fail-open.md) ·
+[resolving host names without threads](docs/adr/0012-resolve-host-names-with-c-ares.md).
 The full plan and every deviation from it: [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Known limitations

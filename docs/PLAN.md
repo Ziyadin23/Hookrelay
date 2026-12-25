@@ -779,6 +779,11 @@ Changes made during Phase 7:
     ordinary delivery. The new column `events.is_test` marks it, and every event
     the API returns has `isTest`. A column and not a reserved type name, because
     anyone may send an event of any type. It counts against the ingestion limit.
+41. **Customers' host names are resolved with c-ares** (#125,
+    [ADR 0012](adr/0012-resolve-host-names-with-c-ares.md)), not with
+    `dns.lookup`. That runs on libuv's thread pool, 2 lookups at a time, so two
+    names whose server never answered stalled every other delivery. A lookup
+    gives up after 5 s. `ALLOW_PRIVATE_URLS=true` keeps the system resolver.
 
 ## 9. Known limitations (to go in the README)
 
