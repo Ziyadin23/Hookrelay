@@ -5,10 +5,11 @@ import { EnvironmentVariables } from '../config/env.validation.js';
 import { REDIS } from '../redis/redis.module.js';
 
 /**
- * Token bucket for POST /v1/events, one per application, run inside Redis as
- * one Lua script. It refills like the delivery bucket (see token-bucket.ts): it
- * holds up to `rate` tokens (one second's worth, so bursts are capped) and
- * refills continuously at `rate` tokens per second, by Redis's own clock.
+ * Token bucket for the routes that create an event (POST /v1/events and the
+ * test event), one per application, run inside Redis as one Lua script. It
+ * refills like the delivery bucket (see token-bucket.ts): it holds up to `rate`
+ * tokens (one second's worth, so bursts are capped) and refills continuously at
+ * `rate` tokens per second, by Redis's own clock.
  *
  * What differs is that this bucket never goes into debt. A delivery job can
  * wait for a reserved slot, so the delivery bucket hands them out in line. An

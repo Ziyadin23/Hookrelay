@@ -104,6 +104,7 @@ describe('Deleting an endpoint while a request is using it', () => {
         id: expect.any(String),
         eventType: 'order.paid',
         payload: { orderId: 42 },
+        isTest: false,
         createdAt: expect.any(String),
       });
       // The rolled-back first attempt left nothing behind.
@@ -194,6 +195,28 @@ describe('Deleting an endpoint while a request is using it', () => {
         ]);
         expect(await ctx.prisma.delivery.count()).toBe(1);
       });
+    });
+  });
+
+  describe('POST /v1/endpoints/:id/test', () => {
+    it('answers 404, like for an endpoint that never existed, and stores nothing', async () => {
+      const doomed = await createEndpoint();
+      const sendTest = (endpointId: string) =>
+        ctx.http().post(`/v1/endpoints/${endpointId}/test`).set(auth);
+      const neverExisted = await sendTest('no-such-endpoint').expect(404);
+
+      const deletion = await holdEndpointDelete(doomed.id);
+      const sending = sendTest(doomed.id).then((res) => res);
+      await waitForBlockedQuery(ctx.prisma); // it has found the endpoint, and waits to insert the delivery
+      deletion.commit();
+      await deletion.done;
+
+      const res = await sending;
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual(neverExisted.body);
+      expect(await ctx.prisma.event.count()).toBe(0);
+      expect(await ctx.prisma.delivery.count()).toBe(0);
+      expect(await queuedDeliveryIds()).toEqual([]);
     });
   });
 

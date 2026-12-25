@@ -79,6 +79,9 @@ model Event {
   payload        Json
   idempotencyKey String?  @map("idempotency_key")
   requestFingerprint String? @map("request_fingerprint")
+  /// Sent by `POST /v1/endpoints/:id/test`. A column and not a reserved event
+  /// type: anyone may send an event with any type name.
+  isTest         Boolean  @default(false) @map("is_test")
   createdAt      DateTime @default(now()) @map("created_at")
 
   application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)

@@ -8,5 +8,8 @@ import { EventsService } from './events.service.js';
   imports: [QueueModule.forRoot('producer')],
   controllers: [EventsController],
   providers: [EventsService, IngestRateLimiter],
+  // For the route that sends a test event, in EndpointsModule. This module must
+  // not import that one back: it reads endpoints through Prisma.
+  exports: [EventsService, IngestRateLimiter],
 })
 export class EventsModule {}

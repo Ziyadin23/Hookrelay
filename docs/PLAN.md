@@ -283,6 +283,7 @@ JSON, and authenticate with `Authorization: Bearer <key>`.
 | GET | `/v1/endpoints/:id/deliveries` | app | `?status=FAILED` = this endpoint's dead-letter view *(addition, Phase 3)*. `hasNewerDelivery` on each row: the event was delivered to this endpoint again later, whatever the filter or page shows *(#74)* |
 | PATCH | `/v1/endpoints/:id` | app | url, description, eventTypes, enabled, rateLimitPerSecond. Re-enabling clears `disabledReason` and resets the failure counter |
 | DELETE | `/v1/endpoints/:id` | app | |
+| POST | `/v1/endpoints/:id/test` | app | A test event, to this endpoint only, whatever types it is subscribed to. `202` with the event and its delivery, `409` if the endpoint is disabled; counts against the ingestion limit *(addition, #126)* |
 | POST | `/v1/events` | app | `Idempotency-Key` header. `202` new, `200` + `Idempotent-Replayed: true` repeat, `429` + `Retry-After` over the application's ingestion limit *(addition, hardening)* |
 | GET | `/v1/events` | app | Paginated, `?eventType=` filter |
 | GET | `/v1/events/:id` | app | Event plus per-endpoint delivery status |
@@ -770,6 +771,14 @@ Changes made during hardening (after Phase 6):
     covering every delivery row. The API adds `hasNewerDelivery` to an endpoint's
     deliveries, with one query per page on the `deliveries.event_id` index, and
     the dashboard tags a failed row with a newer delivery as "replayed".
+
+Changes made during Phase 7:
+
+40. **A test event for one endpoint** (#126): `POST /v1/endpoints/:id/test` stores
+    an event with a single delivery, to that endpoint, and from there it is an
+    ordinary delivery. The new column `events.is_test` marks it, and every event
+    the API returns has `isTest`. A column and not a reserved type name, because
+    anyone may send an event of any type. It counts against the ingestion limit.
 
 ## 9. Known limitations (to go in the README)
 

@@ -157,8 +157,9 @@ export class EnvironmentVariables {
   TELEGRAM_API_URL: string = 'https://api.telegram.org';
 
   /**
-   * The most events per second one application may send to POST /v1/events. It
-   * is also the burst size: an idle application can send that many at once.
+   * The most events per second one application may send (POST /v1/events, and
+   * the route that sends a test event). It is also the burst size: an idle
+   * application can send that many at once.
    * Over it the API answers 429 with a Retry-After header. 0 turns the limit
    * off, so a blank value is rejected instead of being read as 0: a templating
    * slip must not silently switch the protection off.

@@ -17,14 +17,16 @@ import {
   ApiHeader,
   ApiOkResponse,
   ApiTags,
-  ApiTooManyRequestsResponse,
 } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { ApiKeyGuard } from '../auth/api-key.guard.js';
 import type { AuthenticatedApplication } from '../auth/authenticated-request.js';
 import { CurrentApplication } from '../auth/current-application.decorator.js';
 import { ResourceIdPipe } from '../common/resource-id.pipe.js';
-import { IngestRateLimitGuard } from '../rate-limit/ingest-rate-limit.guard.js';
+import {
+  ApiIngestRateLimitResponse,
+  IngestRateLimitGuard,
+} from '../rate-limit/ingest-rate-limit.guard.js';
 import { CreateEventDto, ListEventsQueryDto } from './dto/event.dto.js';
 import { EventBody } from './event-body.js';
 import { EventsService } from './events.service.js';
@@ -69,16 +71,7 @@ export class EventsController {
       },
     },
   })
-  @ApiTooManyRequestsResponse({
-    description:
-      'Rate limit exceeded: this application sent more than INGEST_RATE_LIMIT_PER_SECOND events in a second',
-    headers: {
-      'Retry-After': {
-        description: 'Whole seconds to wait before sending again',
-        schema: { type: 'integer', minimum: 1 },
-      },
-    },
-  })
+  @ApiIngestRateLimitResponse()
   @ApiHeader({
     name: 'Idempotency-Key',
     required: false,

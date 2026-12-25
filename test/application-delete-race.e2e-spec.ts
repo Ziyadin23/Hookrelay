@@ -88,6 +88,38 @@ describe('Deleting an application while it is in use', () => {
     });
   });
 
+  describe('while a test event is being sent', () => {
+    it('answers 401, like for an unknown API key, and leaves nothing behind', async () => {
+      const application = await createApplication(ctx);
+      const auth = appAuth(application.apiKey);
+      const endpoint = (
+        await ctx
+          .http()
+          .post('/v1/endpoints')
+          .set(auth)
+          .send({ url: 'https://example.com/hook' })
+          .expect(201)
+      ).body as { id: string };
+
+      const deletion = await holdTransaction(ctx.prisma, (tx) =>
+        tx.application.delete({ where: { id: application.id } }),
+      );
+      const sending = ctx
+        .http()
+        .post(`/v1/endpoints/${endpoint.id}/test`)
+        .set(auth)
+        .then((res) => res);
+      await waitForBlockedQuery(ctx.prisma); // it has authenticated, and waits to insert the event
+      deletion.commit();
+      await deletion.done;
+
+      expect((await sending).status).toBe(401);
+      expect(await ctx.prisma.event.count()).toBe(0);
+      expect(await ctx.prisma.delivery.count()).toBe(0);
+      expect(await queue.getJobs()).toEqual([]);
+    });
+  });
+
   /**
    * Deleting an application cascades to its endpoints and from each of them to
    * its deliveries. A worker's record() locks a delivery row and then its
