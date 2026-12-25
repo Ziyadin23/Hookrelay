@@ -9,8 +9,13 @@ import type { SendResult } from './http-sender.js';
  * | 2xx                                      | SUCCESS    |                                          |
  * | 408, 429, 5xx                            | RETRYABLE  | receiver is overloaded or broken for now |
  * | timeout, DNS or connection error (no status) | RETRYABLE | network trouble is usually temporary  |
+ * | 410 Gone                                 | PERMANENT  | and an HTTP endpoint is disabled too: it wants no more |
  * | other 4xx, 3xx                           | PERMANENT  | receiver rejected it; same request = same answer |
  * | URL that cannot be sent to (`invalidUrl`) | PERMANENT  | the same URL fails the same way every time |
+ *
+ * A receiver can also say how long to wait before a retry (Retry-After, see
+ * retry-after.ts). That changes when the next attempt is, never whether there
+ * is one.
  */
 export function classify(
   result: Pick<SendResult, 'statusCode' | 'invalidUrl'>,
