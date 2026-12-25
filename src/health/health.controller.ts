@@ -6,10 +6,15 @@ import {
   OnModuleDestroy,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { ApiServiceUnavailableResponse, ApiTags } from '@nestjs/swagger';
 import { Redis } from 'ioredis';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { REDIS } from '../redis/redis.module.js';
+import {
+  LivenessResponse,
+  NotReadyResponse,
+  ReadinessResponse,
+} from './health.response.js';
 
 type CheckStatus = 'up' | 'down';
 
@@ -50,7 +55,7 @@ export class HealthController implements OnModuleDestroy {
   /** Liveness: the process is running. Restart it if this fails. */
   @Get()
   @HttpCode(200)
-  live() {
+  live(): LivenessResponse {
     return { status: 'ok' };
   }
 
@@ -60,13 +65,19 @@ export class HealthController implements OnModuleDestroy {
   }
 
   /**
-   * Readiness: should the load balancer send us traffic? Only Postgres decides
-   * that: the API accepts events without Redis (ADR 0001, the reconciler
-   * enqueues them later). Failing on Redis would pull every instance out at once.
-   * A Redis outage is reported as `degraded` with a 200 instead.
+   * Readiness: should the load balancer send traffic here?
+   *
+   * @remarks Only Postgres decides that: the API accepts events without Redis
+   * (ADR 0001, the reconciler enqueues them later). Failing on Redis would pull
+   * every instance out at once. A Redis outage is reported as `degraded` with a
+   * 200 instead.
    */
   @Get('ready')
-  async ready() {
+  @ApiServiceUnavailableResponse({
+    description: 'The database is unreachable, or the process is shutting down',
+    type: NotReadyResponse,
+  })
+  async ready(): Promise<ReadinessResponse> {
     if (this.shuttingDown) {
       throw new ServiceUnavailableException({ status: 'shutting_down' });
     }

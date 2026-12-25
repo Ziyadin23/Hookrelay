@@ -247,7 +247,13 @@ describe('Sending a test event to one endpoint', () => {
     const { body } = await api.http().get('/docs-json').expect(200);
 
     const { responses } = body.paths['/v1/endpoints/{id}/test'].post;
-    expect(Object.keys(responses).sort()).toEqual(['202', '404', '409', '429']);
+    expect(Object.keys(responses).sort()).toEqual([
+      '202',
+      '401',
+      '404',
+      '409',
+      '429',
+    ]);
     expect(responses['429'].headers['Retry-After'].schema.type).toBe('integer');
   });
 });

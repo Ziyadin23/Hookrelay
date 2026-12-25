@@ -92,6 +92,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: docs/openapi.json is current
+        run: npm run openapi:check
+
   # The one result for the two jobs above. Branch protection on main requires a
   # check with exactly this name, and open branches still report it from the old
   # workflow, so the name has to stay. GitHub counts a skipped required check as

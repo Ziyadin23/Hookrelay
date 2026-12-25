@@ -161,8 +161,10 @@ Three settings in `.env.example` need care:
 
 ## Using the API
 
-All routes are under `/v1` and take `Authorization: Bearer <key>`. Full reference:
-**http://localhost:3000/docs** (OpenAPI).
+All routes are under `/v1` and take `Authorization: Bearer <key>`. Full reference,
+with what every route answers: **http://localhost:3000/docs** (OpenAPI). The same
+document is in [docs/openapi.json](docs/openapi.json), to read without running
+anything or to generate a client from.
 
 ```bash
 # 1. Create an application (admin key). Save the apiKey: it's shown only once.
@@ -683,7 +685,8 @@ The full plan and every deviation from it: [`docs/PLAN.md`](docs/PLAN.md).
 | `npm test` | Unit + integration tests (run `docker compose up -d` first) against real Postgres and Redis |
 | `npm run lint` · `npm run typecheck` · `npm run build` | oxlint (type-aware) · `tsc` · Nest build |
 | `npm run format` · `npm run format:check` | Prettier: rewrite · only check, on the files CI checks |
-| `npm run check` | What CI's `Lint, typecheck, build, test` check covers: format check, lint, typecheck, build, tests (needs `docker compose up -d`) |
+| `npm run check` | What CI's `Lint, typecheck, build, test` check covers: format check, lint, typecheck, build, `openapi:check`, tests (needs `docker compose up -d`) |
+| `npm run openapi` | Rewrite `docs/openapi.json` after changing a route, a request or a response; CI fails while it is out of date |
 | `npm run check:dashboard` | What CI's dashboard job runs (after `npm ci` in `dashboard/`) |
 | `npm run db:migrate -- --name <change>` | New migration after editing `prisma/schema.prisma` |
 | `docker build --target api\|worker\|migrate .` | Production images (non-root, ~330 MB) |

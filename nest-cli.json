@@ -8,6 +8,7 @@
       {
         "name": "@nestjs/swagger",
         "options": {
+          "dtoFileNameSuffix": [".dto.ts", ".response.ts"],
           "introspectComments": true,
           "classValidatorShim": true
         }

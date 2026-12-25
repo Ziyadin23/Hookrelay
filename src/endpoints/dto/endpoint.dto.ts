@@ -59,7 +59,11 @@ export class CreateEndpointDto {
   @IsEnum(EndpointType)
   type?: EndpointType;
 
-  /** Required for HTTP endpoints. */
+  /**
+   * Required for HTTP endpoints.
+   *
+   * @example https://example.com/webhooks
+   */
   @ValidateIf((dto: CreateEndpointDto) => !isTelegram(dto))
   @IsUrl(URL_OPTIONS)
   @MaxLength(2048)
