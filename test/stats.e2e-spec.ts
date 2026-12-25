@@ -595,11 +595,12 @@ describe('Statistics: GET /v1/stats', () => {
         const res = await limited.http().get('/v1/stats').set(auth).expect(503);
         expect(res.body.message).toContain('ask for fewer hours');
 
-        // Not just abandoned by the API: nothing is left waiting in the database.
+        // Not just abandoned by the API: none of its statements is left waiting
+        // in the database. (Prisma's own queries write "public"."deliveries".)
         const [{ waiting }] = await ctx.prisma.$queryRaw<{ waiting: number }[]>`
           SELECT count(*)::int AS waiting FROM pg_stat_activity
           WHERE datname = current_database() AND wait_event_type = 'Lock'
-            AND query LIKE '%date_bin%'`;
+            AND query LIKE '%FROM deliveries d%'`;
         expect(waiting).toBe(0);
         lock.commit();
         await lock.done;

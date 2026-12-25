@@ -61,7 +61,6 @@ export class StatsService {
    */
   async overview(applicationId: string, hours: number, now = new Date()) {
     const window = statsWindow(now, hours);
-    const own = ownDeliveries(applicationId, window);
     try {
       return await this.prisma.$transaction(
         async (tx) => {
@@ -71,6 +70,21 @@ export class StatsService {
           // the query running.
           await tx.$executeRaw`
             SELECT set_config('statement_timeout', ${String(this.statementTimeoutMs)}, true)`;
+          const failing = await this.failingEndpoints(
+            tx,
+            applicationId,
+            window,
+          );
+          const disabled = await this.disabledEndpoints(tx, applicationId);
+
+          // For the rest of the transaction: the two statements that read every
+          // delivery of the window. Postgres can't tell how many that is (it
+          // expected 24,000 where there were a million), so for "not a test
+          // send" it may compare each delivery with each test event, one by
+          // one. With 200,000 test events that doesn't finish in 20 s; told
+          // not to loop, it hashes the test events and takes about 1 s.
+          await tx.$executeRaw`SELECT set_config('enable_nestloop', 'off', true)`;
+          const own = ownDeliveries(applicationId, window);
           const buckets = fillBuckets(
             window,
             await this.countByBucket(tx, own, window),
@@ -83,8 +97,8 @@ export class StatsService {
             latencyMs: await this.latency(tx, own),
             bucketMinutes: window.bucketMinutes,
             buckets,
-            ...(await this.failingEndpoints(tx, applicationId, window)),
-            ...(await this.disabledEndpoints(tx, applicationId)),
+            ...failing,
+            ...disabled,
           };
         },
         // Only a backstop: it must not fire before Postgres's own limit on
@@ -136,16 +150,19 @@ export class StatsService {
   /**
    * The endpoints with dead letters nobody has dealt with, worst first: a FAILED
    * delivery counts unless a later delivery of the same event to the same
-   * endpoint exists (what `hasNewerDelivery` means), e.g. a replay.
+   * endpoint exists (what `hasNewerDelivery` means), e.g. a replay. Failed
+   * test sends don't count.
    */
   private async failingEndpoints(
     tx: Prisma.TransactionClient,
     applicationId: string,
     window: StatsWindow,
   ) {
-    // Joined, unlike ownDeliveries(): the endpoints' columns are needed, and
-    // with the join Postgres can use parallel workers here (twice as fast with
-    // 1,000 endpoints).
+    // Joined to the endpoints, unlike ownDeliveries(): their columns are
+    // needed, and with the join Postgres can use parallel workers here (twice
+    // as fast with 1,000 endpoints). Test sends are skipped by joining the
+    // event: dead letters are a small part of the deliveries, and an event
+    // looked up by its primary key has no bad case.
     //
     // `|| ''` in the check for a newer delivery is on purpose: it rules out the
     // endpoint's index there. Given the choice, Postgres has picked it and read
@@ -163,8 +180,9 @@ export class StatsService {
              count(*) OVER ()::int AS total
       FROM deliveries d
       JOIN endpoints e ON e.id = d.endpoint_id
+      JOIN events ev ON ev.id = d.event_id AND NOT ev.is_test
       WHERE e.application_id = ${applicationId}
-        AND ${countedDeliveries(applicationId, window)}
+        AND ${createdIn(window)}
         AND d.status = 'FAILED'
         AND NOT EXISTS (
           SELECT 1 FROM deliveries newer
@@ -197,38 +215,34 @@ export class StatsService {
   }
 }
 
-/**
- * The conditions on `deliveries d` that every number shares: created in the
- * window, and not a test send. Whose deliveries is each query's own condition.
- *
- * A test send is really delivered, but pressing "Send test event" must not make
- * the overview say that something is wrong. Test events are found by their type
- * first, which the index on (application_id, event_type) makes cheap; `is_test`
- * then decides, because anyone may send an event of that type.
- */
-function countedDeliveries(
-  applicationId: string,
-  { from, to }: StatsWindow,
-): Prisma.Sql {
-  return Prisma.sql`
-    d.created_at BETWEEN ${from}::timestamp AND ${to}::timestamp
-    AND d.event_id NOT IN (
-      SELECT id FROM events
-      WHERE application_id = ${applicationId}
-        AND event_type = ${TEST_EVENT_TYPE} AND is_test)`;
+/** `d` was created in the window. */
+function createdIn({ from, to }: StatsWindow): Prisma.Sql {
+  return Prisma.sql`d.created_at BETWEEN ${from}::timestamp AND ${to}::timestamp`;
 }
 
 /**
- * FROM and WHERE for the queries that need nothing of the endpoints themselves.
- * Deliveries have no application_id, so they are found through the
+ * FROM and WHERE for the two statements that need nothing of the endpoints
+ * themselves. Deliveries have no application_id, so they are found through the
  * application's endpoints, as one array and not a join: an event's deliveries
  * lie next to each other in the table, and the join reads those pages again for
  * every endpoint (2 to 3 times slower with a million deliveries).
+ *
+ * Without test sends. They are really delivered, but pressing "Send test event"
+ * must not make the overview say that something is wrong. Test events are found
+ * by their type first, which the index on (application_id, event_type) makes
+ * cheap; `is_test` then decides, because anyone may send an event of that type.
+ * NOT EXISTS and not NOT IN: Postgres compares every delivery with a NOT IN
+ * list one by one as soon as it expects the list not to fit in work_mem.
  */
 function ownDeliveries(applicationId: string, window: StatsWindow): Prisma.Sql {
   return Prisma.sql`
     FROM deliveries d
     WHERE d.endpoint_id = ANY(ARRAY(
         SELECT id FROM endpoints WHERE application_id = ${applicationId}))
-      AND ${countedDeliveries(applicationId, window)}`;
+      AND ${createdIn(window)}
+      AND NOT EXISTS (
+        SELECT 1 FROM events t
+        WHERE t.id = d.event_id
+          AND t.application_id = ${applicationId}
+          AND t.event_type = ${TEST_EVENT_TYPE} AND t.is_test)`;
 }
