@@ -61,7 +61,7 @@ export class StatsService {
    */
   async overview(applicationId: string, hours: number, now = new Date()) {
     const window = statsWindow(now, hours);
-    const scope = deliveriesOf(applicationId, window);
+    const own = ownDeliveries(applicationId, window);
     try {
       return await this.prisma.$transaction(
         async (tx) => {
@@ -73,17 +73,17 @@ export class StatsService {
             SELECT set_config('statement_timeout', ${String(this.statementTimeoutMs)}, true)`;
           const buckets = fillBuckets(
             window,
-            await this.countByBucket(tx, scope, window),
+            await this.countByBucket(tx, own, window),
           );
           return {
             from: window.from,
             to: window.to,
             // The sum of the buckets, so the two can't disagree.
             totals: sumCounts(buckets),
-            latencyMs: await this.latency(tx, scope),
+            latencyMs: await this.latency(tx, own),
             bucketMinutes: window.bucketMinutes,
             buckets,
-            ...(await this.failingEndpoints(tx, scope)),
+            ...(await this.failingEndpoints(tx, applicationId, window)),
             ...(await this.disabledEndpoints(tx, applicationId)),
           };
         },
@@ -103,7 +103,7 @@ export class StatsService {
 
   private countByBucket(
     tx: Prisma.TransactionClient,
-    scope: Prisma.Sql,
+    own: Prisma.Sql,
     { from, bucketMinutes }: StatsWindow,
   ): Promise<Bucket[]> {
     // date_bin (Postgres 14+) rounds each time down to a multiple of the bucket
@@ -114,12 +114,12 @@ export class StatsService {
              count(*) FILTER (WHERE d.status = 'SUCCEEDED')::int AS succeeded,
              count(*) FILTER (WHERE d.status = 'FAILED')::int AS failed,
              count(*) FILTER (WHERE d.status = 'PENDING')::int AS pending
-      ${scope}
+      ${own}
       GROUP BY start`;
   }
 
   /** p50 and p95 of the time from creation to success, retries included. */
-  private async latency(tx: Prisma.TransactionClient, scope: Prisma.Sql) {
+  private async latency(tx: Prisma.TransactionClient, own: Prisma.Sql) {
     // percentile_disc: the smallest time that at least that share of the
     // deliveries took no longer than (a time that was really measured).
     const [row] = await tx.$queryRaw<
@@ -127,7 +127,7 @@ export class StatsService {
     >`
       SELECT extract(epoch FROM percentile_disc(0.5) WITHIN GROUP (ORDER BY d.completed_at - d.created_at))::float8 * 1000 AS p50,
              extract(epoch FROM percentile_disc(0.95) WITHIN GROUP (ORDER BY d.completed_at - d.created_at))::float8 * 1000 AS p95
-      ${scope} AND d.status = 'SUCCEEDED'`;
+      ${own} AND d.status = 'SUCCEEDED'`;
     // Both are null when nothing succeeded.
     if (row.p50 === null || row.p95 === null) return null;
     return { p50: Math.round(row.p50), p95: Math.round(row.p95) };
@@ -140,8 +140,19 @@ export class StatsService {
    */
   private async failingEndpoints(
     tx: Prisma.TransactionClient,
-    scope: Prisma.Sql,
+    applicationId: string,
+    window: StatsWindow,
   ) {
+    // Joined, unlike ownDeliveries(): the endpoints' columns are needed, and
+    // with the join Postgres can use parallel workers here (twice as fast with
+    // 1,000 endpoints).
+    //
+    // `|| ''` in the check for a newer delivery is on purpose: it rules out the
+    // endpoint's index there. Given the choice, Postgres has picked it and read
+    // everything the endpoint has, once per dead letter (28 s instead of 0.1 s
+    // in a measurement). Found by its event, a delivery has few neighbours: one
+    // per endpoint the event went to, plus replays.
+    //
     // array_agg(... ORDER BY ...)[1] is the error of the latest failure.
     // count(*) OVER () counts the groups before LIMIT cuts them off.
     const rows = await tx.$queryRaw<(FailingEndpoint & { total: number })[]>`
@@ -150,11 +161,15 @@ export class StatsService {
              max(d.completed_at) AS "lastFailedAt",
              (array_agg(d.last_error ORDER BY d.completed_at DESC, d.id DESC))[1] AS "lastError",
              count(*) OVER ()::int AS total
-      ${scope}
+      FROM deliveries d
+      JOIN endpoints e ON e.id = d.endpoint_id
+      WHERE e.application_id = ${applicationId}
+        AND ${countedDeliveries(applicationId, window)}
         AND d.status = 'FAILED'
         AND NOT EXISTS (
           SELECT 1 FROM deliveries newer
-          WHERE newer.event_id = d.event_id AND newer.endpoint_id = d.endpoint_id
+          WHERE newer.event_id = d.event_id
+            AND newer.endpoint_id || '' = d.endpoint_id
             AND (newer.created_at, newer.id) > (d.created_at, d.id))
       GROUP BY e.id
       ORDER BY "deadLetters" DESC, "lastFailedAt" DESC, e.id
@@ -183,26 +198,37 @@ export class StatsService {
 }
 
 /**
- * FROM and WHERE of the deliveries the statistics are about: this application's
- * (deliveries have no application_id, so through its endpoints), created in the
- * window, without test sends.
+ * The conditions on `deliveries d` that every number shares: created in the
+ * window, and not a test send. Whose deliveries is each query's own condition.
  *
  * A test send is really delivered, but pressing "Send test event" must not make
  * the overview say that something is wrong. Test events are found by their type
  * first, which the index on (application_id, event_type) makes cheap; `is_test`
  * then decides, because anyone may send an event of that type.
  */
-function deliveriesOf(
+function countedDeliveries(
   applicationId: string,
   { from, to }: StatsWindow,
 ): Prisma.Sql {
   return Prisma.sql`
+    d.created_at BETWEEN ${from}::timestamp AND ${to}::timestamp
+    AND d.event_id NOT IN (
+      SELECT id FROM events
+      WHERE application_id = ${applicationId}
+        AND event_type = ${TEST_EVENT_TYPE} AND is_test)`;
+}
+
+/**
+ * FROM and WHERE for the queries that need nothing of the endpoints themselves.
+ * Deliveries have no application_id, so they are found through the
+ * application's endpoints, as one array and not a join: an event's deliveries
+ * lie next to each other in the table, and the join reads those pages again for
+ * every endpoint (2 to 3 times slower with a million deliveries).
+ */
+function ownDeliveries(applicationId: string, window: StatsWindow): Prisma.Sql {
+  return Prisma.sql`
     FROM deliveries d
-    JOIN endpoints e ON e.id = d.endpoint_id
-    WHERE e.application_id = ${applicationId}
-      AND d.created_at BETWEEN ${from}::timestamp AND ${to}::timestamp
-      AND d.event_id NOT IN (
-        SELECT id FROM events
-        WHERE application_id = ${applicationId}
-          AND event_type = ${TEST_EVENT_TYPE} AND is_test)`;
+    WHERE d.endpoint_id = ANY(ARRAY(
+        SELECT id FROM endpoints WHERE application_id = ${applicationId}))
+      AND ${countedDeliveries(applicationId, window)}`;
 }
