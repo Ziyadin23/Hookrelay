@@ -88,6 +88,9 @@ const answers: [RegExp, unknown][] = [
     },
   ],
   [/^\/v1\/endpoints\/ep1$/, endpoint],
+  // An endpoint that nothing was sent to yet.
+  [/^\/v1\/endpoints\/ep2$/, { ...endpoint, id: 'ep2' }],
+  [/^\/v1\/endpoints\/ep2\/deliveries\?/, { data: [], nextCursor: null }],
   [/^\/v1\/endpoints\?/, { data: [endpoint], nextCursor: null }],
   [/^\/v1\/endpoints$/, { ...endpoint, secret: SIGNING_SECRET }],
   [/^\/v1\/endpoints\/ep1\/secret$/, { secret: SIGNING_SECRET }],
@@ -341,6 +344,28 @@ describe('the dashboard with a password', () => {
     } finally {
       delay = 0;
     }
+  });
+
+  it('folds the signing secret away once there are deliveries, but never an answer', async () => {
+    const isOpen = (page: string) => {
+      const tag = page.match(
+        /<details class="panel"[^>]*>(?=<summary><h2>Signing secret)/,
+      );
+      assert.ok(tag, 'the box with the signing secret');
+      return tag[0].includes(' open');
+    };
+    const used = (await get(`${base}/endpoints/ep1`, { cookie })).body;
+    const unused = (await get(`${base}/endpoints/ep2`, { cookie })).body;
+    assert.equal(isOpen(used), false);
+    assert.equal(isOpen(unused), true);
+    // Without JavaScript the answer to "Show secret" is a whole new page.
+    const answer = await post(
+      `${base}/endpoints/ep1`,
+      formWith(used, 'Show secret'),
+      { cookie },
+    );
+    assert.match(answer.body, /SECRET-PAYLOAD-KEY/);
+    assert.equal(isOpen(answer.body), true);
   });
 
   // The container's health check has no session.

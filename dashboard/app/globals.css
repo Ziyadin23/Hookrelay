@@ -273,6 +273,8 @@ a.button, a.button:hover { display: inline-block; text-decoration: none; }
 /* The whole secret (38 characters) shows on a 375px screen. */
 .secret input { flex: 1 1 22rem; width: auto; min-width: 0; padding-inline: 6px; font: 12px var(--mono); }
 .panel summary { cursor: pointer; }
+.panel summary h2 { display: inline; margin: 0; } /* on the marker's line */
+.panel[open] > summary { margin-bottom: 12px; }
 .panel details { margin-top: 12px; }
 
 /* A link whose page is still not here after a moment (PageLink): dimmed, with

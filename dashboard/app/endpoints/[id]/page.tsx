@@ -46,6 +46,8 @@ export default withApiProblem(async function EndpointPage({
       orNotFound(api.listEndpointDeliveries(id, { status, cursor })),
     ),
   ]);
+  // The first page of the whole list is empty: nothing was sent here yet.
+  const nothingSentYet = !status && !cursor && deliveries?.data.length === 0;
 
   return (
     <>
@@ -96,7 +98,10 @@ export default withApiProblem(async function EndpointPage({
 
       {/* Requests to Telegram aren't signed. */}
       {endpoint.type === 'HTTP' && (
-        <SigningSecret action={signingSecret.bind(null, endpoint.id)} />
+        <SigningSecret
+          action={signingSecret.bind(null, endpoint.id)}
+          nothingSentYet={nothingSentYet}
+        />
       )}
 
       <nav className="tabs" aria-label="Filter deliveries by status">
@@ -117,12 +122,10 @@ export default withApiProblem(async function EndpointPage({
 
       {deliveries === null ? (
         <InvalidListParams firstPage={`/endpoints/${id}`} />
+      ) : nothingSentYet ? (
+        <NextSteps endpoint={endpoint} />
       ) : deliveries.data.length === 0 ? (
-        status || cursor ? (
-          <p className="empty">Nothing here.</p>
-        ) : (
-          <NextSteps endpoint={endpoint} />
-        )
+        <p className="empty">Nothing here.</p>
       ) : (
         <TableScroll label="Deliveries">
           <table>
