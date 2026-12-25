@@ -30,10 +30,11 @@ a:hover { text-decoration: underline; }
 
 .topbar {
   display: flex;
+  flex-wrap: wrap; /* no room (320px, or zoom): Log out takes a second line */
   align-items: center;
-  gap: 32px;
-  padding: 0 24px;
-  height: 52px;
+  column-gap: clamp(16px, 5vw, 32px);
+  padding: 8px 24px;
+  min-height: 52px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
