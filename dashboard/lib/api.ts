@@ -192,6 +192,10 @@ export const api = {
     }),
   deleteEndpoint: async (id: string) =>
     request<void>(`/v1/endpoints/${segment(id)}`, { method: 'DELETE' }),
+  sendTestEvent: async (id: string) =>
+    request<EventDetail>(`/v1/endpoints/${segment(id)}/test`, {
+      method: 'POST',
+    }),
   getEndpointSecret: async (id: string) =>
     request<{ secret: string }>(`/v1/endpoints/${segment(id)}/secret`),
   rotateEndpointSecret: async (id: string) =>

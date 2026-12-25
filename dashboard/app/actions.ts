@@ -207,6 +207,20 @@ export async function signingSecret(
   }
 }
 
+/** Sends a test event and goes to its page, where the delivery can be watched. */
+export async function sendTestEvent(
+  endpointId: string,
+  _previous: ActionState,
+  _form: FormData,
+): Promise<ActionState> {
+  requireIds(endpointId);
+  return report(async () => {
+    const event = await api.sendTestEvent(endpointId);
+    revalidatePath(`/endpoints/${endpointId}`);
+    redirect(`/events/${event.id}`);
+  });
+}
+
 // ---- the login (no API call, so no session is needed) ------------------------
 
 // One line for the whole process: see lib/login-throttle.ts.

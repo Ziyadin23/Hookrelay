@@ -88,6 +88,7 @@ const answers: [RegExp, unknown][] = [
     },
   ],
   [/^\/v1\/endpoints\/ep1$/, endpoint],
+  [/^\/v1\/endpoints\/ep1\/test$/, { ...event, deliveries: [] }],
   // An endpoint that nothing was sent to yet.
   [/^\/v1\/endpoints\/ep2$/, { ...endpoint, id: 'ep2' }],
   [/^\/v1\/endpoints\/ep2\/deliveries\?/, { data: [], nextCursor: null }],
@@ -455,6 +456,7 @@ describe('the dashboard with a password', () => {
       ['/endpoints/ep1/edit', formWith(edit, 'Delete this endpoint')],
       ['/endpoints/ep1', formWith(detail, 'Show secret')],
       ['/endpoints/ep1', formWith(detail, 'Rotate secret')],
+      ['/endpoints/ep1', formWith(detail, 'Send test event')],
     ];
     calls.length = 0;
 
@@ -485,6 +487,7 @@ describe('the dashboard with a password', () => {
       ...twice('DELETE /v1/endpoints/ep1'),
       ...twice('GET /v1/endpoints/ep1/secret'),
       ...twice('POST /v1/endpoints/ep1/secret/rotate'),
+      ...twice('POST /v1/endpoints/ep1/test'),
     ]);
   });
 

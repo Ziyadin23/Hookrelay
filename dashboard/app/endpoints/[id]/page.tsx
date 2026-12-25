@@ -1,6 +1,7 @@
 import { PageLink } from '@/components/PageLink';
 import {
   replayToEndpoint,
+  sendTestEvent,
   setEndpointEnabled,
   signingSecret,
 } from '@/app/actions';
@@ -77,6 +78,13 @@ export default withApiProblem(async function EndpointPage({
           </p>
         </div>
         <div className="header-actions">
+          <ActionForm
+            action={sendTestEvent.bind(null, endpoint.id)}
+            disabled={!endpoint.enabled}
+            reason="Endpoint is disabled"
+          >
+            Send test event
+          </ActionForm>
           <PageLink
             href={`/endpoints/${endpoint.id}/edit`}
             className="button button-secondary"
@@ -224,7 +232,8 @@ function NextSteps({ endpoint }: { endpoint: Endpoint }) {
   const [type] = endpoint.eventTypes;
   const send = (
     <>
-      Send an event{type && ` it is subscribed to, such as ${type},`} with{' '}
+      Press “Send test event” above, or send an event
+      {type && ` it is subscribed to, such as ${type},`} with{' '}
       <code>POST /v1/events</code>.
     </>
   );
