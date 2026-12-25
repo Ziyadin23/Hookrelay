@@ -842,6 +842,12 @@ Changes made during Phase 7:
     [ADR 0011](adr/0011-encrypt-secrets-at-rest.md)). The plan had them stored
     readable as a known limitation. A delivery whose secret can't be decrypted is
     held: nothing is sent and no attempt is used.
+48. **Endpoints are managed from the dashboard** (#133): create, edit and delete,
+    and show and rotate the signing secret. The dashboard only listed endpoints,
+    disabled them and replayed. The forms have no rules of their own (the API's
+    400 and 409 answers are what the person reads), and an edit sends only what
+    was changed. The loading screen (`app/loading.tsx`) is gone: with it, a
+    browser without JavaScript saw only "Loading…" on every page with data.
 
 ## 9. Known limitations (to go in the README)
 

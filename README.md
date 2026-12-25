@@ -467,9 +467,10 @@ npm install && npm run dev                   # http://localhost:3001
 ```
 
 It shows events with delivery status (filter by exact event type), attempt
-history per event, and endpoints with their dead-letter queue, with buttons to
-enable/disable and replay. The API key stays on the dashboard's server. It works
-with either way of running the backend: `HOOKRELAY_API_URL` is
+history per event, and endpoints with their dead-letter queue. You can create,
+edit and delete endpoints there, show and rotate their signing secrets, enable
+and disable them, and replay. The API key stays on the dashboard's server. It
+works with either way of running the backend: `HOOKRELAY_API_URL` is
 `http://localhost:3000` for `npm run start:dev` and for the containers alike, and
 the key is the `apiKey` of an application (step 1 of the walkthrough above, not
 the admin key). It has a Docker image too, which `docker compose --profile app`
