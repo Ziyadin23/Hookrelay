@@ -39,16 +39,33 @@ function readAppEnv(): Record<string, string> {
   return entries;
 }
 
+/** The variables a service takes from `.env`: every `${NAME...}` in its lines. */
+function takesFromEnv(service: string): string[] {
+  const text = serviceLines(service).join('\n');
+  return [...text.matchAll(/\$\{([A-Z_][A-Z0-9_]*)/g)].map((match) => match[1]);
+}
+
 describe('docker-compose.yml app-env vs .env.example', () => {
   const exampleKeys = Object.keys(dotenv.parse(read('../../.env.example')));
   const appEnv = readAppEnv();
 
-  it('passes every .env.example key to the containers, or excludes it on purpose', () => {
+  it('passes every .env.example key to a container, or excludes it on purpose', () => {
+    const dashboard = takesFromEnv('dashboard');
     const missing = exampleKeys.filter(
-      (key) => !(key in appEnv) && !(key in EXCLUDED),
+      (key) =>
+        !(key in appEnv) && !dashboard.includes(key) && !(key in EXCLUDED),
     );
 
     expect(missing).toEqual([]);
+  });
+
+  it('documents what the dashboard takes from .env', () => {
+    const taken = takesFromEnv('dashboard');
+
+    expect(taken).toEqual(
+      expect.arrayContaining(['HOOKRELAY_API_KEY', 'DASHBOARD_PASSWORD']),
+    );
+    expect(taken.filter((key) => !exampleKeys.includes(key))).toEqual([]);
   });
 
   it('has no stale exclusions', () => {
@@ -83,12 +100,13 @@ describe('docker-compose.yml app-env vs .env.example', () => {
   });
 });
 
-/** The lines of one service in docker-compose.yml (everything indented under its name). */
-function serviceLines(name: string): string[] {
-  const lines = read('../../docker-compose.yml').split('\n');
+const COMPOSE = '../../docker-compose.yml';
+
+/** The lines of one service (everything indented under its name). */
+function serviceLines(name: string, file = COMPOSE): string[] {
+  const lines = read(file).split('\n');
   const start = lines.findIndex((line) => line === `  ${name}:`);
-  if (start === -1)
-    throw new Error(`no service "${name}" in docker-compose.yml`);
+  if (start === -1) throw new Error(`no service "${name}" in ${file}`);
   const body: string[] = [];
   for (const line of lines.slice(start + 1)) {
     if (line.trim() !== '' && !line.startsWith('    ')) break; // next service
@@ -98,8 +116,8 @@ function serviceLines(name: string): string[] {
 }
 
 /** The entries of the service's `ports:` list, e.g. `127.0.0.1:5432:5432`. */
-function publishedPorts(name: string): string[] {
-  const lines = serviceLines(name);
+function publishedPorts(name: string, file = COMPOSE): string[] {
+  const lines = serviceLines(name, file);
   const start = lines.findIndex((line) => line === '    ports:');
   if (start === -1) return [];
   const ports: string[] = [];
@@ -113,8 +131,9 @@ function publishedPorts(name: string): string[] {
 
 describe('docker-compose.yml published ports', () => {
   // Postgres has a password anyone can read in this file and Redis has none: they
-  // are for the processes on this machine (npm run start:dev, the tests), not the LAN.
-  it.each(['postgres', 'redis'])(
+  // are for the processes on this machine (npm run start:dev, the tests), not the
+  // LAN. The dashboard speaks plain HTTP, so its password must not cross a network.
+  it.each(['postgres', 'redis', 'dashboard'])(
     'publishes %s on the loopback interface only',
     (service) => {
       const ports = publishedPorts(service);
@@ -130,9 +149,12 @@ describe('docker-compose.yml published ports', () => {
 });
 
 describe('docker-compose.yml restart policies', () => {
-  it.each(['api', 'worker'])('restarts %s unless it was stopped', (service) => {
-    expect(serviceLines(service)).toContain('    restart: unless-stopped');
-  });
+  it.each(['api', 'worker', 'dashboard'])(
+    'restarts %s unless it was stopped',
+    (service) => {
+      expect(serviceLines(service)).toContain('    restart: unless-stopped');
+    },
+  );
 
   // migrate is a one-shot job that api and worker wait for to complete: restarting
   // it would run the migrations again after every success.
@@ -146,11 +168,14 @@ describe('docker-compose.yml restart policies', () => {
  * `healthcheck:` block states it: `--start-period=10s` is `start_period`, and
  * the shell form of CMD is `CMD-SHELL`.
  */
-function dockerfileHealthcheck(stage: string): Record<string, unknown> {
-  const line = read('../../Dockerfile')
+function dockerfileHealthcheck(
+  stage: string,
+  dockerfile = '../../Dockerfile',
+): Record<string, unknown> {
+  const line = read(dockerfile)
     .replaceAll('\\\n', '') // join the continued lines
     .split(/^FROM /m)
-    .find((part) => part.startsWith(`runtime AS ${stage}\n`))
+    .find((part) => part.split('\n')[0].endsWith(` AS ${stage}`))
     ?.split('\n')
     .find((l) => l.startsWith('HEALTHCHECK '));
   const match = /^HEALTHCHECK (.*?)\s+CMD (.*)$/.exec(line ?? '');
@@ -169,8 +194,11 @@ function dockerfileHealthcheck(stage: string): Record<string, unknown> {
 }
 
 /** The `healthcheck:` block of one compose service; `{}` if it has none. */
-function composeHealthcheck(service: string): Record<string, unknown> {
-  const lines = serviceLines(service);
+function composeHealthcheck(
+  service: string,
+  file = COMPOSE,
+): Record<string, unknown> {
+  const lines = serviceLines(service, file);
   const start = lines.indexOf('    healthcheck:');
   if (start === -1) return {};
 
@@ -191,7 +219,15 @@ function composeHealthcheck(service: string): Record<string, unknown> {
 describe('docker-compose.yml health checks vs the Dockerfile', () => {
   // Podman builds OCI images, which drop a Dockerfile HEALTHCHECK, so the
   // compose file states each check again (#116). This keeps the copies in step.
-  it.each(['api', 'worker'])('states the same check for %s', (service) => {
-    expect(composeHealthcheck(service)).toEqual(dockerfileHealthcheck(service));
+  const DASHBOARD = '../../dashboard/Dockerfile';
+
+  it.each([
+    [COMPOSE, 'api', '../../Dockerfile'],
+    [COMPOSE, 'worker', '../../Dockerfile'],
+    [COMPOSE, 'dashboard', DASHBOARD],
+  ])('%s states the same check for %s', (compose, service, dockerfile) => {
+    expect(composeHealthcheck(service, compose)).toEqual(
+      dockerfileHealthcheck(service, dockerfile),
+    );
   });
 });

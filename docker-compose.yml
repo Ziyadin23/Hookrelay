@@ -108,6 +108,28 @@ services:
       start_period: 30s
       retries: 2
 
+  # What it takes from .env is at the end of .env.example. Without the key or
+  # the password it starts all the same, and says what to set.
+  dashboard:
+    profiles: [app]
+    build: { context: ./dashboard }
+    environment:
+      HOOKRELAY_API_URL: http://api:3000
+      HOOKRELAY_API_KEY: ${HOOKRELAY_API_KEY:-}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
+      DASHBOARD_LOGIN: ${DASHBOARD_LOGIN:-}
+    # This machine only: it speaks plain HTTP (README, Dashboard).
+    ports:
+      - '127.0.0.1:3001:3001'
+    restart: unless-stopped
+    depends_on:
+      api: { condition: service_started }
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:3001/health || exit 1']
+      interval: 10s
+      timeout: 3s
+      start_period: 10s
+
 volumes:
   postgres-data:
   redis-data:
