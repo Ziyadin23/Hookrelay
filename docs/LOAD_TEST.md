@@ -90,7 +90,7 @@ endpoint row (commit `fbdcfd3`).
 ## Reproduce
 
 ```bash
-docker compose up -d && npm run build
+docker compose up -d && npm run build     # .env needs ADMIN_API_KEY and SECRETS_ENCRYPTION_KEY
 export NODE_ENV=production LOG_LEVEL=warn WORKER_CONCURRENCY=50 ALLOW_PRIVATE_URLS=true
 export INGEST_RATE_LIMIT_PER_SECOND=0 ENDPOINT_MAX_CONCURRENCY=100
 node loadtest/sink.ts &                         # receiver on :4100

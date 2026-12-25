@@ -21,6 +21,8 @@ echo "$LABEL#$REP start: load $(cut -d' ' -f1-3 /proc/loadavg) jest=$(pgrep -f j
 node "$HERE/reset.mjs"
 export NODE_ENV=production LOG_LEVEL=warn ALLOW_PRIVATE_URLS=true INGEST_RATE_LIMIT_PER_SECOND=0 ENDPOINT_MAX_CONCURRENCY=100 WORKER_CONCURRENCY=50
 export ADMIN_API_KEY=load-admin-key-0123456789abcdef0123456789 REDIS_URL=redis://localhost:6379/7
+# A throwaway key: every run starts from an empty database.
+export SECRETS_ENCRYPTION_KEY=$(node -p "require('crypto').randomBytes(32).toString('base64')")
 BASE=postgresql://hookrelay:hookrelay@localhost:5432/hookrelay_load
 PORT=4100 node loadtest/sink.ts > "$RUN/sink.log" 2>&1 & SINK=$!
 POOL_MAX=$APIPOOL DATABASE_POOL_SIZE=$APIPOOL DATABASE_URL="$BASE?application_name=api" PORT=3930 API_PROCESSES=2 node loadtest/cluster.ts > "$RUN/api.log" 2>&1 & API=$!
