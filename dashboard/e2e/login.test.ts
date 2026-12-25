@@ -359,6 +359,13 @@ describe('the dashboard with a password', () => {
     assert.match(loggedIn.body, /<nav aria-label="Main">/);
   });
 
+  // A `td` with `display: flex` is no table cell any more, so its row's border
+  // doesn't line up: the badges sit in a box inside the cell instead.
+  it('keeps the cells of the events table as table cells', async () => {
+    const { body } = await get(`${base}/events`, { cookie });
+    assert.match(body, /<td><div class="badges">/);
+  });
+
   it('gives a browser without a session nothing, and asks the API nothing', async () => {
     for (const path of [...PAGES, FORM_PAGE]) {
       await assertShowsNothing(base + path);
