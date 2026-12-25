@@ -98,7 +98,10 @@ Requires Node 22.19 or newer and Docker (or Podman).
 
 ```bash
 git clone https://github.com/Ziyadin23/Hookrelay.git && cd Hookrelay
-cp .env.example .env              # set ADMIN_API_KEY to a long random string
+cp .env.example .env              # then set ADMIN_API_KEY and SECRETS_ENCRYPTION_KEY in it
+# each line prints a key to paste into .env
+node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"  # ADMIN_API_KEY
+node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"     # SECRETS_ENCRYPTION_KEY
 docker compose up -d              # Postgres + Redis
 npm install                       # also generates the Prisma client
 npx prisma migrate deploy
@@ -139,12 +142,16 @@ the root filesystem read-only. The check is in the compose file as well as the
 Dockerfile because Podman builds OCI images by default, and those drop a Dockerfile
 `HEALTHCHECK`; so are the API's and the dashboard's (`GET /health`).
 
-Two settings in `.env.example` need care:
+Three settings in `.env.example` need care:
 
 - **`ADMIN_API_KEY`** must be at least 32 characters, and the service refuses to
   start while it still begins with `change-me` (the placeholder in
   `.env.example`). Generate one with
   `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`.
+- **`SECRETS_ENCRYPTION_KEY`** encrypts signing secrets and Telegram bot tokens in
+  the database. It is 32 random bytes in base64 (not `base64url`), the same for every
+  API and worker process, and the service refuses to start without it. Back it up:
+  if it is lost, those secrets are lost ([Encryption at rest](#encryption-at-rest)).
 - **`ALLOW_PRIVATE_URLS=true`** lets endpoints point at `localhost` while you
   develop. It also switches the SSRF guard off. Set it to `false` in production:
   when `NODE_ENV=production` and it is `true`, the API and the worker log a
@@ -450,7 +457,7 @@ curl -s -X POST localhost:3000/v1/endpoints \
 
 Each event arrives as a readable message. Retries, dead-letter and replay work as
 for HTTP. Telegram endpoints default to 1 message/s (Telegram's per-chat limit),
-and the bot token is never returned by the API.
+and the bot token is stored encrypted and never returned by the API.
 
 ## Dashboard
 
@@ -478,6 +485,103 @@ every interface and speaks plain HTTP, so put HTTPS in front before anyone else
 can reach it (or keep it to this machine: `npm start -- -H 127.0.0.1`). What the
 login protects against, and what a proxy has to pass on:
 [`dashboard/README.md`](dashboard/README.md).
+
+## Encryption at rest
+
+Endpoint signing secrets and Telegram bot tokens are encrypted (AES-256-GCM) with
+`SECRETS_ENCRYPTION_KEY` before they are stored. They can't be hashed like API keys,
+because the worker needs the value itself to sign and to send
+([ADR 0011](docs/adr/0011-encrypt-secrets-at-rest.md)).
+
+**It protects** against whoever gets a copy of the database (a dump, a backup, a
+replica) or read-only access to it: they get no usable secret or token.
+
+**It does not protect:**
+
+- against someone who controls an API or worker process, which has the key;
+- against someone who can write to the database. A ciphertext copied into another
+  application's row does not decrypt, but a writer can replace an application's API
+  key hash and then read its secrets through the API;
+- anything else stored. Event payloads, chat IDs, the start of each receiver's
+  response and endpoint URLs are readable, even a URL with a token in it;
+- plain copies made before an upgrade. Old backups, the write-ahead log and disk
+  space that Postgres has not reused yet can still hold the old values. If one of
+  those may have leaked, rotate the secrets and replace the bot tokens.
+
+### Upgrading from a version without encryption
+
+The order matters. **An old worker can't read encrypted values, and does not notice:**
+it signs with the encrypted text, and puts it in the Telegram URL as the bot token.
+The requests are refused, so those deliveries fail for good and count towards
+disabling the endpoint. So stop every old API and worker process before a new one
+starts, and don't go back to the old version afterwards.
+
+1. Generate a key and add it to `.env`, before anything else (with the new code in
+   place, `docker compose` refuses every command, `stop` included, while it is
+   missing):
+
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+   # in .env:  SECRETS_ENCRYPTION_KEY=<what it printed>
+   ```
+
+2. Stop **all** old API and worker processes.
+3. Get the new code, and start the new API and worker.
+4. Encrypt the values already stored. This is safe while the service runs, and safe to
+   run twice.
+
+With npm on the host (stop both processes before the pull: `start:dev` restarts them
+as soon as the code changes):
+
+```bash
+git pull && npm ci && npx prisma migrate deploy && npm run build
+npm run start:prod              # in a second terminal: npm run start:worker:prod
+npm run secrets:encrypt         # in a third
+```
+
+With containers:
+
+```bash
+docker compose --profile app stop api worker
+git pull
+docker compose --profile app up -d --build
+docker compose --profile app exec api npm run secrets:encrypt
+```
+
+The last command says what it did, for example
+`Endpoints checked: 12, rewritten: 12, failed: 0.` If it can't convert an endpoint, it
+names it with the reason and exits with 1; run it again once that is fixed.
+
+### Changing the key
+
+1. In `.env`, set `SECRETS_ENCRYPTION_KEY` to a new key and
+   `SECRETS_ENCRYPTION_KEY_PREVIOUS` to the old one, which is then only used to read.
+2. Restart **every** API and worker process (containers:
+   `docker compose --profile app up -d`), so that all of them have both keys. One that
+   still has only the old key can't read what the others write: it holds those
+   deliveries until it is restarted.
+3. Rewrite everything with the new key: `npm run secrets:encrypt` on the host, or
+   `docker compose --profile app exec api npm run secrets:encrypt`. Go on only when it
+   says `failed: 0`.
+4. Remove `SECRETS_ENCRYPTION_KEY_PREVIOUS` and restart every process again.
+
+Keep the old key for as long as you keep backups made while it was in use.
+
+### Backing up the key
+
+Keep a copy somewhere other than the database backups: a backup stored next to its key
+is as good as plain text.
+
+**If the key is lost, the secrets are lost.** With a new key in place the service runs,
+but it sends nothing to an endpoint whose secret or token it can't read. Those
+deliveries wait, without counting against the endpoint, and go out by themselves (within
+10 minutes) once the values are replaced:
+
+- HTTP endpoints: rotate the secret **twice**, and give the receiver the second one.
+  After only one rotation the unreadable old secret still has to sign for 24 hours, so
+  the deliveries go on waiting.
+- Telegram endpoints: `PATCH` them with the bot token and chat ID. Rotate their signing
+  secret twice too: nothing uses it, but `secrets:encrypt` reports it until you do.
 
 ## Database connections
 
@@ -522,6 +626,7 @@ Short ADRs in [`docs/adr/`](docs/adr/):
 [why full jitter](docs/adr/0004-full-jitter.md) ·
 [one job per attempt](docs/adr/0005-one-job-per-attempt.md) ·
 [SHA-256 for API keys](docs/adr/0006-api-key-hashing.md) ·
+[encrypting secrets at rest](docs/adr/0011-encrypt-secrets-at-rest.md) ·
 [cursor pagination](docs/adr/0007-cursor-pagination.md) ·
 [per-endpoint concurrency leases](docs/adr/0008-endpoint-concurrency-leases.md) ·
 [connecting to the checked address (DNS pinning)](docs/adr/0009-ssrf-dns-pinning.md) ·
@@ -532,9 +637,10 @@ The full plan and every deviation from it: [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Known limitations
 
-- **Secrets at rest:** endpoint signing secrets and Telegram bot tokens are stored
-  unencrypted (they must be readable to sign and send). Production would encrypt
-  them with a KMS key.
+- **Secrets at rest** are encrypted with a key from the environment, not a KMS. That
+  protects a copy of the database, not a process that has the key or someone who can
+  write to the database, and event payloads are not encrypted
+  ([Encryption at rest](#encryption-at-rest)).
 - **No ordering** between events (see above).
 - **Large integers lose precision.** The API reads the body with `JSON.parse`, so
   an integer beyond 2^53 can be rounded to the nearest number a JavaScript double
@@ -588,6 +694,7 @@ src/
   events/ endpoints/ applications/   API modules
   delivery/                  worker: attempt service, retry policy, classifier, sender, reconciler
   signing/ security/ rate-limit/     HMAC signing, SSRF guard, Redis limiters
+  crypto/                    encryption of stored secrets and bot tokens
 test/                        integration tests (mock receiver, fake Telegram, real worker)
 scripts/                     the demo service and a demo receiver
 dashboard/                   Next.js dashboard
