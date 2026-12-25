@@ -606,9 +606,11 @@ describe('Statistics: GET /v1/stats', () => {
         // The connection is fine, and the next request is not cut short.
         await limited.http().get('/v1/stats').set(auth).expect(200);
       } finally {
+        // Closed first: if the test failed, the lock may be gone already and
+        // `done` rejects, which would leave the second app open for ever.
         lock.commit();
-        await lock.done;
         await limited.app.close();
+        await lock.done;
       }
     });
   });
