@@ -104,6 +104,7 @@ describe('Deleting an endpoint while a request is using it', () => {
         id: expect.any(String),
         eventType: 'order.paid',
         payload: { orderId: 42 },
+        isTest: false,
         createdAt: expect.any(String),
       });
       // The rolled-back first attempt left nothing behind.

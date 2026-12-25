@@ -34,6 +34,7 @@ const eventSelect = {
   id: true,
   eventType: true,
   payload: true,
+  isTest: true,
   createdAt: true,
 } satisfies Prisma.EventSelect;
 

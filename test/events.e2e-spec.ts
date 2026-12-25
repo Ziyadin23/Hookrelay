@@ -59,6 +59,7 @@ describe('Events (ingestion)', () => {
         id: expect.any(String),
         eventType: 'order.paid',
         payload: { orderId: 42 },
+        isTest: false,
         createdAt: expect.any(String),
       });
       expect(await ctx.prisma.event.count()).toBe(1);
