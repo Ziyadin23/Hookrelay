@@ -73,18 +73,27 @@ export async function replayFailed(
   });
 }
 
-export async function replayToEndpoint(
+/**
+ * The button on a delivery's row: "Retry now" (brings the waiting attempt
+ * forward) or "Replay" (a new delivery). One action for both, because a row
+ * changes from one to the other, and without JavaScript React hands an answer
+ * back only to the action that was asked.
+ */
+export async function redeliver(
   eventId: string,
   endpointId: string,
+  how: 'retry' | 'replay',
   _previous: ActionState,
   _form: FormData,
 ): Promise<ActionState> {
   requireIds(eventId, endpointId);
   return report(async () => {
-    await api.replayToEndpoint(eventId, endpointId);
+    if (how === 'retry') await api.retryNow(eventId, endpointId);
+    else await api.replayToEndpoint(eventId, endpointId);
     revalidatePath(`/events/${eventId}`);
     revalidatePath(`/endpoints/${endpointId}`);
-    return 'Replay queued';
+    // In the past tense: the attempt may have been made by now.
+    return how === 'retry' ? 'Next attempt brought forward' : 'Replay queued';
   });
 }
 

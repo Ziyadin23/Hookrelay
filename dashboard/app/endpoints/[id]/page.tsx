@@ -1,6 +1,6 @@
 import { PageLink } from '@/components/PageLink';
 import {
-  replayToEndpoint,
+  redeliver,
   sendTestEvent,
   setEndpointEnabled,
   signingSecret,
@@ -189,10 +189,11 @@ export default withApiProblem(async function EndpointPage({
                     <td>
                       {delivery.status === 'FAILED' && (
                         <ActionForm
-                          action={replayToEndpoint.bind(
+                          action={redeliver.bind(
                             null,
                             delivery.eventId,
                             endpoint.id,
+                            'replay',
                           )}
                           disabled={!replay.ok}
                           reason={replay.ok ? undefined : replay.reason}

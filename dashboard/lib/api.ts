@@ -5,6 +5,7 @@ import { requireSession } from './session.ts';
 import type {
   Attempt,
   DeliveryStatus,
+  DeliverySummary,
   Endpoint,
   EndpointDelivery,
   EventDetail,
@@ -220,6 +221,11 @@ export const api = {
   replayToEndpoint: async (id: string, endpointId: string) =>
     request<unknown>(
       `/v1/events/${segment(id)}/endpoints/${segment(endpointId)}/replay`,
+      { method: 'POST' },
+    ),
+  retryNow: async (id: string, endpointId: string) =>
+    request<DeliverySummary>(
+      `/v1/events/${segment(id)}/endpoints/${segment(endpointId)}/retry`,
       { method: 'POST' },
     ),
 };

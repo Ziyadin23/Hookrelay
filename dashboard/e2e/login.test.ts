@@ -66,9 +66,20 @@ const event = {
   createdAt: now,
 };
 const counts = { PENDING: 0, SUCCEEDED: 0, FAILED: 1 };
+// Failed once, and waiting an hour for its next attempt.
+const waiting = {
+  ...delivery,
+  status: 'PENDING',
+  attemptCount: 1,
+  nextAttemptAt: new Date(Date.now() + 3_600_000).toISOString(),
+  completedAt: null,
+};
 const answers: [RegExp, unknown][] = [
   [/^\/v1\/events\/evt1\/attempts$/, { data: [] }],
   [/^\/v1\/events\/evt1$/, { ...event, deliveries: [delivery] }],
+  [/^\/v1\/events\/evt2\/attempts$/, { data: [] }],
+  [/^\/v1\/events\/evt2$/, { ...event, id: 'evt2', deliveries: [waiting] }],
+  [/^\/v1\/events\/evt2\/endpoints\/ep1\/retry$/, waiting],
   [
     /^\/v1\/events\?/,
     { data: [{ ...event, deliveryCounts: counts }], nextCursor: null },
@@ -434,6 +445,10 @@ describe('the dashboard with a password', () => {
     const detail = await page('/endpoints/ep1');
     const edit = await page('/endpoints/ep1/edit');
     const create = await page(FORM_PAGE);
+    const later = await page('/events/evt2');
+    // Retry now is for a delivery that is waiting, Replay for the rest.
+    assert.ok(!event.includes('>Retry now</button>'));
+    assert.ok(!later.includes('>Replay</button>'));
     const forms: [string, [string, string][]][] = [
       ['/events/evt1', formWith(event, 'Replay failed deliveries')],
       ['/events/evt1', formWith(event, 'Replay')],
@@ -457,6 +472,7 @@ describe('the dashboard with a password', () => {
       ['/endpoints/ep1', formWith(detail, 'Show secret')],
       ['/endpoints/ep1', formWith(detail, 'Rotate secret')],
       ['/endpoints/ep1', formWith(detail, 'Send test event')],
+      ['/events/evt2', formWith(later, 'Retry now')],
     ];
     calls.length = 0;
 
@@ -488,6 +504,7 @@ describe('the dashboard with a password', () => {
       ...twice('GET /v1/endpoints/ep1/secret'),
       ...twice('POST /v1/endpoints/ep1/secret/rotate'),
       ...twice('POST /v1/endpoints/ep1/test'),
+      ...twice('POST /v1/events/evt2/endpoints/ep1/retry'),
     ]);
   });
 
