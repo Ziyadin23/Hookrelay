@@ -144,18 +144,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      # Docker's own builder, not `setup-buildx-action`'s: that one runs in a
-      # container, and the demo's images would have to be copied out of it, most
-      # of a minute. The builds share layers within this job, and nothing is
-      # cached between jobs (#117).
-      - name: Build the api, worker, migrate and dashboard images
-        run: |
-          for target in api worker migrate; do
-            docker buildx build --target "$target" --tag "hookrelay-$target" .
-          done
-          docker buildx build --tag hookrelay-dashboard dashboard
-      # The README's "Try it" command, detached: it must come up healthy.
-      - name: Start the demo
+      # The README's "Try it" command, detached: it builds every image (each
+      # Dockerfile target and the dashboard's), in parallel, and the stack must
+      # come up healthy. An image the demo doesn't run would need a step of its
+      # own. Docker's own builder, not `setup-buildx-action`'s, whose images would
+      # have to be copied out of its container. Nothing is cached between jobs
+      # (#117).
+      - name: Build the images and start the demo
         run: docker compose -f docker-compose.demo.yml up --build --wait --wait-timeout 300
       - name: A delivery succeeds, and the dashboard shows it
         run: |
