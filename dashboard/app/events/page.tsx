@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import { PageLink } from '@/components/PageLink';
 import { Badge } from '@/components/Badge';
 import { InvalidListParams } from '@/components/InvalidListParams';
 import { RelativeTime } from '@/components/Time';
@@ -35,7 +35,7 @@ export default withApiProblem(async function EventsPage({
         <button type="submit" className="button button-secondary">
           Filter
         </button>
-        {type && <Link href="/events">Clear</Link>}
+        {type && <PageLink href="/events">Clear</PageLink>}
         {typeInvalid && (
           <span id="event-type-error" className="error-text">
             Invalid event type
@@ -81,9 +81,9 @@ export default withApiProblem(async function EventsPage({
                 return (
                   <tr key={event.id}>
                     <td>
-                      <Link href={`/events/${event.id}`} className="strong">
+                      <PageLink href={`/events/${event.id}`} className="strong">
                         {event.eventType}
-                      </Link>
+                      </PageLink>
                     </td>
                     <td className="mono">{event.id}</td>
                     <td>
@@ -120,9 +120,9 @@ export default withApiProblem(async function EventsPage({
 
       {page.nextCursor && (
         <p className="pager">
-          <Link href={nextPageHref('/events', { type }, page.nextCursor)}>
+          <PageLink href={nextPageHref('/events', { type }, page.nextCursor)}>
             Older events →
-          </Link>
+          </PageLink>
         </p>
       )}
     </>

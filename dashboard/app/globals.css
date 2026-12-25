@@ -274,3 +274,8 @@ a.button, a.button:hover { display: inline-block; text-decoration: none; }
 .secret input { flex: 1 1 22rem; width: auto; min-width: 0; padding-inline: 6px; font: 12px var(--mono); }
 .panel summary { cursor: pointer; }
 .panel details { margin-top: 12px; }
+
+/* A link whose page is still not here after a moment (PageLink): dimmed, with
+   the progress cursor. Nothing moves or changes size. */
+a:has(> .link-waiting) { animation: link-waiting 0s 0.2s forwards; }
+@keyframes link-waiting { to { cursor: progress; opacity: 0.5; } }

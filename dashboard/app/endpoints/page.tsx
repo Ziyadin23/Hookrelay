@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import { PageLink } from '@/components/PageLink';
 import { setEndpointEnabled } from '@/app/actions';
 import { ActionForm } from '@/components/ActionForm';
 import { Badge } from '@/components/Badge';
@@ -28,16 +28,17 @@ export default withApiProblem(async function EndpointsPage({
       {query.deleted !== undefined && <Notice>Endpoint deleted.</Notice>}
       <div className="page-header">
         <h1>Endpoints</h1>
-        <Link href="/endpoints/new" className="button button-primary">
+        <PageLink href="/endpoints/new" className="button button-primary">
           New endpoint
-        </Link>
+        </PageLink>
       </div>
       {endpoints === null ? (
         <InvalidListParams firstPage="/endpoints" />
       ) : endpoints.data.length === 0 ? (
         <p className="empty">
-          No endpoints yet. <Link href="/endpoints/new">Create one</Link> to
-          start receiving events.
+          No endpoints yet.{' '}
+          <PageLink href="/endpoints/new">Create one</PageLink> to start
+          receiving events.
         </p>
       ) : (
         <TableScroll label="Endpoints">
@@ -58,9 +59,12 @@ export default withApiProblem(async function EndpointsPage({
               {endpoints.data.map((endpoint) => (
                 <tr key={endpoint.id}>
                   <td>
-                    <Link href={`/endpoints/${endpoint.id}`} className="strong">
+                    <PageLink
+                      href={`/endpoints/${endpoint.id}`}
+                      className="strong"
+                    >
                       {destination(endpoint)}
-                    </Link>
+                    </PageLink>
                     {endpoint.type === 'TELEGRAM' && (
                       <span className="tag">telegram</span>
                     )}
@@ -110,9 +114,9 @@ export default withApiProblem(async function EndpointsPage({
 
       {endpoints?.nextCursor && (
         <p className="pager">
-          <Link href={nextPageHref('/endpoints', {}, endpoints.nextCursor)}>
+          <PageLink href={nextPageHref('/endpoints', {}, endpoints.nextCursor)}>
             Older endpoints →
-          </Link>
+          </PageLink>
         </p>
       )}
     </>

@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import { PageLink } from '@/components/PageLink';
 import { replayFailed, replayToEndpoint } from '@/app/actions';
 import { ActionForm } from '@/components/ActionForm';
 import { AutoRefresh } from '@/components/AutoRefresh';
@@ -44,7 +44,7 @@ export default withApiProblem(async function EventPage({
   return (
     <>
       <p className="crumbs">
-        <Link href="/events">Events</Link> /{' '}
+        <PageLink href="/events">Events</PageLink> /{' '}
         <span className="mono">{event.id}</span>
       </p>
       <div className="page-header">
@@ -109,11 +109,11 @@ export default withApiProblem(async function EventPage({
                   return (
                     <tr key={delivery.id}>
                       <td>
-                        <Link href={`/endpoints/${delivery.endpointId}`}>
+                        <PageLink href={`/endpoints/${delivery.endpointId}`}>
                           {endpoint
                             ? destination(endpoint)
                             : delivery.endpointId}
-                        </Link>
+                        </PageLink>
                         {delivery.isReplay && (
                           <span className="tag">replay</span>
                         )}

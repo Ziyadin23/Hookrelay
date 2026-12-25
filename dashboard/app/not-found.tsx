@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import { PageLink } from '@/components/PageLink';
 
 export default function NotFound() {
   return (
@@ -6,7 +6,7 @@ export default function NotFound() {
       <h1>Not found</h1>
       <p>
         It may belong to another application, or it was deleted.{' '}
-        <Link href="/events">Back to events</Link>
+        <PageLink href="/events">Back to events</PageLink>
       </p>
     </section>
   );
