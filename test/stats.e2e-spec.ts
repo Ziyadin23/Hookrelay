@@ -349,6 +349,7 @@ describe('Statistics: GET /v1/stats', () => {
           id: endpointId,
           type: 'HTTP',
           url: `${receiver.url}/hook`,
+          telegramChatId: null,
           description: null,
           enabled: true,
           disabledReason: null,
@@ -431,6 +432,7 @@ describe('Statistics: GET /v1/stats', () => {
       const row = {
         type: 'HTTP',
         url: 'https://example.com/hook',
+        telegramChatId: null,
         enabled: true,
         disabledReason: null,
         disabledAt: null,
@@ -694,24 +696,35 @@ describe('Statistics: GET /v1/stats', () => {
       expect(stats.needsAttentionCount).toBe(3);
     });
 
-    it('never returns a bot token, a chat ID or a signing secret', async () => {
-      const telegram = await createEndpoint({
-        type: 'TELEGRAM',
-        url: null,
-        telegramBotToken: '123456:do-not-leak-this-token',
-        telegramChatId: '-100987654321',
-        secret: 'whsec_do-not-leak-this-secret',
-        enabled: false,
-        disabledReason: manyFailures,
-        disabledAt: new Date(),
-      });
-      await insertDelivery(telegram, { status: 'FAILED' });
+    it('tells Telegram endpoints apart by their chat ID, without a bot token or a secret', async () => {
+      // Without URLs, two of them would look the same.
+      const telegram = (telegramChatId: string) =>
+        createEndpoint({
+          type: 'TELEGRAM',
+          url: null,
+          telegramBotToken: '123456:do-not-leak-this-token',
+          telegramChatId,
+          secret: 'whsec_do-not-leak-this-secret',
+          enabled: false,
+          disabledReason: manyFailures,
+          disabledAt: new Date(),
+        });
+      const sales = await telegram('-100111');
+      const support = await telegram('@support');
+      await insertDelivery(sales, { status: 'FAILED' });
 
       const res = await ctx.http().get('/v1/stats').set(auth).expect(200);
 
-      expect(res.body.failingEndpoints).toHaveLength(1);
-      expect(res.body.failingEndpoints[0].url).toBeNull();
-      expect(res.text).not.toMatch(/do-not-leak|100987654321|whsec_/);
+      expect(res.body.failingEndpoints).toEqual([
+        expect.objectContaining({
+          id: sales,
+          type: 'TELEGRAM',
+          url: null,
+          telegramChatId: '-100111',
+        }),
+        expect.objectContaining({ id: support, telegramChatId: '@support' }),
+      ]);
+      expect(res.text).not.toMatch(/do-not-leak|whsec_/);
     });
   });
 

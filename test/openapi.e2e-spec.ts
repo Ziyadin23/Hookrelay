@@ -313,7 +313,7 @@ describe('what the routes answer', () => {
           botToken: '123456:not-a-real-token-for-tests',
           chatId: '-100123',
         },
-        eventTypes: ['nothing.sends.this'],
+        eventTypes: ['shop.closed'],
       },
     });
     const toGood = { auth, params: { id: good.id } };
@@ -384,9 +384,9 @@ describe('what the routes answer', () => {
     });
     await call('post', '/v1/endpoints/{id}/test', 409, toGood);
 
-    // The overview while things are wrong, so that each field that can be null
-    // has a value: an endpoint that says 410 Gone (Hookrelay disables it, with
-    // a dead letter), and a delivery that no worker has taken yet.
+    // The overview while things are wrong: an endpoint that says 410 Gone
+    // (Hookrelay disables it, with a dead letter), a Telegram chat that is being
+    // retried, and a delivery that no worker has taken yet.
     await call('post', '/v1/endpoints', 201, {
       auth,
       body: { url: `${receiver.url}/gone`, description: 'Old shop' },
@@ -395,17 +395,25 @@ describe('what the routes answer', () => {
       auth,
       body: { eventType: 'shop.closed', payload: {} },
     });
+    // Not until they have finished: Telegram's waits for its retry.
     await waitFor(
       async () =>
         (await api.prisma.delivery.count({
-          where: { eventId: closed.id, status: 'PENDING' },
+          where: { eventId: closed.id, attemptCount: 0 },
         })) === 0,
     );
     await api.prisma.delivery.create({
       data: { eventId: event.id, endpointId: broken.id },
     });
     const stats = await call('get', '/v1/stats', 200, { auth });
-    expect(Object.values(stats.failingEndpoints[0])).not.toContain(null);
+    // Each field that can be null has a value in one of the rows.
+    expect(
+      Object.keys(stats.failingEndpoints[0]).filter((field) =>
+        stats.failingEndpoints.every(
+          (row: Record<string, unknown>) => row[field] === null,
+        ),
+      ),
+    ).toEqual([]);
     expect(stats.waitingSince).not.toBeNull();
 
     // What an error looks like: a list of messages, one message, and the

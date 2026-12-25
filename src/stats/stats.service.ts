@@ -26,11 +26,12 @@ export const STATS_STATEMENT_TIMEOUT_MS = 'STATS_STATEMENT_TIMEOUT_MS';
 /** How many failing endpoints are listed; the two counts cover all of them. */
 const LIST_LIMIT = 10;
 
-/** An endpoint with something wrong. Never the secret or the Telegram fields. */
+/** An endpoint with something wrong. Never its secret or bot token. */
 interface FailingEndpoint {
   id: string;
   type: EndpointType;
   url: string | null;
+  telegramChatId: string | null;
   description: string | null;
   enabled: boolean;
   disabledReason: string | null;
@@ -224,7 +225,8 @@ export class StatsService {
           AND d.status = 'PENDING' AND d.attempt_count > 0
         GROUP BY d.endpoint_id
       ), every_endpoint AS (
-        SELECT e.id, e.type, e.url, e.description, e.enabled,
+        SELECT e.id, e.type, e.url, e.telegram_chat_id AS "telegramChatId",
+               e.description, e.enabled,
                e.disabled_reason AS "disabledReason", e.disabled_at AS "disabledAt",
                coalesce(dead.n, 0) AS "deadLetters",
                coalesce(retries.n, 0) AS retrying,
@@ -242,8 +244,9 @@ export class StatsService {
         ${order}
         LIMIT ${LIST_LIMIT}
       )
-      SELECT id, type, url, description, enabled, "disabledReason", "disabledAt",
-             "deadLetters", retrying, failure."lastError", failure."lastFailedAt",
+      SELECT id, type, url, "telegramChatId", description, enabled,
+             "disabledReason", "disabledAt", "deadLetters", retrying,
+             failure."lastError", failure."lastFailedAt",
              total, "needsAttention"
       FROM listed
       LEFT JOIN LATERAL (

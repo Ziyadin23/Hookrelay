@@ -33,6 +33,8 @@ export class FailingEndpointResponse {
   type: EndpointType;
   /** HTTP endpoints only. */
   url: string | null;
+  /** TELEGRAM endpoints only. The bot token is never returned. */
+  telegramChatId: string | null;
   description: string | null;
   enabled: boolean;
   /** Why it was disabled; null while it is enabled. */
