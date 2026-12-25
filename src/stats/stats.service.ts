@@ -63,8 +63,13 @@ export class StatsService {
           // Postgres cancels any statement of this transaction that runs longer
           // and the limit ends with it. A client-side timeout alone would leave
           // the query running.
+          //
+          // And no JIT compiling, which costs these queries more than it saves:
+          // 200 ms for one of 5 ms, and 1.6 s as soon as Postgres expects a
+          // query to be big enough to optimise the code too.
           await tx.$executeRaw`
-            SELECT set_config('statement_timeout', ${String(this.statementTimeoutMs)}, true)`;
+            SELECT set_config('statement_timeout', ${String(this.statementTimeoutMs)}, true),
+                   set_config('jit', 'off', true)`;
           // These two first: they need nested loops, switched off below.
           const waitingSince = await this.waitingSince(tx, applicationId);
           const failing = await this.failingEndpoints(
