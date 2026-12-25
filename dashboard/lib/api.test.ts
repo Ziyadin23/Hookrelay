@@ -3,7 +3,9 @@ import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, it } from 'node:test';
+import { newRequest, sendsToLogin } from '../test/fake-next.ts';
 import { api, ApiError } from './api.ts';
+import { startSession } from './session.ts';
 
 // These tests run with `--conditions=react-server` (see "test" in package.json):
 // lib/api.ts imports `server-only`, which throws unless Node resolves it the way
@@ -21,6 +23,9 @@ let calls: { url: string; method?: string }[];
 beforeEach(() => {
   process.env.HOOKRELAY_API_URL = 'http://api.test';
   process.env.HOOKRELAY_API_KEY = 'key';
+  // Most tests here are not about the login: 'the login check' turns it on.
+  process.env.DASHBOARD_LOGIN = 'off';
+  newRequest();
   calls = [];
   globalThis.fetch = (async (url: string, init?: { method?: string }) => {
     calls.push({ url, method: init?.method });
@@ -236,5 +241,35 @@ describe('the timeout on API calls', () => {
       );
       return true;
     });
+  });
+});
+
+describe('the login check', () => {
+  const PASSWORD = 'correct-horse-battery';
+
+  beforeEach(() => {
+    delete process.env.DASHBOARD_LOGIN;
+    process.env.DASHBOARD_PASSWORD = PASSWORD;
+  });
+
+  // Whatever `api` has, also a function added later: each one is called with
+  // two ids, which every one of them accepts as arguments.
+  type Call = (...args: unknown[]) => Promise<unknown>;
+  for (const [name, call] of Object.entries(api)) {
+    it(`sends ${name} without a session to the login page, not to the API`, async () => {
+      await assert.rejects((call as Call)(EVENT_ID, ENDPOINT_ID), sendsToLogin);
+      assert.deepEqual(calls, []);
+    });
+  }
+
+  it('makes the call of a logged-in request', async () => {
+    await startSession(PASSWORD);
+    await api.getEvent(EVENT_ID);
+    assert.equal(calls.length, 1);
+  });
+
+  it('asks who is there before it says what is wrong with its own settings', async () => {
+    delete process.env.HOOKRELAY_API_KEY;
+    await assert.rejects(api.listEvents({}), sendsToLogin);
   });
 });

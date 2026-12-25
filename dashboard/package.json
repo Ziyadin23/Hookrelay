@@ -9,8 +9,9 @@
     "build": "next build",
     "start": "next start -p 3001",
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint app lib components",
-    "test": "node --conditions=react-server --test lib/*.test.ts"
+    "lint": "oxlint app lib components test e2e",
+    "test": "node --conditions=react-server --import ./test/next-hooks.ts --test lib/*.test.ts",
+    "test:e2e": "node --test e2e/*.test.ts"
   },
   "dependencies": {
     "next": "^16.5.1",

@@ -713,7 +713,8 @@ Changes made during Phase 5:
     nullable (HTTP only); `telegramBotToken`/`telegramChatId` (TELEGRAM only).
     Telegram requests aren't signed: Telegram authenticates us by the token.
 22. **Dashboard = one application's view.** Configured with that application's
-    API key on the server side, not a login system.
+    API key on the server side, not a login system. (A password in front of it
+    came later: 42.)
 23. **`GET /v1/events` returns `deliveryCounts`,** so the dashboard shows failures
     at a glance without one request per event. The counts cover every delivery
     row, replays included.
@@ -784,13 +785,19 @@ Changes made during Phase 7:
     `dns.lookup`. That runs on libuv's thread pool, 2 lookups at a time, so two
     names whose server never answered stalled every other delivery. A lookup
     gives up after 5 s. `ALLOW_PRIVATE_URLS=true` keeps the system resolver.
+42. **The dashboard has a login** (#130, [ADR 0014](adr/0014-dashboard-login.md)):
+    one password and a signed cookie the server stores nothing for, checked in
+    `lib/api.ts` in front of every call to the API. Without `DASHBOARD_PASSWORD` it
+    shows no data; `DASHBOARD_LOGIN=off` switches the login off. No user accounts
+    and no new dependency.
 
 ## 9. Known limitations (to go in the README)
 
 - Signing secrets aren't encrypted at rest.
 - Telegram bot tokens are stored unencrypted, like endpoint secrets.
-- The dashboard has no login: anyone who can reach it acts as its application.
-  Run it on a private network or behind your own auth proxy.
+- The dashboard's login is one shared password (42): no user accounts or audit
+  trail, a stolen session cookie works until it expires (12 h) or the password
+  changes, and a flood of wrong passwords can keep the owner out while it lasts.
 - Two replay requests for the same event at the same moment can both create a
   delivery (one extra, deduplicated by receivers via `webhook-id`).
 - Ordering isn't guaranteed: retries mean event 2 can arrive before event 1. That's
@@ -802,8 +809,9 @@ Changes made during Phase 7:
   its response time (§5.9). The setting is global, and jobs waiting for a slot poll,
   in no particular order.
 
-*Closed since this list was first written:* DNS rebinding (#37, §5.3) and the
-missing per-application ingestion limit (#38, §5.1).
+*Closed since this list was first written:* DNS rebinding (#37, §5.3), the
+missing per-application ingestion limit (#38, §5.1) and the dashboard having no
+login at all (#130).
 
 ## 10. Resolved questions and additions
 

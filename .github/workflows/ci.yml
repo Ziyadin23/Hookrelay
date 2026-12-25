@@ -135,6 +135,8 @@ jobs:
       # build generates next-env.d.ts and route types, which typecheck needs
       - run: npm run build
       - run: npm run typecheck
+      # The login, tried on the built app against a fake API.
+      - run: npm run test:e2e
 
   docker:
     name: Docker images build
