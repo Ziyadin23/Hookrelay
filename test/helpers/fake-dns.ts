@@ -29,7 +29,7 @@ export class FakeDns {
   }
 }
 
-/** What a failed `dns.lookup` throws: `getaddrinfo ENOTFOUND <host>`, with a code. */
+/** A resolver's failure for a name that doesn't exist (shaped like `dns.lookup`'s). */
 export function dnsNotFound(hostname: string): Error {
   return Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), {
     code: 'ENOTFOUND',

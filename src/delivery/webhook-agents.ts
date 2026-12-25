@@ -22,6 +22,12 @@ const AGENT_OPTIONS = { allowH2: false };
  * host names through the guarded lookup: private addresses are refused, and
  * the connection goes to the very addresses that were checked. Nothing else
  * resolves the name, so DNS rebinding has no second lookup to hijack.
+ *
+ * With them allowed, the sockets look names up as Node does by default, with
+ * `dns.lookup` on libuv's thread pool, where a name server that never answers
+ * can delay other lookups (#125). Accepted: this is for local development,
+ * which needs `localhost` and /etc/hosts, and for installs that trust whoever
+ * creates their endpoints.
  */
 export function createWebhookAgent(
   allowPrivate: boolean,

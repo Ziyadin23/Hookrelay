@@ -2,15 +2,15 @@ import type { ConfigService } from '@nestjs/config';
 import type { TestingModuleBuilder } from '@nestjs/testing';
 import type { EnvironmentVariables } from '../../src/config/env.validation.js';
 import {
+  createDnsResolver,
   DNS_RESOLVER,
   type Resolver,
-  systemResolver,
 } from '../../src/security/dns-resolver.js';
 import { UrlPolicy } from '../../src/security/url-policy.js';
 
 /** The production setting (ALLOW_PRIVATE_URLS=false), for tests that run with it on. */
 export function strictUrlPolicy(
-  resolver: Resolver = systemResolver,
+  resolver: Resolver = createDnsResolver(),
 ): UrlPolicy {
   const config = { get: () => false } as unknown as ConfigService<
     EnvironmentVariables,
@@ -26,7 +26,7 @@ export function strictUrlPolicy(
  */
 export function strictWithDns(
   builder: TestingModuleBuilder,
-  resolver: Resolver = systemResolver,
+  resolver: Resolver = createDnsResolver(),
 ): TestingModuleBuilder {
   return builder
     .overrideProvider(DNS_RESOLVER)

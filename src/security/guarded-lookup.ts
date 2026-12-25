@@ -68,7 +68,7 @@ export function findBlockedAddressError(
  *   `options.all` (what `autoSelectFamily` uses to try them in turn), else the
  *   first one.
  * - A name that doesn't resolve is a plain DNS error that keeps the resolver's
- *   code (ENOTFOUND, EAI_AGAIN, ...). Only a refused address carries
+ *   code (ENOTFOUND, ETIMEOUT, ...). Only a refused address carries
  *   BLOCKED_ADDRESS_CODE, so only that is permanent.
  *
  * `isBlocked` is a parameter only so a test can point the whole chain at a
