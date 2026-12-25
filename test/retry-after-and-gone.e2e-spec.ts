@@ -17,6 +17,8 @@ import { createTestWorker } from './helpers/test-worker.js';
 import { waitFor } from './helpers/wait-for.js';
 
 const DAY_MS = 24 * 3_600_000;
+const GONE_REASON =
+  'Auto-disabled: the receiver answered 410 Gone (it no longer wants these webhooks)';
 
 /**
  * What a receiver can ask of us: "not before then" (Retry-After) and "stop"
@@ -63,6 +65,20 @@ describe('Retry-After and 410 Gone', () => {
         .send({ url: `${receiver.url}/hook`, ...body })
         .expect(201)
     ).body as { id: string };
+
+  const getEndpoint = async (id: string) =>
+    (await api.http().get(`/v1/endpoints/${id}`).set(auth).expect(200))
+      .body as Record<string, unknown>;
+
+  const updateEndpoint = async (id: string, body: object) =>
+    (
+      await api
+        .http()
+        .patch(`/v1/endpoints/${id}`)
+        .set(auth)
+        .send(body)
+        .expect(200)
+    ).body as Record<string, unknown>;
 
   const sendEvent = async () =>
     (
@@ -191,6 +207,87 @@ describe('Retry-After and 410 Gone', () => {
         nextAttemptAt: null,
       });
       expect(receiver.requests).toHaveLength(2);
+    });
+  });
+
+  describe('410 Gone', () => {
+    it('disables the endpoint and says why; what was waiting is not sent; it can be enabled again', async () => {
+      const endpoint = await createEndpoint();
+      // One delivery is told to come back in a second, and is still waiting
+      // when another one is told that we are not wanted any more.
+      receiver.respondWith({ status: 503, headers: { 'retry-after': '1' } });
+      const waiting = await sendEvent();
+      await attempted(waiting.id, 1);
+      receiver.respondWith({ status: 410 });
+      const gone = await sendEvent();
+
+      expect(await finished(gone.id)).toMatchObject({
+        status: 'FAILED',
+        attemptCount: 1,
+        lastError: 'HTTP 410',
+      });
+      expect(await getEndpoint(endpoint.id)).toMatchObject({
+        enabled: false,
+        disabledAt: expect.any(String),
+        disabledReason: GONE_REASON,
+        consecutiveFailures: 1,
+      });
+      // New events are not queued for it, and the waiting delivery is
+      // dead-lettered without a request.
+      const later = await sendEvent();
+      expect(
+        await api.prisma.delivery.count({ where: { eventId: later.id } }),
+      ).toBe(0);
+      expect(await finished(waiting.id)).toMatchObject({
+        status: 'FAILED',
+        attemptCount: 1,
+        lastError: 'Endpoint disabled',
+      });
+      expect(receiver.requests).toHaveLength(2);
+
+      receiver.respondWith({ status: 200 });
+      expect(
+        await updateEndpoint(endpoint.id, { enabled: true }),
+      ).toMatchObject({ enabled: true, disabledReason: null });
+      expect((await finished((await sendEvent()).id)).status).toBe('SUCCEEDED');
+    });
+
+    it('a late 410 from the old URL does not disable the repaired endpoint', async () => {
+      const endpoint = await createEndpoint({ url: `${receiver.url}/old` });
+      let release = () => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let calls = 0;
+      // The first request to the old URL is slow, the second answers at once.
+      receiver.respondWith(() => ({
+        status: 410,
+        after: ++calls === 1 ? held : undefined,
+      }));
+      try {
+        const slow = await sendEvent();
+        await waitFor(async () => receiver.requests.length === 1);
+        await finished((await sendEvent()).id);
+        expect(await getEndpoint(endpoint.id)).toMatchObject({
+          enabled: false,
+        });
+
+        // The owner sees the 410, fixes the URL and enables the endpoint again,
+        await updateEndpoint(endpoint.id, {
+          url: `${receiver.url}/new`,
+          enabled: true,
+        });
+        // and only then does the old URL answer the first request.
+        release();
+        expect(await finished(slow.id)).toMatchObject({
+          status: 'FAILED',
+          lastError: 'HTTP 410',
+        });
+        expect(await getEndpoint(endpoint.id)).toMatchObject({
+          enabled: true,
+          disabledReason: null,
+        });
+      } finally {
+        release();
+      }
     });
   });
 });

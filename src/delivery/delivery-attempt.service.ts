@@ -50,6 +50,10 @@ export const USER_AGENT =
  */
 export const LEASE_MARGIN_MS = 5_000;
 
+/** What an endpoint's owner reads after their receiver said 410 Gone. */
+const GONE_REASON =
+  'Auto-disabled: the receiver answered 410 Gone (it no longer wants these webhooks)';
+
 /** What happened to one job. Returned (and logged) rather than thrown. */
 export type AttemptResult =
   | 'succeeded'
@@ -138,7 +142,8 @@ interface Decision {
  * 3. Send the signed request. (A crash after this line means the job reruns and
  *    sends again: that is at-least-once delivery, and why receivers dedupe on
  *    webhook-id.) The slot is given back as soon as the send is over.
- * 4. Record the attempt and move the delivery forward in ONE transaction. The
+ * 4. Record the attempt and move the delivery forward in ONE transaction, which
+ *    also disables an endpoint that has failed too often or said 410 Gone. The
  *    (deliveryId, attemptNumber) unique constraint and the attemptCount check
  *    guarantee the attempt is recorded once, however many runs reach this point.
  *    If Postgres refuses the transaction, the request is already out and the
@@ -484,7 +489,11 @@ export class DeliveryAttemptService {
             data: { consecutiveFailures: 0 },
           });
         } else if (status === DeliveryStatus.FAILED) {
-          await this.countFailure(tx, delivery.endpointId, now);
+          // 410 Gone from a customer's own server means "stop sending". Only
+          // for HTTP endpoints: a TELEGRAM one has no url (the address is ours).
+          const goneUrl =
+            result.statusCode === 410 ? delivery.endpoint.url : null;
+          await this.countFailure(tx, delivery.endpointId, now, goneUrl);
         }
       });
     } catch (error) {
@@ -516,35 +525,55 @@ export class DeliveryAttemptService {
   }
 
   /**
-   * A delivery was dead-lettered: bump the endpoint's failure streak and
-   * disable it once the streak reaches the threshold. The increment is atomic
-   * in SQL, so concurrent workers can't lose a count.
+   * A delivery was dead-lettered: bump the endpoint's failure streak, and
+   * disable the endpoint once the streak reaches the threshold, or at once if it
+   * answered 410 Gone. The increment is atomic in SQL, so concurrent workers
+   * can't lose a count.
    */
   private async countFailure(
     tx: Prisma.TransactionClient,
     endpointId: string,
     now: Date,
+    /** The URL that answered 410 Gone; null after any other failure. */
+    goneUrl: string | null,
   ): Promise<void> {
     const { consecutiveFailures } = await tx.endpoint.update({
       where: { id: endpointId },
       data: { consecutiveFailures: { increment: 1 } },
       select: { consecutiveFailures: true },
     });
+    if (goneUrl !== null) {
+      // Only while the endpoint still has the URL that said so: its owner may
+      // have fixed it and enabled it again while this request was in flight.
+      const answered = { id: endpointId, url: goneUrl };
+      await this.disableEndpoint(tx, answered, GONE_REASON, now);
+    }
     if (consecutiveFailures >= this.disableThreshold) {
-      const { count } = await tx.endpoint.updateMany({
-        where: { id: endpointId, enabled: true },
-        data: {
-          enabled: false,
-          disabledAt: now,
-          disabledReason: `Auto-disabled after ${consecutiveFailures} consecutive failed deliveries`,
-        },
-      });
-      if (count > 0) {
-        this.logger.warn(
-          { endpointId, consecutiveFailures },
-          'endpoint auto-disabled',
-        );
-      }
+      await this.disableEndpoint(
+        tx,
+        { id: endpointId },
+        `Auto-disabled after ${consecutiveFailures} consecutive failed deliveries`,
+        now,
+      );
+    }
+  }
+
+  /** Does nothing to a disabled endpoint, so the first reason stays. */
+  private async disableEndpoint(
+    tx: Prisma.TransactionClient,
+    endpoint: { id: string; url?: string },
+    reason: string,
+    now: Date,
+  ): Promise<void> {
+    const { count } = await tx.endpoint.updateMany({
+      where: { ...endpoint, enabled: true },
+      data: { enabled: false, disabledAt: now, disabledReason: reason },
+    });
+    if (count > 0) {
+      this.logger.warn(
+        { endpointId: endpoint.id, reason },
+        'endpoint auto-disabled',
+      );
     }
   }
 
