@@ -25,12 +25,16 @@ export default withApiProblem(async function EndpointsPage({
     <>
       <div className="page-header">
         <h1>Endpoints</h1>
+        <Link href="/endpoints/new" className="button button-primary">
+          New endpoint
+        </Link>
       </div>
       {endpoints === null ? (
         <InvalidListParams firstPage="/endpoints" />
       ) : endpoints.data.length === 0 ? (
         <p className="empty">
-          No endpoints yet. Create one with POST /v1/endpoints.
+          No endpoints yet. <Link href="/endpoints/new">Create one</Link> to
+          start receiving events.
         </p>
       ) : (
         <TableScroll label="Endpoints">

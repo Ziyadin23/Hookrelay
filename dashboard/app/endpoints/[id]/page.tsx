@@ -3,6 +3,7 @@ import { replayToEndpoint, setEndpointEnabled } from '@/app/actions';
 import { ActionForm } from '@/components/ActionForm';
 import { Badge } from '@/components/Badge';
 import { InvalidListParams } from '@/components/InvalidListParams';
+import { Notice } from '@/components/Notice';
 import { TableScroll } from '@/components/TableScroll';
 import { RelativeTime } from '@/components/Time';
 import { withApiProblem } from '@/components/withApiProblem';
@@ -31,7 +32,8 @@ export default withApiProblem(async function EndpointPage({
   searchParams: Promise<SearchParams>;
 }) {
   const { id } = await params;
-  const { status: rawStatus, cursor } = parseListParams(await searchParams);
+  const query = await searchParams;
+  const { status: rawStatus, cursor } = parseListParams(query);
   const status = FILTERS.find((f) => f.status === rawStatus)?.status;
   const [endpoint, deliveries] = await Promise.all([
     orNotFound(api.getEndpoint(id)),
@@ -46,6 +48,8 @@ export default withApiProblem(async function EndpointPage({
         <Link href="/endpoints">Endpoints</Link> /{' '}
         <span className="mono">{endpoint.id}</span>
       </p>
+      {query.created !== undefined && <Notice>Endpoint created.</Notice>}
+      {query.saved !== undefined && <Notice>Changes saved.</Notice>}
       <div className="page-header">
         <div>
           <h1 className="break">{destination(endpoint)}</h1>
@@ -65,12 +69,24 @@ export default withApiProblem(async function EndpointPage({
             )}
           </p>
         </div>
-        <ActionForm
-          action={setEndpointEnabled.bind(null, endpoint.id, !endpoint.enabled)}
-          variant={endpoint.enabled ? 'danger' : 'primary'}
-        >
-          {endpoint.enabled ? 'Disable' : 'Enable'}
-        </ActionForm>
+        <div className="header-actions">
+          <Link
+            href={`/endpoints/${endpoint.id}/edit`}
+            className="button button-secondary"
+          >
+            Edit
+          </Link>
+          <ActionForm
+            action={setEndpointEnabled.bind(
+              null,
+              endpoint.id,
+              !endpoint.enabled,
+            )}
+            variant={endpoint.enabled ? 'danger' : 'primary'}
+          >
+            {endpoint.enabled ? 'Disable' : 'Enable'}
+          </ActionForm>
+        </div>
       </div>
 
       <nav className="tabs" aria-label="Filter deliveries by status">

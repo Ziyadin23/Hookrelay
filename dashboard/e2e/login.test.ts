@@ -18,6 +18,7 @@ const PASSWORD = 'correct-horse-battery';
 const COOKIE = 'hookrelay_session';
 // Words that only the fake API knows: a response with one gave data away.
 const DATA = /secret\.order|SECRET-PAYLOAD|secret-receiver/;
+const SIGNING_SECRET = 'whsec_SECRET-PAYLOAD-KEY';
 const PAGES = [
   '/',
   '/events',
@@ -25,7 +26,10 @@ const PAGES = [
   '/endpoints',
   '/endpoints/ep1',
   '/endpoints/ep1?status=FAILED',
+  '/endpoints/ep1/edit',
 ];
+// A page with no data of its own, but behind the login like the others.
+const FORM_PAGE = '/endpoints/new';
 
 // ---- the fake API -----------------------------------------------------------
 
@@ -85,11 +89,14 @@ const answers: [RegExp, unknown][] = [
   ],
   [/^\/v1\/endpoints\/ep1$/, endpoint],
   [/^\/v1\/endpoints\?/, { data: [endpoint], nextCursor: null }],
+  [/^\/v1\/endpoints$/, { ...endpoint, secret: SIGNING_SECRET }],
 ];
 
 const calls: string[] = [];
 /** What the API was asked to change. */
 const changes = () => calls.filter((call) => !call.startsWith('GET '));
+/** While a test sets this, the API refuses every change with these messages. */
+let refusal: string[] | undefined;
 /** While a test sets this, the API takes this many milliseconds to answer. */
 let delay = 0;
 const api = createServer((req, res) => {
@@ -98,6 +105,11 @@ const api = createServer((req, res) => {
 });
 
 function answer(req: IncomingMessage, res: ServerResponse) {
+  if (refusal && req.method !== 'GET') {
+    res.writeHead(400, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ message: refusal }));
+    return;
+  }
   const found = answers.find(([path]) => path.test(req.url ?? ''));
   res.writeHead(found ? 200 : 404, { 'content-type': 'application/json' });
   res.end(JSON.stringify(found ? found[1] : { message: 'Not found' }));
@@ -203,6 +215,36 @@ async function logIn(
   return post(`${base}/login`, [...fields, ['password', password]], headers);
 }
 
+/**
+ * Submits a form as the page's script does: the action's id in a header, and as
+ * the body its arguments the way React writes them. The form's fields come
+ * first, under a prefix; then the bound arguments, with "$K1" for the form.
+ */
+function postAsScript(
+  url: string,
+  fields: [string, string][],
+  headers: Record<string, string> = {},
+) {
+  const [, action] = fields.find(([name]) => name.endsWith(':0'))!;
+  const [, bound] = fields.find(([name]) => name.endsWith(':1'))!;
+  const body = new FormData();
+  for (const [name, value] of fields) {
+    if (!name.startsWith('$ACTION')) body.append(`_1_${name}`, value);
+  }
+  body.append('0', JSON.stringify([...JSON.parse(bound), '$K1']));
+  return fetch(url, {
+    method: 'POST',
+    headers: {
+      origin: new URL(url).origin,
+      accept: 'text/x-component',
+      'next-action': JSON.parse(action).id,
+      ...headers,
+    },
+    body,
+    redirect: 'manual',
+  });
+}
+
 /** The `Set-Cookie` line of the session cookie, if the response has one. */
 const sessionCookie = (response: Response) =>
   response.headers.getSetCookie().find((line) => line.startsWith(`${COOKIE}=`));
@@ -271,6 +313,9 @@ describe('the dashboard with a password', () => {
       assert.match(body, DATA, path);
       assert.match(body, />Log out<\/button>/, path);
     }
+    const form = await get(base + FORM_PAGE, { cookie });
+    assert.equal(form.response.status, 200);
+    assert.match(form.body, />Create endpoint<\/button>/);
   });
 
   it('sends each page whole, so it can be read without JavaScript', async () => {
@@ -278,7 +323,7 @@ describe('the dashboard with a password', () => {
     // and the page after it in a hidden block that only a script reveals.
     delay = 100;
     try {
-      for (const path of PAGES.slice(1)) {
+      for (const path of [...PAGES.slice(1), FORM_PAGE]) {
         const { body } = await get(base + path, { cookie });
         const main = body.slice(body.indexOf('<main'), body.indexOf('</main>'));
         assert.match(main, /<h1/, path);
@@ -297,7 +342,9 @@ describe('the dashboard with a password', () => {
   });
 
   it('gives a browser without a session nothing, and asks the API nothing', async () => {
-    for (const path of PAGES) await assertShowsNothing(base + path);
+    for (const path of [...PAGES, FORM_PAGE]) {
+      await assertShowsNothing(base + path);
+    }
     assert.deepEqual(calls, []);
   });
 
@@ -318,39 +365,39 @@ describe('the dashboard with a password', () => {
   });
 
   it('runs no Server Action without a session, however it is posted', async () => {
-    const event = (await get(`${base}/events/evt1`, { cookie })).body;
-    const list = (await get(`${base}/endpoints`, { cookie })).body;
+    const page = async (path: string) =>
+      (await get(base + path, { cookie })).body;
+    const event = await page('/events/evt1');
+    const list = await page('/endpoints');
+    const edit = await page('/endpoints/ep1/edit');
+    const create = await page(FORM_PAGE);
     const forms: [string, [string, string][]][] = [
       ['/events/evt1', formWith(event, 'Replay failed deliveries')],
       ['/events/evt1', formWith(event, 'Replay')],
       ['/endpoints', formWith(list, 'Disable')],
+      [
+        FORM_PAGE,
+        [
+          ...formWith(create, 'Create endpoint'),
+          ['type', 'HTTP'],
+          ['url', 'https://example.com/'],
+        ],
+      ],
+      [
+        '/endpoints/ep1/edit',
+        [
+          ...formWith(edit, 'Save changes'),
+          ['url', 'https://changed.example/'],
+        ],
+      ],
     ];
     calls.length = 0;
 
     // Two ways in: as a browser without JavaScript posts a form, and as the
     // page's script calls it, with the action's id in a header.
-    const asScript = (
-      path: string,
-      fields: [string, string][],
-      session: Record<string, string> = {},
-    ) => {
-      const [, action] = fields.find(([name]) => name.endsWith(':0'))!;
-      const [, bound] = fields.find(([name]) => name.endsWith(':1'))!;
-      return fetch(base + path, {
-        method: 'POST',
-        headers: {
-          origin: base,
-          accept: 'text/x-component',
-          'next-action': JSON.parse(action).id,
-          ...session,
-        },
-        body: bound,
-        redirect: 'manual',
-      });
-    };
     for (const [path, fields] of forms) {
       assert.ok(leadsToLogin(await post(base + path, fields)), path);
-      const response = await asScript(path, fields);
+      const response = await postAsScript(base + path, fields);
       const answer = { response, body: await response.text() };
       assert.ok(leadsToLogin(answer), path);
       assert.doesNotMatch(answer.body, DATA);
@@ -361,16 +408,40 @@ describe('the dashboard with a password', () => {
     // the login's doing.
     for (const [path, fields] of forms) {
       await post(base + path, fields, { cookie });
-      await (await asScript(path, fields, { cookie })).text();
+      await (await postAsScript(base + path, fields, { cookie })).text();
     }
+    const twice = (call: string) => [call, call];
     assert.deepEqual(changes(), [
-      'POST /v1/events/evt1/replay',
-      'POST /v1/events/evt1/replay',
-      'POST /v1/events/evt1/endpoints/ep1/replay',
-      'POST /v1/events/evt1/endpoints/ep1/replay',
-      'PATCH /v1/endpoints/ep1',
-      'PATCH /v1/endpoints/ep1',
+      ...twice('POST /v1/events/evt1/replay'),
+      ...twice('POST /v1/events/evt1/endpoints/ep1/replay'),
+      ...twice('PATCH /v1/endpoints/ep1'),
+      ...twice('POST /v1/endpoints'),
+      ...twice('PATCH /v1/endpoints/ep1'),
     ]);
+  });
+
+  it('gives back what was typed when the API refuses, but never the bot token', async () => {
+    const create = (await get(base + FORM_PAGE, { cookie })).body;
+    const fields: [string, string][] = [
+      ...formWith(create, 'Create endpoint'),
+      ['type', 'TELEGRAM'],
+      ['telegram.botToken', '123456789:SECRET-BOT-TOKEN-abcdefghij'],
+      ['telegram.chatId', 'not-a-chat'],
+      ['description', 'Typed description'],
+    ];
+    refusal = ['telegram.chatId must be a numeric chat ID or @channelusername'];
+    try {
+      const plain = await post(base + FORM_PAGE, fields, { cookie });
+      const script = await postAsScript(base + FORM_PAGE, fields, { cookie });
+      for (const body of [plain.body, await script.text()]) {
+        assert.match(body, /telegram\.chatId must be a numeric chat ID/);
+        assert.match(body, /not-a-chat/);
+        assert.match(body, /Typed description/);
+        assert.doesNotMatch(body, /SECRET-BOT-TOKEN/);
+      }
+    } finally {
+      refusal = undefined;
+    }
   });
 
   it('refuses a wrong password, and says so', async () => {

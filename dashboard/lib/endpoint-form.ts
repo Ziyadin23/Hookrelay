@@ -159,3 +159,14 @@ function openingsOf(name: FieldName): string[] {
     ? ['eventTypes ', 'each event type ']
     : [`${name} `];
 }
+
+/** What the form gets back when it was refused. */
+export type EndpointFormState = {
+  /** What was typed, for the inputs to keep. Never the bot token. */
+  typed: Fields;
+  /** The chosen type (the form for a new endpoint). */
+  type?: string;
+  /** What the form was opened with (the form for an existing one). */
+  was?: Fields;
+  problems: Problems;
+} | null;
