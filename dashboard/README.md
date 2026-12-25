@@ -1,7 +1,8 @@
 # Hookrelay dashboard
 
-A small Next.js app for one Hookrelay application: endpoints (enable/disable,
-dead-letter view), recent events, attempt history per event, and replay.
+A small Next.js app for one Hookrelay application: endpoints (create, edit,
+delete, signing secret, enable/disable, dead-letter view), recent events, attempt
+history per event, and replay.
 
 ```bash
 cp .env.example .env.local   # API URL, an application's API key, a password
@@ -99,6 +100,27 @@ file out of the image, so give settings to the container. `GET /health` answers
 - **Times** are shown relative ("5m ago") and, where exact, in UTC, because the
   pages are rendered on the server and its time zone is not yours.
 
+## Endpoints
+
+"New endpoint" is on the list of endpoints, "Edit" on an endpoint's page, and
+"Delete endpoint" at the bottom of the edit page, in two steps. Deleting takes
+the endpoint's delivery history with it; your events stay. To only stop
+deliveries, disable the endpoint.
+
+- **The forms have no rules of their own.** They send what was typed, and the
+  API's answer is what you read: under the field it names, or above the button.
+  What you typed is kept, except a bot token. That is never sent back to the
+  browser, so paste it again.
+- **An edit sends only what you changed**, so it doesn't undo what somebody else
+  changed meanwhile, or have an unchanged URL checked again. An empty bot token
+  keeps the token and chat ID; to change the chat ID, paste the token as well.
+- **The signing secret** (HTTP endpoints) is not in the page until you press
+  "Show secret". "Rotate secret…" makes a new one, and for 24 hours every request
+  is signed with both. "Copy" is there over HTTPS or on `localhost`; elsewhere,
+  select the secret and copy it.
+- **Without JavaScript** the forms and buttons still work. Only "Copy" and the
+  event page's refresh need it.
+
 ## Replay
 
 A replay creates a new delivery, so the dashboard offers it only where the API
@@ -132,5 +154,5 @@ while it is pending, the API refuses a second one, and the page shows why.
 | Command | |
 |---|---|
 | `npm test` | Unit tests for the helpers in `lib/` (`node --test`) |
-| `npm run test:e2e` | The login on the built app (`npm run build` first), against a fake API: without a session no page or Server Action reaches it |
+| `npm run test:e2e` | The built app (`npm run build` first) against a fake API: without a session no page or Server Action reaches it, and each page arrives whole, readable without JavaScript |
 | `npm run lint` / `typecheck` / `build` | Same checks CI runs |

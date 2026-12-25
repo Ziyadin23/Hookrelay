@@ -3,6 +3,14 @@
 import { notFound, redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { api, ApiError, isResourceId } from '@/lib/api';
+import {
+  createBody,
+  readFields,
+  sortMessages,
+  updateBody,
+  type EndpointFormState,
+  type Fields,
+} from '@/lib/endpoint-form';
 import { readLoginConfig } from '@/lib/login-config';
 import { createLoginThrottle } from '@/lib/login-throttle';
 import {
@@ -12,6 +20,7 @@ import {
 } from '@/lib/replay';
 import { endSession, startSession } from '@/lib/session';
 import { samePassword } from '@/lib/session-token';
+import type { Endpoint } from '@/lib/types';
 
 // Server Actions: run on the dashboard's server, where the API key lives.
 // An exported Server Action is a public POST endpoint, and action.bind(null, id)
@@ -23,8 +32,8 @@ import { samePassword } from '@/lib/session-token';
 // disabled; 404: it was deleted) is not an error of the dashboard: the action
 // RETURNS the message and the form shows it next to the button. A thrown error
 // goes to the error boundary, and in production Next.js hides its message.
-// Each action is used with useActionState, so it takes the previous state and
-// the form data first (unused).
+// Each action is used with useActionState, so after its own arguments it takes
+// the previous state and the form data.
 //
 // The login is checked in lib/api.ts, so an action that calls the API needs no
 // check of its own: without a session it redirects to /login.
@@ -92,6 +101,110 @@ export async function setEndpointEnabled(
     revalidatePath(`/endpoints/${endpointId}`);
     return enabled ? 'Endpoint enabled' : 'Endpoint disabled';
   });
+}
+
+// ---- endpoints ---------------------------------------------------------------
+
+/**
+ * The form again, with what was typed and why the API refused it. The bot token
+ * is left out: a secret that was sent never comes back to the browser.
+ */
+function refused(
+  error: unknown,
+  typed: Fields,
+  rest: { type?: string; was?: Fields },
+): EndpointFormState {
+  if (!(error instanceof ApiError)) throw error;
+  const problems =
+    error.status === 400
+      ? sortMessages(error.messages)
+      : { fields: {}, rest: [replayErrorMessage(error.status, error.message)] };
+  return {
+    ...rest,
+    typed: { ...typed, 'telegram.botToken': '' },
+    problems,
+  };
+}
+
+export async function createEndpoint(
+  _previous: EndpointFormState,
+  form: FormData,
+): Promise<EndpointFormState> {
+  const type = String(form.get('type'));
+  const typed = readFields(form);
+  let created: Endpoint;
+  try {
+    created = await api.createEndpoint(createBody(type, typed));
+  } catch (error) {
+    return refused(error, typed, { type });
+  }
+  revalidatePath('/endpoints');
+  redirect(`/endpoints/${created.id}?created=1`);
+}
+
+export async function updateEndpoint(
+  endpointId: string,
+  _previous: EndpointFormState,
+  form: FormData,
+): Promise<EndpointFormState> {
+  requireIds(endpointId);
+  const typed = readFields(form);
+  const was = readFields(form, 'was.'); // what the form was opened with
+  const body = updateBody(typed, was);
+  if (Object.keys(body).length === 0) redirect(`/endpoints/${endpointId}`);
+  try {
+    await api.updateEndpoint(endpointId, body);
+  } catch (error) {
+    return refused(error, typed, { was });
+  }
+  revalidatePath('/endpoints');
+  revalidatePath(`/endpoints/${endpointId}`);
+  redirect(`/endpoints/${endpointId}?saved=1`);
+}
+
+export async function deleteEndpoint(
+  endpointId: string,
+  _previous: ActionState,
+  _form: FormData,
+): Promise<ActionState> {
+  requireIds(endpointId);
+  return report(async () => {
+    await api.deleteEndpoint(endpointId);
+    revalidatePath('/endpoints');
+    // It leaves by throwing, which report() lets through.
+    redirect('/endpoints?deleted=1');
+  });
+}
+
+export type SecretState =
+  { secret: string; oldSecretValidUntil?: string } | { error: string } | null;
+
+/**
+ * "Show secret" and "Rotate secret" are one action, so that the page holds one
+ * answer, the latest.
+ */
+export async function signingSecret(
+  endpointId: string,
+  _previous: SecretState,
+  form: FormData,
+): Promise<SecretState> {
+  requireIds(endpointId);
+  try {
+    if (form.get('rotate')) {
+      const rotated = await api.rotateEndpointSecret(endpointId);
+      return {
+        secret: rotated.secret,
+        oldSecretValidUntil: rotated.previousSecretValidUntil,
+      };
+    }
+    const { secret } = await api.getEndpointSecret(endpointId);
+    return { secret };
+  } catch (error) {
+    if (error instanceof ApiError) {
+      return { error: replayErrorMessage(error.status, error.message) };
+    }
+    throw error;
+  }
 }
 
 // ---- the login (no API call, so no session is needed) ------------------------

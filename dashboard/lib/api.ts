@@ -14,12 +14,15 @@ import type {
 
 export class ApiError extends Error {
   readonly status: number;
+  /** What was said, one message each: a 400 from validation can have several. */
+  readonly messages: string[];
 
   // Not `readonly status` in the parameters: Node, which runs the tests,
   // can't strip that TypeScript shorthand.
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, messages = [message]) {
     super(message);
     this.status = status;
+    this.messages = messages;
   }
 }
 
@@ -116,11 +119,12 @@ async function request<T>(
     const body = (await response.json().catch(() => null)) as {
       message?: string | string[];
     } | null;
-    const message = Array.isArray(body?.message)
-      ? body.message.join('; ')
-      : (body?.message ?? response.statusText);
-    throw new ApiError(response.status, message);
+    // One message, or, from the API's validation, a list of them.
+    const messages = [body?.message ?? response.statusText].flat();
+    throw new ApiError(response.status, messages.join('; '), messages);
   }
+  // DELETE answers 204: there is no body to read.
+  if (response.status === 204) return undefined as T;
   try {
     return (await response.json()) as T;
   } catch (error) {
@@ -178,6 +182,23 @@ export const api = {
       method: 'PATCH',
       body: { enabled },
     }),
+  // The two bodies are what was typed (lib/endpoint-form.ts): the API judges it.
+  createEndpoint: (body: Record<string, unknown>) =>
+    request<Endpoint>('/v1/endpoints', { method: 'POST', body }),
+  updateEndpoint: async (id: string, body: Record<string, unknown>) =>
+    request<Endpoint>(`/v1/endpoints/${segment(id)}`, {
+      method: 'PATCH',
+      body,
+    }),
+  deleteEndpoint: async (id: string) =>
+    request<void>(`/v1/endpoints/${segment(id)}`, { method: 'DELETE' }),
+  getEndpointSecret: async (id: string) =>
+    request<{ secret: string }>(`/v1/endpoints/${segment(id)}/secret`),
+  rotateEndpointSecret: async (id: string) =>
+    request<{ secret: string; previousSecretValidUntil: string }>(
+      `/v1/endpoints/${segment(id)}/secret/rotate`,
+      { method: 'POST' },
+    ),
 
   listEvents: (params: { eventType?: string; cursor?: string }) =>
     request<Page<EventListItem>>(

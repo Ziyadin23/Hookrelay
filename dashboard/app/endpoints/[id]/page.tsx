@@ -1,9 +1,15 @@
 import Link from 'next/link';
-import { replayToEndpoint, setEndpointEnabled } from '@/app/actions';
+import {
+  replayToEndpoint,
+  setEndpointEnabled,
+  signingSecret,
+} from '@/app/actions';
 import { ActionForm } from '@/components/ActionForm';
 import { Badge } from '@/components/Badge';
 import { InvalidListParams } from '@/components/InvalidListParams';
+import { Notice } from '@/components/Notice';
 import { TableScroll } from '@/components/TableScroll';
+import { SigningSecret } from '@/components/SigningSecret';
 import { RelativeTime } from '@/components/Time';
 import { withApiProblem } from '@/components/withApiProblem';
 import { api } from '@/lib/api';
@@ -12,7 +18,7 @@ import { parseListParams, type SearchParams } from '@/lib/list-params';
 import { orBadRequest, orNotFound } from '@/lib/load';
 import { nextPageHref } from '@/lib/pager';
 import { isReplayedFailure, replayEligibility } from '@/lib/replay';
-import type { DeliveryStatus } from '@/lib/types';
+import type { DeliveryStatus, Endpoint } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,7 +37,8 @@ export default withApiProblem(async function EndpointPage({
   searchParams: Promise<SearchParams>;
 }) {
   const { id } = await params;
-  const { status: rawStatus, cursor } = parseListParams(await searchParams);
+  const query = await searchParams;
+  const { status: rawStatus, cursor } = parseListParams(query);
   const status = FILTERS.find((f) => f.status === rawStatus)?.status;
   const [endpoint, deliveries] = await Promise.all([
     orNotFound(api.getEndpoint(id)),
@@ -46,6 +53,8 @@ export default withApiProblem(async function EndpointPage({
         <Link href="/endpoints">Endpoints</Link> /{' '}
         <span className="mono">{endpoint.id}</span>
       </p>
+      {query.created !== undefined && <Notice>Endpoint created.</Notice>}
+      {query.saved !== undefined && <Notice>Changes saved.</Notice>}
       <div className="page-header">
         <div>
           <h1 className="break">{destination(endpoint)}</h1>
@@ -65,13 +74,30 @@ export default withApiProblem(async function EndpointPage({
             )}
           </p>
         </div>
-        <ActionForm
-          action={setEndpointEnabled.bind(null, endpoint.id, !endpoint.enabled)}
-          variant={endpoint.enabled ? 'danger' : 'primary'}
-        >
-          {endpoint.enabled ? 'Disable' : 'Enable'}
-        </ActionForm>
+        <div className="header-actions">
+          <Link
+            href={`/endpoints/${endpoint.id}/edit`}
+            className="button button-secondary"
+          >
+            Edit
+          </Link>
+          <ActionForm
+            action={setEndpointEnabled.bind(
+              null,
+              endpoint.id,
+              !endpoint.enabled,
+            )}
+            variant={endpoint.enabled ? 'danger' : 'primary'}
+          >
+            {endpoint.enabled ? 'Disable' : 'Enable'}
+          </ActionForm>
+        </div>
       </div>
+
+      {/* Requests to Telegram aren't signed. */}
+      {endpoint.type === 'HTTP' && (
+        <SigningSecret action={signingSecret.bind(null, endpoint.id)} />
+      )}
 
       <nav className="tabs" aria-label="Filter deliveries by status">
         {FILTERS.map((filter) => (
@@ -92,7 +118,11 @@ export default withApiProblem(async function EndpointPage({
       {deliveries === null ? (
         <InvalidListParams firstPage={`/endpoints/${id}`} />
       ) : deliveries.data.length === 0 ? (
-        <p className="empty">Nothing here.</p>
+        status || cursor ? (
+          <p className="empty">Nothing here.</p>
+        ) : (
+          <NextSteps endpoint={endpoint} />
+        )
       ) : (
         <TableScroll label="Deliveries">
           <table>
@@ -184,3 +214,34 @@ export default withApiProblem(async function EndpointPage({
     </>
   );
 });
+
+/** What to do with an endpoint that nothing has been sent to yet. */
+function NextSteps({ endpoint }: { endpoint: Endpoint }) {
+  // One type as the example: the whole list is in the header.
+  const [type] = endpoint.eventTypes;
+  const send = (
+    <>
+      Send an event{type && ` it is subscribed to, such as ${type},`} with{' '}
+      <code>POST /v1/events</code>.
+    </>
+  );
+  return (
+    <section className="panel" aria-labelledby="next-steps">
+      <h2 id="next-steps">No deliveries yet</h2>
+      {!endpoint.enabled && (
+        <p>Enable the endpoint first: a disabled one receives nothing.</p>
+      )}
+      {endpoint.type === 'HTTP' ? (
+        <ol>
+          <li>Copy the signing secret above into your receiver.</li>
+          <li>
+            Have the receiver check it: see “How to verify a webhook” above.
+          </li>
+          <li>{send}</li>
+        </ol>
+      ) : (
+        <p>{send} It arrives in the chat.</p>
+      )}
+    </section>
+  );
+}

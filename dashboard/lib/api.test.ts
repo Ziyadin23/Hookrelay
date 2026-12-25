@@ -52,6 +52,11 @@ describe('ids in API paths', () => {
     await api.listAttempts(EVENT_ID);
     await api.replayFailed(EVENT_ID);
     await api.replayToEndpoint(EVENT_ID, ENDPOINT_ID);
+    await api.createEndpoint({ url: 'https://example.com/' });
+    await api.updateEndpoint(ENDPOINT_ID, { description: null });
+    await api.deleteEndpoint(ENDPOINT_ID);
+    await api.getEndpointSecret(ENDPOINT_ID);
+    await api.rotateEndpointSecret(ENDPOINT_ID);
 
     const endpoint = `http://api.test/v1/endpoints/${ENDPOINT_ID}`;
     const event = `http://api.test/v1/events/${EVENT_ID}`;
@@ -63,6 +68,11 @@ describe('ids in API paths', () => {
       { method: 'GET', url: `${event}/attempts` },
       { method: 'POST', url: `${event}/replay` },
       { method: 'POST', url: `${event}/endpoints/${ENDPOINT_ID}/replay` },
+      { method: 'POST', url: 'http://api.test/v1/endpoints' },
+      { method: 'PATCH', url: endpoint },
+      { method: 'DELETE', url: endpoint },
+      { method: 'GET', url: `${endpoint}/secret` },
+      { method: 'POST', url: `${endpoint}/secret/rotate` },
     ]);
   });
 
@@ -81,6 +91,10 @@ describe('ids in API paths', () => {
       () => api.replayFailed(CRAFTED_ID),
       () => api.replayToEndpoint(CRAFTED_ID, ENDPOINT_ID),
       () => api.replayToEndpoint(EVENT_ID, CRAFTED_ID),
+      () => api.updateEndpoint(CRAFTED_ID, {}),
+      () => api.deleteEndpoint(CRAFTED_ID),
+      () => api.getEndpointSecret(CRAFTED_ID),
+      () => api.rotateEndpointSecret(CRAFTED_ID),
     ];
     for (const call of withBadId) await assert.rejects(call(), isNotFound);
     assert.deepEqual(calls, []);
@@ -144,6 +158,46 @@ describe('the id rule', () => {
       assert.deepEqual(calls, []);
     });
   }
+});
+
+describe('what the API answers', () => {
+  const answerWith = (response: Response) => {
+    globalThis.fetch = (async () => response) as typeof fetch;
+  };
+  const failure = (status: number, message: unknown) =>
+    answerWith(Response.json({ message }, { status }));
+
+  it('keeps each message of a 400, and joins them for the pages', async () => {
+    failure(400, ['url must be a URL address', 'eventTypes must be an array']);
+    await assert.rejects(api.createEndpoint({}), (error: unknown) => {
+      assert.ok(error instanceof ApiError);
+      assert.equal(error.status, 400);
+      assert.deepEqual(error.messages, [
+        'url must be a URL address',
+        'eventTypes must be an array',
+      ]);
+      assert.equal(
+        error.message,
+        'url must be a URL address; eventTypes must be an array',
+      );
+      return true;
+    });
+  });
+
+  it('has one message when the API sends one', async () => {
+    failure(409, 'Too many endpoints');
+    await assert.rejects(api.createEndpoint({}), (error: unknown) => {
+      assert.ok(error instanceof ApiError);
+      assert.deepEqual(error.messages, ['Too many endpoints']);
+      return true;
+    });
+  });
+
+  // DELETE answers 204 No Content.
+  it('takes an answer without a body for a success', async () => {
+    answerWith(new Response(null, { status: 204 }));
+    assert.equal(await api.deleteEndpoint(ENDPOINT_ID), undefined);
+  });
 });
 
 describe('the timeout on API calls', () => {

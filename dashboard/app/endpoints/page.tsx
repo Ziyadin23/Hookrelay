@@ -3,6 +3,7 @@ import { setEndpointEnabled } from '@/app/actions';
 import { ActionForm } from '@/components/ActionForm';
 import { Badge } from '@/components/Badge';
 import { InvalidListParams } from '@/components/InvalidListParams';
+import { Notice } from '@/components/Notice';
 import { TableScroll } from '@/components/TableScroll';
 import { withApiProblem } from '@/components/withApiProblem';
 import { api } from '@/lib/api';
@@ -18,19 +19,25 @@ export default withApiProblem(async function EndpointsPage({
 }: {
   searchParams: Promise<SearchParams>;
 }) {
-  const { cursor } = parseListParams(await searchParams);
+  const query = await searchParams;
+  const { cursor } = parseListParams(query);
   const endpoints = await orBadRequest(api.listEndpoints({ cursor }));
 
   return (
     <>
+      {query.deleted !== undefined && <Notice>Endpoint deleted.</Notice>}
       <div className="page-header">
         <h1>Endpoints</h1>
+        <Link href="/endpoints/new" className="button button-primary">
+          New endpoint
+        </Link>
       </div>
       {endpoints === null ? (
         <InvalidListParams firstPage="/endpoints" />
       ) : endpoints.data.length === 0 ? (
         <p className="empty">
-          No endpoints yet. Create one with POST /v1/endpoints.
+          No endpoints yet. <Link href="/endpoints/new">Create one</Link> to
+          start receiving events.
         </p>
       ) : (
         <TableScroll label="Endpoints">
