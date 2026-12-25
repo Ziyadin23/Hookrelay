@@ -294,7 +294,7 @@ JSON, and authenticate with `Authorization: Bearer <key>`.
 | POST | `/v1/events/:id/replay` | app | New delivery to each endpoint whose delivery FAILED |
 | POST | `/v1/events/:id/endpoints/:endpointId/replay` | app | New delivery to one endpoint, any status |
 | POST | `/v1/events/:id/endpoints/:endpointId/retry` | app | Brings forward the next attempt of a waiting delivery: `202` with the delivery, `409` if none is waiting or the endpoint is disabled, `503` if Redis doesn't confirm it *(addition, #128)* |
-| GET | `/v1/stats` | app | `?hours=` 1 to 168 (default 24): for the deliveries created in that time, counts (total and per time bucket), p50/p95 time to success, and the failing and disabled endpoints. `503` if a query exceeds 2 s *(addition, #132)* |
+| GET | `/v1/stats` | app | `?hours=` 1 to 168 (default 24): for the deliveries created in that time, counts (total and per time bucket), p50/p95 time to success, and the endpoints that are failing or were disabled by Hookrelay; also since when a delivery has waited for its first attempt. `503` if a query exceeds 2 s *(addition, #132)* |
 | GET | `/docs` | none | OpenAPI (Phase 4) |
 
 **Two kinds of key.** The spec doesn't say who creates applications. An app's own
@@ -867,7 +867,10 @@ Changes made during Phase 7:
     `deliveries` when asked, not kept in a summary table, which would add a write
     to the delivery path or a job that has to be kept right. Postgres cancels any
     of its statements after 2 s (`503`). Test sends are left out: pressing "Send
-    test event" must not make the overview say that something is wrong.
+    test event" must not make the overview say that something is wrong. Failures
+    alone would show an outage hours late (a timeout or 5xx stays `PENDING` until
+    the retries run out), so it also counts `retrying` deliveries and says since
+    when one has waited for its first attempt.
 
 ## 9. Known limitations (to go in the README)
 

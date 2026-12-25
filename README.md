@@ -235,18 +235,25 @@ everything being delivered, and if not, what needs me?" about the deliveries
 
 - `totals` of `succeeded`, `failed` and `pending`, and the same per time bucket in
   `buckets` (5 minutes to 6 hours long, by the hours asked for), the empty ones
-  included.
+  included. `retrying` is the part of `pending` that has failed at least once:
+  during an outage it grows hours before anything counts as `failed`.
 - `latencyMs`: the p50 and p95 of the time from creation to success, retries
   included (`null` when nothing succeeded).
-- `failingEndpoints`: endpoints with dead letters that nobody has dealt with, worst
-  first. A replay replaces the dead letter, so the endpoint leaves the list
-  (unless the replay fails too), while `totals.failed` still counts what happened.
-- `disabledEndpoints`, the most recently disabled first.
+- `waitingSince`: when the oldest delivery without any attempt was created,
+  however long ago. If that is long ago, the worker is probably not running, or a
+  rate limit is too low.
+- `failingEndpoints`: endpoints with dead letters that nobody has dealt with, with
+  deliveries being retried, or that Hookrelay disabled (one you switched off
+  yourself is not listed). Those that need a person come first: dead letters or
+  disabled. A replay replaces a dead letter, so it no longer counts against the
+  endpoint (unless the replay fails too), while `totals.failed` still counts what
+  happened.
 
-Both lists hold at most 10; `failingEndpointCount` and `disabledEndpointCount`
-say how many there are. Test sends are not counted. It is computed from the
-deliveries when you ask, and Postgres cancels any query of it that runs longer
-than 2 s: the answer is then `503`, so ask for fewer hours.
+The list holds at most 10; `failingEndpointCount` says how many there are, and
+`needsAttentionCount` how many of those need a person. Test sends are not counted.
+It is all computed from the deliveries when you ask, and Postgres cancels any
+query of it that runs longer than 2 s: the answer is then `503`, so ask for fewer
+hours.
 
 **404.** Another application's resources answer 404, and so does an ID in the
 path that can't be one of ours (anything but 1 to 64 letters, digits, `_` and
