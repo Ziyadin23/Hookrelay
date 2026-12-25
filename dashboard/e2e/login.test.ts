@@ -125,6 +125,7 @@ async function startDashboard(settings: Record<string, string>) {
         NEXT_TELEMETRY_DISABLED: '1',
         HOOKRELAY_API_URL: `http://127.0.0.1:${(api.address() as AddressInfo).port}`,
         HOOKRELAY_API_KEY: 'test-key',
+        HOOKRELAY_API_KEY_FILE: '',
         // Set, even when empty, so that a .env.local can't fill them in.
         DASHBOARD_PASSWORD: '',
         DASHBOARD_LOGIN: '',
@@ -399,11 +400,13 @@ describe('the dashboard with a password', () => {
   });
 
   it('shows only what to set while there is no password', async () => {
-    const unset = await startDashboard({});
+    // The first `docker compose --profile app up`: no password, and no key.
+    const unset = await startDashboard({ HOOKRELAY_API_KEY: '' });
     try {
       await assertShowsNothing(`${unset.url}/events`, cookie);
       const { body } = await get(`${unset.url}/login`);
       assert.match(body, /DASHBOARD_PASSWORD is not set/);
+      assert.match(body, /HOOKRELAY_API_KEY/); // both at once
       assert.doesNotMatch(body, DATA);
       assert.doesNotMatch(body, /<input[^>]*type="password"/);
       assert.deepEqual(calls, []);
