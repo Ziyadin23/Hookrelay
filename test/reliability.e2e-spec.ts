@@ -691,7 +691,7 @@ describe('Reliability', () => {
   describe('replay', () => {
     it('POST /v1/events/:id/replay re-delivers a dead-lettered event once the receiver is fixed', async () => {
       await createEndpoint();
-      receiver.respondWith({ status: 410 });
+      receiver.respondWith({ status: 400 });
       const event = await sendEvent();
       const [original] = await settled(event.id);
       expect(original.status).toBe('FAILED');
@@ -740,7 +740,7 @@ describe('Reliability', () => {
       '%s answers 404, not 500, when the event is deleted while the replay is being created',
       async (_name, path) => {
         const endpoint = await createEndpoint();
-        receiver.respondWith({ status: 410 });
+        receiver.respondWith({ status: 400 });
         const event = await sendEvent();
         await settled(event.id);
 

@@ -78,6 +78,7 @@ explicit design because it's easier to reason about and to explain.
 │   │   ├── delivery.processor.ts    # BullMQ worker: one job = one attempt
 │   │   ├── http-sender.ts           # fetch + timeout + response classification
 │   │   ├── retry-policy.ts          # schedule + full jitter (pure function)
+│   │   ├── retry-after.ts           # what a receiver asks us to wait (pure functions)
 │   │   └── reconciler.ts            # re-enqueues stuck PENDING deliveries
 │   ├── signing/                 # sign() + verifyWebhook() (pure, no Nest)
 │   └── rate-limit/              # Redis token bucket (Lua script)
@@ -395,8 +396,9 @@ process({ deliveryId, attemptNumber }):
       update Delivery WHERE attemptCount = attemptNumber - 1   # optimistic lock
           SUCCESS                      → SUCCEEDED; endpoint.consecutiveFailures = 0
           PERMANENT or last attempt    → FAILED;    endpoint.consecutiveFailures += 1
-                                                    (auto-disable at N)
+                                                    (auto-disable at N, at once on 410)
           RETRYABLE                    → nextAttemptAt = now + jitter(schedule[n])
+                                                           + Retry-After (24h at most)
   after commit, if retrying: enqueue { deliveryId, attemptNumber + 1 } with that delay
 ```
 
@@ -468,6 +470,14 @@ same moment too, and knock it over again just as it recovers (the
 **Consequence to be aware of:** full jitter makes the *average* delay half the
 scheduled one, so the expected total retry window is about 8.7h instead of 17.5h,
 and any single retry could fire almost immediately. *(Open question 5.)*
+
+*Added in #129:* a retryable answer can name a time, with `Retry-After` (seconds
+or an HTTP date) or Telegram's `parameters.retry_after`. The next attempt waits
+`min(asked, 24h) + jitter(schedule[n])`: the sum, so that it is never early and
+deliveries told the same thing don't come back together
+([ADR 0004](adr/0004-full-jitter.md)). `nextAttemptAt` and the job's delay come
+from that one number. The schedule alone decides how many attempts there are,
+and only the delivery that was told waits, not the whole endpoint.
 
 ### 5.5 Reconciler
 
@@ -563,6 +573,11 @@ When a delivery ends as FAILED, we atomically increment
 `disabledReason = "Auto-disabled after 5 consecutive failed deliveries"`. Any
 SUCCEEDED delivery resets the counter to 0. This counts failed *events*
 (deliveries), not individual attempts, as the spec says.
+
+*Added in #129:* an HTTP endpoint that answers **410 Gone** is disabled in the
+same transaction, whatever the counter says, with a reason that names the 410.
+The update only matches while the endpoint still has the URL that answered, so a
+late 410 from an old URL can't disable one that was fixed and re-enabled.
 
 ### 5.9 Per-endpoint concurrency limit: leases in Redis
 
@@ -800,6 +815,9 @@ Changes made during Phase 7:
     endpoint row is locked first (`FOR NO KEY UPDATE`), so two calls at once
     don't send twice, and events the retention purge is deleting are skipped
     (`FOR KEY SHARE SKIP LOCKED`). The jobs are queued after the commit.
+44. **`Retry-After` and `410 Gone`** (#129, Standard Webhooks asks for both). A
+    retry waits as long as the receiver asked plus our jittered delay (§5.4); a
+    410 disables an HTTP endpoint at once (§5.8). The plan had neither.
 
 ## 9. Known limitations (to go in the README)
 

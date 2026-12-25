@@ -278,12 +278,22 @@ payload's own data or the envelope `timestamp` if order matters.
 |---|---|
 | 2xx | `SUCCEEDED` |
 | 5xx, 408, 429, timeout (10s), connection or DNS error | Retry |
+| 410 Gone | `FAILED`, and an HTTP endpoint is disabled at once |
 | other 4xx, 3xx (redirects aren't followed) | `FAILED` immediately: same request, same answer |
 
 Default schedule: **immediately, then 5s, 5m, 30m, 2h, 5h, 10h** (7 attempts),
 set with `RETRY_SCHEDULE`. Each delay uses **full jitter**: a random wait between 0
 and that delay, so retries after an outage don't all hit the receiver at once
 ([ADR 0004](docs/adr/0004-full-jitter.md)).
+
+**A receiver can ask us to wait.** A retryable answer may say when to come back,
+in a `Retry-After` header (whole seconds or an HTTP date) or, from Telegram, as
+`retry_after` in the body of its 429. The next attempt then waits that long, 24
+hours at most, **plus** the usual random delay: it is never early, and
+deliveries that were told the same thing don't come back in the same instant.
+The schedule still decides how many attempts there are, and a value we can't
+read is ignored. It holds back that one delivery, not the endpoint (see Known
+limitations).
 
 After the last attempt the delivery is `FAILED` (dead-letter). An endpoint with
 **5 dead-lettered deliveries in a row** (`ENDPOINT_DISABLE_THRESHOLD`) is disabled,
@@ -292,6 +302,12 @@ with the reason recorded; a success resets the streak. Re-enable it with
 [replay what it missed](#replaying-what-an-endpoint-missed). Rate-limited
 deliveries wait for a token without using up an attempt (see Known limitations
 for a limit that changes while they wait).
+
+**410 Gone means stop.** An HTTP endpoint that answers it is disabled at once,
+without waiting for five failures, and its `disabledReason` says so. Deliveries
+still waiting for it are dead-lettered unsent when their turn comes. Fix the
+receiver or the URL and enable it again as above. A late 410 from a URL the
+endpoint no longer has does not disable it.
 
 **One slow receiver can't hold up the others.** At most `ENDPOINT_MAX_CONCURRENCY`
 attempts (default 5) to the same endpoint are in flight at once, counted across
@@ -505,6 +521,11 @@ The full plan and every deviation from it: [`docs/PLAN.md`](docs/PLAN.md).
   deliveries already waiting stay asleep until their reserved slots, so that
   backlog drains at the old pace. Disabling the endpoint is the same: its waiting
   deliveries are dead-lettered as their slots come, not at once.
+- **`Retry-After` holds back one delivery, not the endpoint.** Only the delivery
+  that was told to wait waits: others to the same endpoint still go out when they
+  are due, are told the same, and use up an attempt doing it. A
+  `rateLimitPerSecond` slows the whole endpoint, but only down to 1 a second,
+  which is still more than Telegram allows a bot in a group (about 20 a minute).
 - **The dashboard's login is one shared password:** no user accounts and no audit
   trail. A stolen session cookie works until it expires (12 h) or the password
   changes, and someone flooding it with wrong passwords can keep you from logging

@@ -207,23 +207,44 @@ describe('Telegram destination', () => {
       });
     });
 
-    it('retries when Telegram says "too many requests" (429)', async () => {
-      await createTelegramEndpoint({ rateLimitPerSecond: 100 }).expect(201);
-      let calls = 0;
-      telegram.respondWith(() =>
-        ++calls === 1
-          ? {
-              status: 429,
-              body: '{"ok":false,"error_code":429,"parameters":{"retry_after":1}}',
-            }
-          : telegramOk,
-      );
+    // Telegram says how long to wait in the body; the header counts too.
+    it.each([
+      ['body', { body: '{"ok":false,"parameters":{"retry_after":1}}' }],
+      ['header', { headers: { 'retry-after': '1' } }],
+    ])(
+      'waits as long as a 429 asks in its %s, then retries',
+      async (_, asked) => {
+        await createTelegramEndpoint({ rateLimitPerSecond: 100 }).expect(201);
+        let calls = 0;
+        telegram.respondWith(() =>
+          ++calls === 1 ? { status: 429, ...asked } : telegramOk,
+        );
+        const delivery = await settled((await sendEvent()).id);
+        expect(delivery.status).toBe('SUCCEEDED');
+        expect(delivery.attempts.map((a) => a.outcome)).toEqual([
+          'RETRYABLE_FAILURE',
+          'SUCCESS',
+        ]);
+        // It asked for a second and got at least that, though the schedule alone
+        // would have retried within 50 ms.
+        const [first, second] = telegram.requests;
+        expect(
+          second.receivedAt.getTime() - first.receivedAt.getTime(),
+        ).toBeGreaterThanOrEqual(1000);
+      },
+    );
+
+    // Disabling on 410 is a rule for HTTP endpoints, where the URL is the
+    // receiver's own. Telegram's URL is ours.
+    it('does not disable a Telegram endpoint on 410', async () => {
+      const { body } = await createTelegramEndpoint().expect(201);
+      telegram.respondWith({ status: 410 });
       const delivery = await settled((await sendEvent()).id);
-      expect(delivery.status).toBe('SUCCEEDED');
-      expect(delivery.attempts.map((a) => a.outcome)).toEqual([
-        'RETRYABLE_FAILURE',
-        'SUCCESS',
-      ]);
+      expect(delivery).toMatchObject({ status: 'FAILED', attemptCount: 1 });
+      const endpoint = await api.prisma.endpoint.findUniqueOrThrow({
+        where: { id: body.id },
+      });
+      expect(endpoint).toMatchObject({ enabled: true, consecutiveFailures: 1 });
     });
 
     it('fans out to HTTP and Telegram endpoints alike', async () => {

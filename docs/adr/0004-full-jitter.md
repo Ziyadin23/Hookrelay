@@ -19,6 +19,21 @@ knock the receiver over again as it recovers: a **thundering herd**.
 - Tests can't assert exact times, only ranges. `nextRetryDelayMs` takes an
   injectable random function for unit tests.
 
+## When the receiver names a time (#129)
+A retryable answer can carry `Retry-After` (Telegram: `retry_after` in the
+body). The next attempt waits for that **plus** the jittered delay, not for the
+longer of the two. With the longer, every delivery told "60 seconds" would come
+back at the same instant, which is the herd this decision is about; with the sum
+none comes back early and they are still spread out. What the receiver asks for
+is capped at 24 hours, so it can't park a delivery for a year. Two limits:
+
+- The spread is only as wide as that attempt's scheduled delay: 5 seconds after
+  the first attempt.
+- Only the delivery that was told waits. Others to the same endpoint still go
+  out, are told the same and use up an attempt. Holding back a whole endpoint
+  would need shared state in Redis; `rateLimitPerSecond` slows one down, but
+  only to 1 a second.
+
 ## Alternatives
 - **No jitter:** synchronised retries, as described above.
 - **Equal jitter** (`delay/2 + random(0, delay/2)`): keeps at least half the

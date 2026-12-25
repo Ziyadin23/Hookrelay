@@ -124,7 +124,7 @@ describe('Endpoint deliveries: hasNewerDelivery', () => {
 
   it('is true on the old FAILED row after a successful replay, which ?status=FAILED leaves out', async () => {
     const endpoint = await createEndpoint();
-    receiver.respondWith({ status: 410 });
+    receiver.respondWith({ status: 400 });
     const eventId = await sendEvent();
     await settled(eventId);
     receiver.respondWith({ status: 200 });
@@ -145,7 +145,7 @@ describe('Endpoint deliveries: hasNewerDelivery', () => {
   it('judges each endpoint on its own: a replay to one does not mark the other', async () => {
     const replayedTo = await createEndpoint('/a');
     const leftAlone = await createEndpoint('/b');
-    receiver.respondWith({ status: 410 });
+    receiver.respondWith({ status: 400 });
     const eventId = await sendEvent();
     await settled(eventId);
     await ctx
