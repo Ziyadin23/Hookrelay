@@ -265,6 +265,14 @@ describe('the dashboard with a password', () => {
     }
   });
 
+  // The container's health check has no session.
+  it('answers /health to anyone, without asking the API', async () => {
+    const { response, body } = await get(`${base}/health`);
+    assert.equal(response.status, 200);
+    assert.equal(body, 'ok');
+    assert.equal(calls.length, 0);
+  });
+
   it('gives a browser without a session nothing, and asks the API nothing', async () => {
     for (const path of PAGES) await assertShowsNothing(base + path);
     assert.deepEqual(calls, []);
