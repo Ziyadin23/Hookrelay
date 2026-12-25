@@ -1,12 +1,6 @@
 /** Pure (node:crypto only, no Next) so it is unit-testable with node --test. */
 
-import {
-  createHash,
-  createHmac,
-  scrypt,
-  timingSafeEqual,
-} from 'node:crypto';
-import { promisify } from 'node:util';
+import { createHash, createHmac, scrypt, timingSafeEqual } from 'node:crypto';
 
 export const SESSION_LIFETIME_MS = 12 * 60 * 60 * 1000;
 
@@ -20,11 +14,20 @@ export const SESSION_LIFETIME_MS = 12 * 60 * 60 * 1000;
  * salt is fixed because the key must be the same after a restart.
  */
 export function deriveSessionKey(password: string): Promise<Buffer> {
-  return promisify(scrypt)(password, 'hookrelay-dashboard-session', 32, {
+  const options = {
     N: 2 ** 15,
     r: 8,
     p: 3,
-    maxmem: 64 * 1024 * 1024, // the default 32 MiB is just too little for N = 2^15
+    maxmem: 64 * 1024 * 1024, // the default 32 MiB is just too little for this N
+  };
+  return new Promise((resolve, reject) => {
+    scrypt(
+      password,
+      'hookrelay-dashboard-session',
+      32,
+      options,
+      (error, key) => (error ? reject(error) : resolve(key)),
+    );
   });
 }
 

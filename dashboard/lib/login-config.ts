@@ -13,10 +13,9 @@ export type LoginConfig =
  * Which of the three states the dashboard is in, from its environment. A
  * `problem` never repeats what was typed: it is shown to anyone who asks.
  */
-export function readLoginConfig(env: {
-  DASHBOARD_LOGIN?: string;
-  DASHBOARD_PASSWORD?: string;
-}): LoginConfig {
+export function readLoginConfig(
+  env: Record<string, string | undefined>,
+): LoginConfig {
   const setup = (problem: string): LoginConfig => ({
     state: 'setup',
     problem,
@@ -25,14 +24,18 @@ export function readLoginConfig(env: {
   if (env.DASHBOARD_LOGIN === 'off') return { state: 'off' };
   // A typo must not decide this by accident. Empty counts as not set.
   if (env.DASHBOARD_LOGIN) {
-    return setup('DASHBOARD_LOGIN can only be "off". Remove it to keep the login.');
+    return setup(
+      'DASHBOARD_LOGIN can only be "off". Remove it to keep the login.',
+    );
   }
 
   const password = env.DASHBOARD_PASSWORD;
   if (!password) return setup('DASHBOARD_PASSWORD is not set.');
   // The same rule as the API's ADMIN_API_KEY: everyone can read the example.
   if (/^change-me/i.test(password)) {
-    return setup('DASHBOARD_PASSWORD is still the placeholder from .env.example.');
+    return setup(
+      'DASHBOARD_PASSWORD is still the placeholder from .env.example.',
+    );
   }
   if (password.length < MIN_PASSWORD_LENGTH) {
     return setup(

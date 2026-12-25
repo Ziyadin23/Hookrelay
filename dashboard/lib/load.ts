@@ -1,6 +1,6 @@
 import 'server-only';
 import { notFound } from 'next/navigation';
-import { ApiError } from './api';
+import { ApiError } from './api.ts';
 
 /** Turns the API's 404 into the dashboard's not-found page. */
 export async function orNotFound<T>(promise: Promise<T>): Promise<T> {

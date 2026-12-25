@@ -1,5 +1,6 @@
 import 'server-only'; // build fails if this module (and the API key) reaches the browser
 
+import { requireSession } from './session.ts';
 import type {
   Attempt,
   DeliveryStatus,
@@ -65,10 +66,13 @@ function unreachable(error: unknown, baseUrl: string): ApiError {
   );
 }
 
+// The only way out to the API, and so where the login is checked: a page or
+// Server Action added later can't forget it.
 async function request<T>(
   path: string,
   init: { method?: string; body?: unknown } = {},
 ): Promise<T> {
+  await requireSession(); // no session: redirect('/login'), and no call
   const { baseUrl, apiKey } = config();
   let response: Response;
   try {
