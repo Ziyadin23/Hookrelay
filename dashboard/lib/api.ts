@@ -1,5 +1,6 @@
 import 'server-only'; // build fails if this module (and the API key) reaches the browser
 
+import { readFileSync } from 'node:fs';
 import { requireSession } from './session.ts';
 import type {
   Attempt,
@@ -22,9 +23,29 @@ export class ApiError extends Error {
   }
 }
 
+// The key, or else the file that holds it (the convention for Docker secrets).
+// The file is read on every call: it may appear after the dashboard has started,
+// as in the demo (docker-compose.demo.yml).
+function readApiKey(): string | undefined {
+  const { HOOKRELAY_API_KEY: key, HOOKRELAY_API_KEY_FILE: file } = process.env;
+  if (key || !file) return key;
+  try {
+    return readFileSync(file, 'utf8').trim();
+  } catch {
+    return undefined; // config() says so, naming the file
+  }
+}
+
 function config() {
   const baseUrl = process.env.HOOKRELAY_API_URL;
-  const apiKey = process.env.HOOKRELAY_API_KEY;
+  const apiKey = readApiKey();
+  const file = process.env.HOOKRELAY_API_KEY_FILE;
+  if (!apiKey && file) {
+    throw new ApiError(
+      0,
+      `Can't read an API key from HOOKRELAY_API_KEY_FILE (${file}). If everything has just started, try again in a few seconds.`,
+    );
+  }
   if (!baseUrl || !apiKey) {
     throw new ApiError(
       0,
