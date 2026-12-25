@@ -10,12 +10,23 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import {
+  ApiAcceptedResponse,
+  ApiBearerAuth,
+  ApiConflictResponse,
+  ApiNotFoundResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { ApiKeyGuard } from '../auth/api-key.guard.js';
 import type { AuthenticatedApplication } from '../auth/authenticated-request.js';
 import { CurrentApplication } from '../auth/current-application.decorator.js';
 import { PaginationQueryDto } from '../common/pagination.js';
 import { ResourceIdPipe } from '../common/resource-id.pipe.js';
+import { EventsService } from '../events/events.service.js';
+import {
+  ApiIngestRateLimitResponse,
+  IngestRateLimitGuard,
+} from '../rate-limit/ingest-rate-limit.guard.js';
 import {
   CreateEndpointDto,
   ListDeliveriesQueryDto,
@@ -31,7 +42,10 @@ const endpointIdPipe = new ResourceIdPipe('Endpoint');
 @Controller('v1/endpoints')
 @UseGuards(ApiKeyGuard)
 export class EndpointsController {
-  constructor(private readonly endpoints: EndpointsService) {}
+  constructor(
+    private readonly endpoints: EndpointsService,
+    private readonly events: EventsService,
+  ) {}
 
   @Post()
   create(
@@ -72,6 +86,31 @@ export class EndpointsController {
     @Param('id', endpointIdPipe) id: string,
   ) {
     return this.endpoints.rotateSecret(app.id, id);
+  }
+
+  /**
+   * Send a test event to this endpoint only.
+   *
+   * @remarks Stores an event of type `hookrelay.test`, marked `isTest`, with one
+   * delivery: to this endpoint, whatever types it is subscribed to. It is then
+   * delivered like any other (signed, retried, in the attempt log), and a failed
+   * one counts towards disabling the endpoint. Answers with the event as
+   * `GET /v1/events/:id` shows it. It counts against the ingestion rate limit.
+   */
+  @Post(':id/test')
+  @UseGuards(IngestRateLimitGuard) // after the class-level ApiKeyGuard
+  @HttpCode(202)
+  @ApiAcceptedResponse({
+    description: 'The test event is stored; it is delivered asynchronously',
+  })
+  @ApiNotFoundResponse({ description: 'Endpoint not found' })
+  @ApiConflictResponse({ description: 'The endpoint is disabled' })
+  @ApiIngestRateLimitResponse()
+  sendTest(
+    @CurrentApplication() app: AuthenticatedApplication,
+    @Param('id', endpointIdPipe) id: string,
+  ) {
+    return this.events.sendTest(app.id, id);
   }
 
   /**

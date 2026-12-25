@@ -123,6 +123,31 @@ describe('Ingestion rate limit (POST /v1/events)', () => {
       expect(statuses(responses)).toEqual([200, 200, 202, 429]);
     });
 
+    it('counts a test event to an endpoint like any other event', async () => {
+      const auth = await newApp();
+      const endpoint = (
+        await ctx
+          .http()
+          .post('/v1/endpoints')
+          .set(auth)
+          .send({ url: 'https://example.com/hook' })
+          .expect(201)
+      ).body as { id: string };
+      const sendTest = () =>
+        ctx.http().post(`/v1/endpoints/${endpoint.id}/test`).set(auth);
+
+      // One bucket for both routes: two of each, and only three get through.
+      const responses = await Promise.all([
+        sendTest(),
+        sendTest(),
+        send(auth),
+        send(auth),
+      ]);
+
+      expect(statuses(responses)).toEqual([202, 202, 202, 429]);
+      expect(await ctx.prisma.event.count()).toBe(LIMIT);
+    });
+
     it('does not count requests that fail authentication', async () => {
       const auth = await newApp();
       const stranger = appAuth(`hr_${'x'.repeat(43)}`); // well formed, unknown
@@ -134,7 +159,7 @@ describe('Ingestion rate limit (POST /v1/events)', () => {
       expect(statuses(await sendAtOnce(auth, LIMIT))).toEqual([202, 202, 202]);
     });
 
-    it('limits only POST /v1/events: reading and replaying stay available', async () => {
+    it('limits only what creates an event: reading and replaying stay available', async () => {
       const auth = await newApp();
       const responses = await sendAtOnce(auth, 5);
       const { id } = responses.find((r) => r.status === 202)!.body;

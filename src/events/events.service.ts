@@ -30,6 +30,13 @@ const DELIVERY_ENDPOINT_FKEY = 'deliveries_endpoint_id_fkey';
 /** The foreign key from an event to its application (violated if the application is gone). */
 const EVENT_APPLICATION_FKEY = 'events_application_id_fkey';
 
+/**
+ * What `POST /v1/endpoints/:id/test` sends. The type name only describes it:
+ * anyone may send an event of this type, so `isTest` is what marks a test.
+ */
+const TEST_EVENT_TYPE = 'hookrelay.test';
+const TEST_EVENT_PAYLOAD = { message: 'This is a test event from Hookrelay.' };
+
 const eventSelect = {
   id: true,
   eventType: true,
@@ -126,6 +133,45 @@ export class EventsService {
       'event accepted',
     );
     return { event: created.event, replayed: false };
+  }
+
+  /**
+   * Stores a test event with one delivery, to this endpoint only, whatever types
+   * it is subscribed to. From there it is an ordinary delivery (signed, retried,
+   * in the attempt log), so it shows what would happen to a real event.
+   *
+   * The answer is the event as `get` shows it, read before the job is queued:
+   * the delivery is still PENDING in it, however fast the worker is.
+   */
+  async sendTest(applicationId: string, endpointId: string) {
+    let created: { event: EventView; deliveryIds: string[] };
+    try {
+      created = await this.insertWithDeliveries(
+        {
+          applicationId,
+          eventType: TEST_EVENT_TYPE,
+          payload: TEST_EVENT_PAYLOAD,
+          isTest: true,
+        },
+        // Throwing in here rolls the event back: a 404 or 409 stores nothing.
+        async (tx) => {
+          await this.assertEndpointEnabled(tx, applicationId, endpointId);
+          return [endpointId];
+        },
+      );
+    } catch (error) {
+      // Deleted since the check above: the same answer as for an unknown one.
+      if (isForeignKeyViolation(error, DELIVERY_ENDPOINT_FKEY)) {
+        throw new NotFoundException('Endpoint not found');
+      }
+      this.throwIfApplicationDeleted(error, applicationId);
+      throw error;
+    }
+
+    const event = await this.get(applicationId, created.event.id);
+    await this.enqueueFirstAttempts(created.deliveryIds);
+    this.logger.log({ eventId: event.id, endpointId }, 'test event accepted');
+    return event;
   }
 
   /**
