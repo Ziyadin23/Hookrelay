@@ -1,10 +1,15 @@
 import Link from 'next/link';
-import { replayToEndpoint, setEndpointEnabled } from '@/app/actions';
+import {
+  replayToEndpoint,
+  setEndpointEnabled,
+  signingSecret,
+} from '@/app/actions';
 import { ActionForm } from '@/components/ActionForm';
 import { Badge } from '@/components/Badge';
 import { InvalidListParams } from '@/components/InvalidListParams';
 import { Notice } from '@/components/Notice';
 import { TableScroll } from '@/components/TableScroll';
+import { SigningSecret } from '@/components/SigningSecret';
 import { RelativeTime } from '@/components/Time';
 import { withApiProblem } from '@/components/withApiProblem';
 import { api } from '@/lib/api';
@@ -88,6 +93,11 @@ export default withApiProblem(async function EndpointPage({
           </ActionForm>
         </div>
       </div>
+
+      {/* Requests to Telegram aren't signed. */}
+      {endpoint.type === 'HTTP' && (
+        <SigningSecret action={signingSecret.bind(null, endpoint.id)} />
+      )}
 
       <nav className="tabs" aria-label="Filter deliveries by status">
         {FILTERS.map((filter) => (

@@ -176,6 +176,37 @@ export async function deleteEndpoint(
   });
 }
 
+export type SecretState =
+  { secret: string; oldSecretValidUntil?: string } | { error: string } | null;
+
+/**
+ * "Show secret" and "Rotate secret" are one action, so that the page holds one
+ * answer, the latest.
+ */
+export async function signingSecret(
+  endpointId: string,
+  _previous: SecretState,
+  form: FormData,
+): Promise<SecretState> {
+  requireIds(endpointId);
+  try {
+    if (form.get('rotate')) {
+      const rotated = await api.rotateEndpointSecret(endpointId);
+      return {
+        secret: rotated.secret,
+        oldSecretValidUntil: rotated.previousSecretValidUntil,
+      };
+    }
+    const { secret } = await api.getEndpointSecret(endpointId);
+    return { secret };
+  } catch (error) {
+    if (error instanceof ApiError) {
+      return { error: replayErrorMessage(error.status, error.message) };
+    }
+    throw error;
+  }
+}
+
 // ---- the login (no API call, so no session is needed) ------------------------
 
 // One line for the whole process: see lib/login-throttle.ts.

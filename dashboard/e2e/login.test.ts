@@ -90,11 +90,17 @@ const answers: [RegExp, unknown][] = [
   [/^\/v1\/endpoints\/ep1$/, endpoint],
   [/^\/v1\/endpoints\?/, { data: [endpoint], nextCursor: null }],
   [/^\/v1\/endpoints$/, { ...endpoint, secret: SIGNING_SECRET }],
+  [/^\/v1\/endpoints\/ep1\/secret$/, { secret: SIGNING_SECRET }],
+  [
+    /^\/v1\/endpoints\/ep1\/secret\/rotate$/,
+    { secret: SIGNING_SECRET, previousSecretValidUntil: now },
+  ],
 ];
 
 const calls: string[] = [];
-/** What the API was asked to change. */
-const changes = () => calls.filter((call) => !call.startsWith('GET '));
+/** What the API was asked to change, or for a secret. */
+const changes = () =>
+  calls.filter((call) => !call.startsWith('GET ') || call.endsWith('/secret'));
 /** While a test sets this, the API refuses every change with these messages. */
 let refusal: string[] | undefined;
 /** While a test sets this, the API takes this many milliseconds to answer. */
@@ -373,6 +379,7 @@ describe('the dashboard with a password', () => {
       (await get(base + path, { cookie })).body;
     const event = await page('/events/evt1');
     const list = await page('/endpoints');
+    const detail = await page('/endpoints/ep1');
     const edit = await page('/endpoints/ep1/edit');
     const create = await page(FORM_PAGE);
     const forms: [string, [string, string][]][] = [
@@ -395,6 +402,8 @@ describe('the dashboard with a password', () => {
         ],
       ],
       ['/endpoints/ep1/edit', formWith(edit, 'Delete this endpoint')],
+      ['/endpoints/ep1', formWith(detail, 'Show secret')],
+      ['/endpoints/ep1', formWith(detail, 'Rotate secret')],
     ];
     calls.length = 0;
 
@@ -423,6 +432,8 @@ describe('the dashboard with a password', () => {
       ...twice('POST /v1/endpoints'),
       ...twice('PATCH /v1/endpoints/ep1'),
       ...twice('DELETE /v1/endpoints/ep1'),
+      ...twice('GET /v1/endpoints/ep1/secret'),
+      ...twice('POST /v1/endpoints/ep1/secret/rotate'),
     ]);
   });
 
