@@ -312,7 +312,8 @@ describe('sortMessages', () => {
   });
 
   it('files the message about one event type under the event types', () => {
-    const message = 'each event type must match ^[a-zA-Z0-9_.-]{1,100}$';
+    const message =
+      'each event type must be 1 to 100 letters (a-z, A-Z), digits, dots, underscores or hyphens';
     assert.deepEqual(sortMessages([message]), {
       fields: { eventTypes: [message] },
       rest: [],

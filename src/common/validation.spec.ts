@@ -1,5 +1,10 @@
 import { validate } from 'class-validator';
 import {
+  CreateEndpointDto,
+  UpdateEndpointDto,
+} from '../endpoints/dto/endpoint.dto.js';
+import { CreateEventDto, ListEventsQueryDto } from '../events/dto/event.dto.js';
+import {
   IsStorableJson,
   IsStorableText,
   IsZonedDateTime,
@@ -111,5 +116,25 @@ describe('IsZonedDateTime', () => {
     [undefined],
   ])('refuses %p', async (since) => {
     expect(await refused(since)).toBe(true);
+  });
+});
+
+// People read these in the dashboard, so they give the rule in words, not as a
+// regular expression.
+describe('the message about an event type', () => {
+  const RULE =
+    'must be 1 to 100 letters (a-z, A-Z), digits, dots, underscores or hyphens';
+  it.each([
+    ['a new event', new CreateEventDto(), 'eventType'],
+    ['the list filter', new ListEventsQueryDto(), 'eventType'],
+    ['a new endpoint', new CreateEndpointDto(), 'eventTypes'],
+    ['a changed endpoint', new UpdateEndpointDto(), 'eventTypes'],
+  ])('says the rule for %s', async (_label, dto, property) => {
+    const each = property === 'eventTypes';
+    Object.assign(dto, { [property]: each ? ['has space'] : 'has space' });
+    const error = (await validate(dto)).find((e) => e.property === property);
+    expect(Object.values(error?.constraints ?? {})).toEqual([
+      `${each ? 'each event type' : 'eventType'} ${RULE}`,
+    ]);
   });
 });
