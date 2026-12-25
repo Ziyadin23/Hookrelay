@@ -187,7 +187,7 @@ export class StatsService {
  * (deliveries have no application_id, so through its endpoints), created in the
  * window, without test sends.
  *
- * A test send is real delivery, but pressing "Send test event" must not make
+ * A test send is really delivered, but pressing "Send test event" must not make
  * the overview say that something is wrong. Test events are found by their type
  * first, which the index on (application_id, event_type) makes cheap; `is_test`
  * then decides, because anyone may send an event of that type.
