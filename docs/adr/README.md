@@ -15,3 +15,4 @@ what it costs.
 | [0008](0008-endpoint-concurrency-leases.md) | Limit in-flight attempts per endpoint with leases in Redis |
 | [0009](0009-ssrf-dns-pinning.md) | Connect to the address the SSRF guard checked (DNS pinning) |
 | [0010](0010-ingest-rate-limit-fail-open.md) | The ingestion rate limit fails open |
+| [0012](0012-resolve-host-names-with-c-ares.md) | Resolve customers' host names with c-ares, so a silent name server can't stall other lookups |

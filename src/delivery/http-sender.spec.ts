@@ -6,7 +6,7 @@ import {
 } from 'node:http';
 import { isIP, type AddressInfo, type LookupFunction } from 'node:net';
 import { Agent } from 'undici';
-import { systemResolver, type Resolver } from '../security/dns-resolver.js';
+import { createDnsResolver, type Resolver } from '../security/dns-resolver.js';
 import {
   BLOCKED_ADDRESS_CODE,
   createGuardedLookup,
@@ -283,19 +283,22 @@ describe('sendWebhook through a guarded Agent', () => {
     expect(hosts).toEqual([]);
   });
 
-  it('refuses localhost with the real resolver', async () => {
-    const dispatcher = agentWith(createGuardedLookup(systemResolver));
+  it.each(['localhost', 'api.localhost'])(
+    'refuses %s with the real resolver, as a private address',
+    async (host) => {
+      const dispatcher = agentWith(createGuardedLookup(createDnsResolver()));
 
-    const result = await send('localhost', dispatcher);
+      const result = await send(host, dispatcher);
 
-    expect(result).toMatchObject({
-      statusCode: null,
-      error: 'Blocked: URL resolves to a private or reserved address',
-      blockedAddress: expect.stringMatching(/^(127\.0\.0\.1|::1)$/),
-      blocked: true,
-    });
-    expect(hosts).toEqual([]);
-  });
+      expect(result).toMatchObject({
+        statusCode: null,
+        error: 'Blocked: URL resolves to a private or reserved address',
+        blockedAddress: expect.stringMatching(/^(127\.0\.0\.1|::1)$/),
+        blocked: true,
+      });
+      expect(hosts).toEqual([]);
+    },
+  );
 
   it('knows a block by its code, whatever its wording', async () => {
     const reworded = Object.assign(
