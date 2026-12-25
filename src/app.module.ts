@@ -10,6 +10,7 @@ import { LoggingModule } from './logging/logging.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { RedisModule } from './redis/redis.module.js';
 import { SecurityModule } from './security/security.module.js';
+import { StatsModule } from './stats/stats.module.js';
 
 /** Root module of the API process. */
 @Module({
@@ -25,6 +26,7 @@ import { SecurityModule } from './security/security.module.js';
     ApplicationsModule,
     EndpointsModule,
     EventsModule,
+    StatsModule,
   ],
 })
 export class AppModule {}
