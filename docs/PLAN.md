@@ -827,6 +827,14 @@ Changes made during Phase 7:
     has been recorded meanwhile. Had Postgres gone first and Redis failed, the
     row would say "due now" while the job still slept, and the reconciler would
     leave it alone. The plan had nothing between waiting and replaying.
+46. **Try it with one command** (#131): `docker-compose.demo.yml` runs everything,
+    plus a `demo` service (`scripts/demo.ts`, a fourth Dockerfile target) that
+    creates an application, plays a healthy, a flaky and an at first dead
+    receiver, and sends made-up events. It changes only what the story needs: a
+    `RETRY_SCHEDULE` of seconds, one day of retention and `ALLOW_PRIVATE_URLS`.
+    The dashboard got an image (Next's standalone server), joined the `app`
+    profile and can read its key from a file (`HOOKRELAY_API_KEY_FILE`). CI starts
+    the demo and checks that a delivery arrives.
 
 ## 9. Known limitations (to go in the README)
 

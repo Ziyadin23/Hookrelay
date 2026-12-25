@@ -64,9 +64,22 @@ Set a password (above) and put HTTPS in front, with a reverse proxy, before
 anyone else can reach it. The proxy has to pass on the `Host` the browser asked
 for (nginx: `proxy_set_header Host $http_host;`, or set `X-Forwarded-Host`):
 Next.js refuses a form whose `Origin` is another host, so the login would fail with
-"Something went wrong". The dashboard is not in `docker-compose.yml` (only the API,
-the worker and the migrations are): run it on the host next to the containers, with
-the API at `http://localhost:3000`.
+"Something went wrong".
+
+## Docker
+
+`Dockerfile` builds Next's standalone server: the built app and only the parts of
+`node_modules` it uses, run as a non-root user. `.dockerignore` keeps every `.env`
+file out of the image, so give settings to the container. `GET /health` answers
+`ok` without a session or the API, for the health check.
+
+- `docker compose --profile app up -d --build` (in the repository root) runs it
+  with the API and the worker, on <http://localhost:3001> for this machine only.
+  It takes `HOOKRELAY_API_KEY` and `DASHBOARD_PASSWORD` from the root `.env`.
+- The [demo](../README.md#try-it) gives it the key as a file:
+  **`HOOKRELAY_API_KEY_FILE`** names a file that holds it (the convention for
+  Docker secrets; `HOOKRELAY_API_KEY` wins if both are set). It is read on every
+  call, so it may appear after the dashboard has started.
 
 ## What it does when things go wrong
 

@@ -23,6 +23,26 @@ chats.
 **Stack:** Node.js 22.19+ · TypeScript (strict) · NestJS 12 · PostgreSQL 17 + Prisma 7 ·
 Redis 7 + BullMQ · Jest + Supertest · Docker · GitHub Actions · Next.js 16
 
+## Try it
+
+With Docker or Podman, and nothing to configure:
+
+```bash
+docker compose -f docker-compose.demo.yml up --build     # or: podman compose ...
+```
+
+Then open <http://localhost:3001>. A `demo` service creates an application with
+three receivers and sends an event every few seconds, so within a couple of
+minutes you see deliveries succeed, a flaky receiver being retried, and a receiver
+that is down have its deliveries dead-lettered and its endpoint disabled. After
+two minutes it works again: enable it on the Endpoints page and replay one of its
+dead letters. The API is on <http://localhost:3000>, with its docs at `/docs`.
+
+The demo has data and demo-only keys of its own, apart from your development
+setup, and only your machine can reach it. `docker compose -f
+docker-compose.demo.yml down -v` removes it. If port 3000 or 3001 is taken, set
+`DEMO_API_PORT` or `DEMO_DASHBOARD_PORT`.
+
 ## Architecture
 
 ```mermaid
@@ -95,14 +115,17 @@ meant to be reached, and it has its own API-key authentication. The `api` and
 `worker` containers restart on failure and after a reboot (`restart:
 unless-stopped`) until you stop them yourself.
 
-Or run the backend in containers: `docker compose --profile app up -d --build`
-starts Postgres, Redis, the migrations, the **API** (port 3000) and the **worker**.
-It does not include the dashboard, which has no image: run it on your machine
-next to the containers ([Dashboard](#dashboard)), pointing at port 3000.
-The containers read your `.env` too: every setting in `.env.example` reaches them
-(with the app's own default when `.env` leaves it out), except `NODE_ENV`
-(production in the image), `PORT` (fixed at 3000) and the two URLs (the containers
-reach Postgres and Redis by service name). A test keeps the two lists in sync.
+Or run all of it in containers: `docker compose --profile app up -d --build`
+starts Postgres, Redis, the migrations, the **API** (port 3000), the **worker** and
+the **dashboard** (<http://localhost:3001>, this machine only). The dashboard needs
+two things in `.env`: `HOOKRELAY_API_KEY`, an application's key (step 1 below), and
+`DASHBOARD_PASSWORD`. Without them it comes up and says so; add them and run the
+command again. The containers read your `.env` too: every setting in
+`.env.example` reaches them (the dashboard's, listed at the end, only the
+dashboard; the rest with the app's own default when `.env` leaves it out), except
+`NODE_ENV` (production in the images), `PORT` (fixed at 3000) and the two URLs (the
+containers reach Postgres and Redis by service name). A test keeps the lists in
+sync.
 
 The worker has no HTTP port, so its health check is a heartbeat: while all of its
 queue consumers are running it touches a file every 10 seconds, and the container's
@@ -114,7 +137,7 @@ ask Redis or Postgres (that is readiness, which `GET /health/ready` answers for 
 API). The beat needs a writable temp directory: mount a tmpfs on `/tmp` if you make
 the root filesystem read-only. The check is in the compose file as well as the
 Dockerfile because Podman builds OCI images by default, and those drop a Dockerfile
-`HEALTHCHECK`.
+`HEALTHCHECK`; so are the API's and the dashboard's (`GET /health`).
 
 Two settings in `.env.example` need care:
 
@@ -442,7 +465,8 @@ enable/disable and replay. The API key stays on the dashboard's server. It works
 with either way of running the backend: `HOOKRELAY_API_URL` is
 `http://localhost:3000` for `npm run start:dev` and for the containers alike, and
 the key is the `apiKey` of an application (step 1 of the walkthrough above, not
-the admin key).
+the admin key). It has a Docker image too, which `docker compose --profile app`
+and the [demo](#try-it) use.
 
 It asks for a password first (`DASHBOARD_PASSWORD`, at least 12 characters): one
 for everyone, since the dashboard acts as one application. Without one it only
@@ -556,6 +580,7 @@ The full plan and every deviation from it: [`docs/PLAN.md`](docs/PLAN.md).
 | `npm run check:dashboard` | What CI's dashboard job runs (after `npm ci` in `dashboard/`) |
 | `npm run db:migrate -- --name <change>` | New migration after editing `prisma/schema.prisma` |
 | `docker build --target api\|worker\|migrate .` | Production images (non-root, ~330 MB) |
+| `docker build dashboard` | The dashboard's image (Next.js standalone, non-root) |
 
 ```
 src/
@@ -564,6 +589,7 @@ src/
   delivery/                  worker: attempt service, retry policy, classifier, sender, reconciler
   signing/ security/ rate-limit/     HMAC signing, SSRF guard, Redis limiters
 test/                        integration tests (mock receiver, fake Telegram, real worker)
+scripts/                     the demo service and a demo receiver
 dashboard/                   Next.js dashboard
 loadtest/                    k6 script, measuring sink, cluster harness
 docs/                        plan, progress, ADRs, load test
