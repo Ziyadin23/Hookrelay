@@ -351,6 +351,14 @@ describe('the dashboard with a password', () => {
     assert.equal(calls.length, 0);
   });
 
+  // While nobody is logged in, the links would only lead back to the login page.
+  it('shows the navigation only to someone who can use it', async () => {
+    const loggedOut = await get(`${base}/login`);
+    assert.doesNotMatch(loggedOut.body, /<nav\b/);
+    const loggedIn = await get(`${base}/events`, { cookie });
+    assert.match(loggedIn.body, /<nav aria-label="Main">/);
+  });
+
   it('gives a browser without a session nothing, and asks the API nothing', async () => {
     for (const path of [...PAGES, FORM_PAGE]) {
       await assertShowsNothing(base + path);
@@ -532,6 +540,7 @@ describe('the dashboard with a password', () => {
       assert.equal(response.status, 200);
       assert.match(body, DATA);
       assert.doesNotMatch(body, />Log out<\/button>/);
+      assert.match(body, /<nav aria-label="Main">/);
       assert.ok(!leadsToLogin(await get(`${open.url}/events/evt1`)));
     } finally {
       open.stop();

@@ -15,8 +15,7 @@ export default async function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
-  // There is something to log out of only with a login and a session.
-  const loggedIn = (await loginStatus()) === 'in';
+  const status = await loginStatus();
   return (
     <html lang="en">
       <body>
@@ -24,11 +23,15 @@ export default async function RootLayout({
           <Link href="/events" className="brand">
             Hookrelay
           </Link>
-          <nav aria-label="Main">
-            <Link href="/events">Events</Link>
-            <Link href="/endpoints">Endpoints</Link>
-          </nav>
-          {loggedIn && (
+          {/* Logged out, these would only lead back to the login page. */}
+          {status !== 'out' && (
+            <nav aria-label="Main">
+              <Link href="/events">Events</Link>
+              <Link href="/endpoints">Endpoints</Link>
+            </nav>
+          )}
+          {/* There is something to log out of only with a login and a session. */}
+          {status === 'in' && (
             <form action={logOut} className="log-out">
               <SubmitButton>Log out</SubmitButton>
             </form>
