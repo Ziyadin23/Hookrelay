@@ -1,5 +1,6 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { useActionState, useEffect, useRef } from 'react';
 import { logIn } from '@/app/actions';
 import { SubmitButton } from './SubmitButton';
@@ -7,6 +8,11 @@ import { SubmitButton } from './SubmitButton';
 export function LoginForm() {
   const [state, formAction, pending] = useActionState(logIn, null);
   const passwordField = useRef<HTMLInputElement>(null);
+  // A session that ran out is found while a page renders, and nothing in the
+  // browser is thrown away: Back would show the pages from its memory, and the
+  // header would keep its "Log out". Asking the server again drops both.
+  const router = useRouter();
+  useEffect(() => router.refresh(), [router]);
   // After a refused attempt, back to the field (React has emptied it).
   useEffect(() => {
     if (state) passwordField.current?.focus();
