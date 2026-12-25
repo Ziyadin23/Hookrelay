@@ -30,6 +30,12 @@ import {
 /** How long the old secret keeps signing after a rotation. */
 export const SECRET_ROTATION_OVERLAP_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * `disabledReason` when a person switched an endpoint off; every other reason is
+ * Hookrelay's own. The statistics tell the two apart by it.
+ */
+export const MANUAL_DISABLE_REASON = 'Disabled manually';
+
 const deliverySelect = {
   id: true,
   eventId: true,
@@ -235,7 +241,7 @@ export class EndpointsService {
     } else if (dto.enabled === false && current.enabled) {
       Object.assign(data, {
         enabled: false,
-        disabledReason: 'Disabled manually',
+        disabledReason: MANUAL_DISABLE_REASON,
         disabledAt: new Date(),
       });
     }

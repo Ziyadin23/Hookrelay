@@ -3,6 +3,8 @@ export interface Counts {
   succeeded: number;
   failed: number;
   pending: number;
+  /** A part of `pending`: those that have failed at least once. */
+  retrying: number;
 }
 
 /** The deliveries created from `start` up to the start of the next bucket. */
@@ -59,6 +61,7 @@ export function fillBuckets(
         succeeded: 0,
         failed: 0,
         pending: 0,
+        retrying: 0,
       },
     );
   }
@@ -66,11 +69,12 @@ export function fillBuckets(
 }
 
 export function sumCounts(buckets: Counts[]): Counts {
-  const total = { succeeded: 0, failed: 0, pending: 0 };
+  const total = { succeeded: 0, failed: 0, pending: 0, retrying: 0 };
   for (const bucket of buckets) {
     total.succeeded += bucket.succeeded;
     total.failed += bucket.failed;
     total.pending += bucket.pending;
+    total.retrying += bucket.retrying;
   }
   return total;
 }

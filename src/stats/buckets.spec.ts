@@ -83,7 +83,7 @@ describe('fillBuckets', () => {
     to: at('2026-03-10T12:30:00.000Z'),
     bucketMinutes: 60,
   };
-  const empty = { succeeded: 0, failed: 0, pending: 0 };
+  const empty = { succeeded: 0, failed: 0, pending: 0, retrying: 0 };
 
   it('lists every bucket from the start to now, the empty ones with zeros', () => {
     const counted = [
@@ -92,6 +92,7 @@ describe('fillBuckets', () => {
         succeeded: 2,
         failed: 1,
         pending: 3,
+        retrying: 2,
       },
     ];
     expect(fillBuckets(window, counted)).toEqual([
@@ -118,14 +119,19 @@ describe('sumCounts', () => {
   it('adds up the buckets', () => {
     expect(
       sumCounts([
-        { succeeded: 2, failed: 1, pending: 0 },
-        { succeeded: 0, failed: 0, pending: 0 },
-        { succeeded: 5, failed: 0, pending: 4 },
+        { succeeded: 2, failed: 1, pending: 0, retrying: 0 },
+        { succeeded: 0, failed: 0, pending: 0, retrying: 0 },
+        { succeeded: 5, failed: 0, pending: 4, retrying: 3 },
       ]),
-    ).toEqual({ succeeded: 7, failed: 1, pending: 4 });
+    ).toEqual({ succeeded: 7, failed: 1, pending: 4, retrying: 3 });
   });
 
   it('is all zeros for no buckets', () => {
-    expect(sumCounts([])).toEqual({ succeeded: 0, failed: 0, pending: 0 });
+    expect(sumCounts([])).toEqual({
+      succeeded: 0,
+      failed: 0,
+      pending: 0,
+      retrying: 0,
+    });
   });
 });
