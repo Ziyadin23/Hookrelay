@@ -1,0 +1,410 @@
+// The login, tried from outside on the built dashboard (run `npm run build`
+// first): it runs against a fake API that writes down what it is asked, so a
+// test can say that nothing got through.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { after, before, beforeEach, describe, it } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
+import {
+  createSessionToken,
+  deriveSessionKey,
+  SESSION_LIFETIME_MS,
+} from '../lib/session-token.ts';
+
+const PASSWORD = 'correct-horse-battery';
+const COOKIE = 'hookrelay_session';
+// Words that only the fake API knows: a response with one gave data away.
+const DATA = /secret\.order|SECRET-PAYLOAD|secret-receiver/;
+const PAGES = [
+  '/',
+  '/events',
+  '/events/evt1',
+  '/endpoints',
+  '/endpoints/ep1',
+  '/endpoints/ep1?status=FAILED',
+];
+
+// ---- the fake API -----------------------------------------------------------
+
+const now = new Date().toISOString();
+const delivery = {
+  id: 'dlv1',
+  endpointId: 'ep1',
+  status: 'FAILED',
+  attemptCount: 8,
+  nextAttemptAt: null,
+  lastError: 'HTTP 500',
+  isReplay: false,
+  completedAt: now,
+  createdAt: now,
+};
+const endpoint = {
+  id: 'ep1',
+  type: 'HTTP',
+  url: 'https://secret-receiver.example/hook',
+  telegramChatId: null,
+  description: null,
+  eventTypes: [],
+  enabled: true,
+  disabledReason: null,
+  disabledAt: null,
+  consecutiveFailures: 0,
+  rateLimitPerSecond: null,
+  createdAt: now,
+};
+const event = {
+  id: 'evt1',
+  eventType: 'secret.order',
+  payload: { card: 'SECRET-PAYLOAD' },
+  createdAt: now,
+};
+const counts = { PENDING: 0, SUCCEEDED: 0, FAILED: 1 };
+const answers: [RegExp, unknown][] = [
+  [/^\/v1\/events\/evt1\/attempts$/, { data: [] }],
+  [/^\/v1\/events\/evt1$/, { ...event, deliveries: [delivery] }],
+  [
+    /^\/v1\/events\?/,
+    { data: [{ ...event, deliveryCounts: counts }], nextCursor: null },
+  ],
+  [
+    /^\/v1\/endpoints\/ep1\/deliveries\?/,
+    {
+      data: [
+        {
+          ...delivery,
+          eventId: 'evt1',
+          eventType: 'secret.order',
+          hasNewerDelivery: false,
+        },
+      ],
+      nextCursor: null,
+    },
+  ],
+  [/^\/v1\/endpoints\/ep1$/, endpoint],
+  [/^\/v1\/endpoints\?/, { data: [endpoint], nextCursor: null }],
+];
+
+const calls: string[] = [];
+/** What the API was asked to change. */
+const changes = () => calls.filter((call) => !call.startsWith('GET '));
+const api = createServer((req, res) => {
+  calls.push(`${req.method} ${req.url}`);
+  const found = answers.find(([path]) => path.test(req.url ?? ''));
+  res.writeHead(found ? 200 : 404, { 'content-type': 'application/json' });
+  res.end(JSON.stringify(found ? found[1] : { message: 'Not found' }));
+});
+
+async function listen(server: ReturnType<typeof createServer>) {
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  return (server.address() as AddressInfo).port;
+}
+
+// ---- the dashboard under test ------------------------------------------------
+
+/** `next start` of the built app with these settings, on a free port. */
+async function startDashboard(settings: Record<string, string>) {
+  const probe = createServer();
+  const port = await listen(probe);
+  probe.close();
+  const next = spawn(
+    process.execPath,
+    [
+      'node_modules/next/dist/bin/next',
+      'start',
+      '-H',
+      '127.0.0.1',
+      '-p',
+      `${port}`,
+    ],
+    {
+      cwd: new URL('..', import.meta.url),
+      env: {
+        ...process.env,
+        NEXT_TELEMETRY_DISABLED: '1',
+        HOOKRELAY_API_URL: `http://127.0.0.1:${(api.address() as AddressInfo).port}`,
+        HOOKRELAY_API_KEY: 'test-key',
+        // Set, even when empty, so that a .env.local can't fill them in.
+        DASHBOARD_PASSWORD: '',
+        DASHBOARD_LOGIN: '',
+        ...settings,
+      },
+      stdio: ['ignore', 'ignore', 'inherit'],
+    },
+  );
+  const url = `http://127.0.0.1:${port}`;
+  const deadline = Date.now() + 30_000;
+  while (!(await fetch(`${url}/favicon.ico`).catch(() => null))) {
+    assert.ok(Date.now() < deadline && next.exitCode === null, 'next started');
+    await sleep(100);
+  }
+  return { url, stop: () => next.kill() };
+}
+
+// ---- acting like a browser ---------------------------------------------------
+
+const unescape = (text: string) =>
+  text
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#x27;', "'")
+    .replaceAll('&amp;', '&');
+
+/** The hidden fields of the form on `page` that has this button. */
+function formWith(page: string, button: string): [string, string][] {
+  const form = (page.match(/<form\b[\s\S]*?<\/form>/g) ?? []).find((html) =>
+    html.includes(`>${button}</button>`),
+  );
+  assert.ok(form, `a form with the button "${button}"`);
+  return [
+    ...form.matchAll(
+      /<input type="hidden" name="([^"]*)"(?: value="([^"]*)")?/g,
+    ),
+  ].map(([, name, value]) => [name, unescape(value ?? '')]);
+}
+
+const get = async (url: string, headers: Record<string, string> = {}) => {
+  const response = await fetch(url, { headers, redirect: 'manual' });
+  return { response, body: await response.text() };
+};
+
+/** Submits a form as a browser without JavaScript does: a plain POST. */
+async function post(
+  url: string,
+  fields: [string, string][],
+  headers: Record<string, string> = {},
+) {
+  const form = new FormData();
+  for (const [name, value] of fields) form.append(name, value);
+  const response = await fetch(url, {
+    method: 'POST',
+    body: form,
+    headers: { origin: new URL(url).origin, ...headers },
+    redirect: 'manual',
+  });
+  return { response, body: await response.text() };
+}
+
+async function logIn(
+  base: string,
+  password: string,
+  headers: Record<string, string> = {},
+) {
+  const { body } = await get(`${base}/login`);
+  const fields = formWith(body, 'Log in');
+  return post(`${base}/login`, [...fields, ['password', password]], headers);
+}
+
+/** The `Set-Cookie` line of the session cookie, if the response has one. */
+const sessionCookie = (response: Response) =>
+  response.headers.getSetCookie().find((line) => line.startsWith(`${COOKIE}=`));
+
+/** Every way Next says "go to the login page". */
+function leadsToLogin({ response, body }: Awaited<ReturnType<typeof get>>) {
+  const { status, headers } = response;
+  return (
+    ([303, 307].includes(status) && headers.get('location') === '/login') ||
+    headers.get('x-action-redirect')?.startsWith('/login;') === true ||
+    // A page or an RSC request that had started to answer already.
+    body.includes('NEXT_REDIRECT;replace;/login;307;')
+  );
+}
+
+/** A page load and the RSC request a click on a link makes. */
+async function assertShowsNothing(url: string, cookie?: string) {
+  const session: Record<string, string> = cookie ? { cookie } : {};
+  const page = await get(url, session);
+  const rsc = await fetch(url, { headers: { RSC: '1', ...session } });
+  for (const answer of [page, { response: rsc, body: await rsc.text() }]) {
+    assert.doesNotMatch(answer.body, DATA, url);
+    // "/" leads to /events first.
+    if (!url.endsWith('/')) assert.ok(leadsToLogin(answer), `${url} → /login`);
+  }
+}
+
+// ---- the tests ---------------------------------------------------------------
+
+describe('the dashboard with a password', () => {
+  let dashboard: Awaited<ReturnType<typeof startDashboard>>;
+  let base: string;
+  let cookie: string;
+
+  before(async () => {
+    await listen(api);
+    dashboard = await startDashboard({ DASHBOARD_PASSWORD: PASSWORD });
+    base = dashboard.url;
+  });
+  after(() => {
+    api.close(); // first: if the dashboard never started, the run must still end
+    dashboard?.stop();
+  });
+  beforeEach(() => {
+    calls.length = 0;
+  });
+
+  it('shows the data after the right password', async () => {
+    const { response } = await logIn(base, PASSWORD);
+    assert.equal(response.status, 303);
+    assert.equal(response.headers.get('location'), '/events');
+    cookie = sessionCookie(response)!.split(';')[0];
+
+    for (const path of PAGES.slice(1)) {
+      const { response: page, body } = await get(base + path, { cookie });
+      assert.equal(page.status, 200, path);
+      assert.match(body, DATA, path);
+      assert.match(body, />Log out<\/button>/, path);
+    }
+  });
+
+  it('gives a browser without a session nothing, and asks the API nothing', async () => {
+    for (const path of PAGES) await assertShowsNothing(base + path);
+    assert.deepEqual(calls, []);
+  });
+
+  it('does the same for an expired cookie and for a forged one', async () => {
+    const key = await deriveSessionKey(PASSWORD);
+    const expired = createSessionToken(
+      key,
+      Date.now() - SESSION_LIFETIME_MS - 1,
+    );
+    const forged = createSessionToken(
+      await deriveSessionKey('not-the-password'),
+      Date.now(),
+    );
+    for (const token of [expired, forged]) {
+      await assertShowsNothing(`${base}/events`, `${COOKIE}=${token}`);
+    }
+    assert.deepEqual(calls, []);
+  });
+
+  it('runs no Server Action without a session, however it is posted', async () => {
+    const event = (await get(`${base}/events/evt1`, { cookie })).body;
+    const list = (await get(`${base}/endpoints`, { cookie })).body;
+    const forms: [string, [string, string][]][] = [
+      ['/events/evt1', formWith(event, 'Replay failed deliveries')],
+      ['/events/evt1', formWith(event, 'Replay')],
+      ['/endpoints', formWith(list, 'Disable')],
+    ];
+    calls.length = 0;
+
+    // Two ways in: as a browser without JavaScript posts a form, and as the
+    // page's script calls it, with the action's id in a header.
+    const asScript = (
+      path: string,
+      fields: [string, string][],
+      session: Record<string, string> = {},
+    ) => {
+      const [, action] = fields.find(([name]) => name.endsWith(':0'))!;
+      const [, bound] = fields.find(([name]) => name.endsWith(':1'))!;
+      return fetch(base + path, {
+        method: 'POST',
+        headers: {
+          origin: base,
+          accept: 'text/x-component',
+          'next-action': JSON.parse(action).id,
+          ...session,
+        },
+        body: bound,
+        redirect: 'manual',
+      });
+    };
+    for (const [path, fields] of forms) {
+      assert.ok(leadsToLogin(await post(base + path, fields)), path);
+      const response = await asScript(path, fields);
+      const answer = { response, body: await response.text() };
+      assert.ok(leadsToLogin(answer), path);
+      assert.doesNotMatch(answer.body, DATA);
+    }
+    assert.deepEqual(calls, []);
+
+    // The same posts with a session do reach the API, so the silence above is
+    // the login's doing.
+    for (const [path, fields] of forms) {
+      await post(base + path, fields, { cookie });
+      await (await asScript(path, fields, { cookie })).text();
+    }
+    assert.deepEqual(changes(), [
+      'POST /v1/events/evt1/replay',
+      'POST /v1/events/evt1/replay',
+      'POST /v1/events/evt1/endpoints/ep1/replay',
+      'POST /v1/events/evt1/endpoints/ep1/replay',
+      'PATCH /v1/endpoints/ep1',
+      'PATCH /v1/endpoints/ep1',
+    ]);
+  });
+
+  it('refuses a wrong password, and says so', async () => {
+    const { response, body } = await logIn(base, 'wrong-horse-battery');
+    assert.equal(response.status, 200);
+    assert.match(body, /Wrong password\./);
+    assert.doesNotMatch(body, /wrong-horse-battery/);
+    assert.equal(sessionCookie(response), undefined);
+  });
+
+  it('sets an HttpOnly, SameSite=Lax cookie, Secure only over HTTPS', async () => {
+    const overHttp = sessionCookie((await logIn(base, PASSWORD)).response)!;
+    assert.match(overHttp, /; HttpOnly/i);
+    assert.match(overHttp, /; SameSite=lax/i);
+    assert.match(overHttp, /; Max-Age=43200/i);
+    assert.doesNotMatch(overHttp, /; Secure/i);
+
+    const overHttps: Record<string, string>[] = [
+      { origin: base.replace('http:', 'https:') },
+      { 'x-forwarded-proto': 'https' },
+    ];
+    for (const headers of overHttps) {
+      const { response } = await logIn(base, PASSWORD, headers);
+      assert.match(sessionCookie(response)!, /; Secure/i);
+    }
+  });
+
+  it('logs out by taking the cookie back', async () => {
+    const page = (await get(`${base}/events`, { cookie })).body;
+    const answer = await post(`${base}/events`, formWith(page, 'Log out'), {
+      cookie,
+    });
+    assert.ok(leadsToLogin(answer));
+    assert.match(
+      sessionCookie(answer.response)!,
+      /^hookrelay_session=;.*Expires=Thu, 01 Jan 1970/i,
+    );
+  });
+
+  it('looks at one wrong password at a time, wherever it is posted', async () => {
+    const fields = formWith((await get(`${base}/login`)).body, 'Log in');
+    const wrong: [string, string][] = [...fields, ['password', 'x'.repeat(20)]];
+    const started = Date.now();
+    await Promise.all([
+      post(`${base}/login`, wrong),
+      post(`${base}/events`, wrong),
+    ]);
+    assert.ok(Date.now() - started >= 2000, 'one after the other, 1 s each');
+  });
+
+  it('shows only what to set while there is no password', async () => {
+    const unset = await startDashboard({});
+    try {
+      await assertShowsNothing(`${unset.url}/events`, cookie);
+      const { body } = await get(`${unset.url}/login`);
+      assert.match(body, /DASHBOARD_PASSWORD is not set/);
+      assert.doesNotMatch(body, DATA);
+      assert.doesNotMatch(body, /<input[^>]*type="password"/);
+      assert.deepEqual(calls, []);
+    } finally {
+      unset.stop();
+    }
+  });
+
+  it('asks for nothing with DASHBOARD_LOGIN=off', async () => {
+    const open = await startDashboard({ DASHBOARD_LOGIN: 'off' });
+    try {
+      const { response, body } = await get(`${open.url}/events`);
+      assert.equal(response.status, 200);
+      assert.match(body, DATA);
+      assert.doesNotMatch(body, />Log out<\/button>/);
+      assert.ok(!leadsToLogin(await get(`${open.url}/events/evt1`)));
+    } finally {
+      open.stop();
+    }
+  });
+});
