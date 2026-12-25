@@ -84,6 +84,7 @@ export default withApiProblem(async function EventsPage({
                       <PageLink href={`/events/${event.id}`} className="strong">
                         {event.eventType}
                       </PageLink>
+                      {event.isTest && <span className="tag">test</span>}
                     </td>
                     <td className="mono">{event.id}</td>
                     <td>

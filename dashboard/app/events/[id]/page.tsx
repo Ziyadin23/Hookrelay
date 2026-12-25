@@ -49,7 +49,10 @@ export default withApiProblem(async function EventPage({
       </p>
       <div className="page-header">
         <div>
-          <h1>{event.eventType}</h1>
+          <h1>
+            {event.eventType}
+            {event.isTest && <span className="tag">test</span>}
+          </h1>
           <p className="muted">
             Received <RelativeTime iso={event.createdAt} /> ·{' '}
             {utcTime(event.createdAt)}
@@ -79,7 +82,9 @@ export default withApiProblem(async function EventPage({
         <h2>Deliveries</h2>
         {event.deliveries.length === 0 ? (
           <p className="empty">
-            No endpoint was subscribed to this event type.
+            {event.isTest
+              ? 'No deliveries: the endpoint this test was sent to has been deleted.'
+              : 'No deliveries: when this event arrived, no enabled endpoint was subscribed to its type, or the endpoints it went to have been deleted since. “Replay missed events” on a subscribed endpoint’s page sends it there.'}
           </p>
         ) : (
           <TableScroll label="Deliveries">
