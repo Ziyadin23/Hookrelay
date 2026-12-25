@@ -1,5 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
-import { decodeCursor, encodeCursor, pageArgs, toPage } from './pagination.js';
+import {
+  decodeCursor,
+  encodeCursor,
+  newerThan,
+  pageArgs,
+  toPage,
+} from './pagination.js';
 
 const createdAt = new Date('2026-12-14T10:44:10.123Z');
 const b64 = (text: string) => Buffer.from(text).toString('base64url');
@@ -121,6 +127,18 @@ describe('pageArgs', () => {
     const attempt = () => pageArgs({ limit: 10, cursor: 'nope' }, tenant);
     expect(attempt).toThrow(BadRequestException);
     expect(attempt).toThrow(/nextCursor/);
+  });
+});
+
+describe('newerThan', () => {
+  it('asks for the rows after the cursor, the id breaking a tie, from its createdAt on', () => {
+    expect(newerThan({ createdAt, id: 'cabc123' })).toEqual({
+      createdAt: { gte: createdAt },
+      OR: [
+        { createdAt: { gt: createdAt } },
+        { createdAt, id: { gt: 'cabc123' } },
+      ],
+    });
   });
 });
 
