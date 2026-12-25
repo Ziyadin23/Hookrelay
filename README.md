@@ -145,7 +145,11 @@ curl -s -X POST localhost:3000/v1/endpoints \
   -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
   -d '{"url":"https://example.com/webhooks","eventTypes":["order.paid"],"rateLimitPerSecond":20}'
 
-# 3. Send an event: 202 Accepted. Repeating the Idempotency-Key within 24h
+# 3. Does it work? Send a test event to this endpoint only, whatever types it
+#    subscribes to: 202 with the event and its one delivery (see Test events below).
+curl -s -X POST localhost:3000/v1/endpoints/<endpointId>/test -H "Authorization: Bearer $KEY"
+
+# 4. Send an event: 202 Accepted. Repeating the Idempotency-Key within 24h
 #    returns the original event (200 + Idempotent-Replayed: true), not a duplicate;
 #    the same key with a different body is refused with 422. Over the ingestion
 #    limit it answers 429 with a Retry-After header (see below).
@@ -154,11 +158,11 @@ curl -s -X POST localhost:3000/v1/events \
   -H 'Idempotency-Key: order-1001-paid' \
   -d '{"eventType":"order.paid","payload":{"orderId":1001,"amount":4999}}'
 
-# 4. Where did it go? Status per endpoint, and every HTTP attempt.
+# 5. Where did it go? Status per endpoint, and every HTTP attempt.
 curl -s localhost:3000/v1/events/<eventId> -H "Authorization: Bearer $KEY"
 curl -s localhost:3000/v1/events/<eventId>/attempts -H "Authorization: Bearer $KEY"
 
-# 5. Dead letters for an endpoint, and replaying them. A replay is a new delivery,
+# 6. Dead letters for an endpoint, and replaying them. A replay is a new delivery,
 #    so the failed one stays in this list, then with "hasNewerDelivery": true.
 curl -s "localhost:3000/v1/endpoints/<endpointId>/deliveries?status=FAILED" -H "Authorization: Bearer $KEY"
 curl -s -X POST localhost:3000/v1/events/<eventId>/replay -H "Authorization: Bearer $KEY"
@@ -168,7 +172,7 @@ curl -s -X POST localhost:3000/v1/events/<eventId>/endpoints/<endpointId>/replay
 | Resource | Routes |
 |---|---|
 | Applications (admin key) | `POST/GET /v1/applications`, `GET/PATCH/DELETE /v1/applications/:id`, `POST …/:id/rotate-key` |
-| Endpoints | `POST/GET /v1/endpoints`, `GET/PATCH/DELETE /v1/endpoints/:id`, `GET …/:id/secret`, `POST …/:id/secret/rotate`, `GET …/:id/deliveries` |
+| Endpoints | `POST/GET /v1/endpoints`, `GET/PATCH/DELETE /v1/endpoints/:id`, `GET …/:id/secret`, `POST …/:id/secret/rotate`, `GET …/:id/deliveries`, `POST …/:id/test` |
 | Events | `POST/GET /v1/events`, `GET /v1/events/:id`, `GET …/:id/attempts`, `POST …/:id/replay`, `POST …/:id/endpoints/:endpointId/replay` |
 | Health | `GET /health` (liveness), `GET /health/ready` (503 if Postgres is down; Redis down = 200 `degraded`) |
 
@@ -177,6 +181,17 @@ curl -s -X POST localhost:3000/v1/events/<eventId>/endpoints/<endpointId>/replay
 `cursor`, unchanged. It is opaque, so don't build or read it; a malformed one
 answers 400. It marks a position, not a row, so it keeps working if that row has
 been deleted ([ADR 0007](docs/adr/0007-cursor-pagination.md)).
+
+**Test events.** `POST /v1/endpoints/:id/test` stores an event of type
+`hookrelay.test` with the payload
+`{"message":"This is a test event from Hookrelay."}` and one delivery, to that
+endpoint only. It is then an ordinary delivery: the same signature, retries,
+rate and concurrency limits and attempt log, so what you see is what a real
+event would do. That includes auto-disable: a test that ends as a dead letter
+counts towards it, and a successful one resets the count. Every event the API
+returns has `isTest`, which is `true` only for these: the type name alone says
+nothing, since you may send `hookrelay.test` events yourself. A disabled
+endpoint answers `409`.
 
 **404.** Another application's resources answer 404, and so does an ID in the
 path that can't be one of ours (anything but 1 to 64 letters, digits, `_` and
@@ -229,8 +244,9 @@ endpoints and keeps receiving events.
 **Ingestion rate limit.** An application may send `INGEST_RATE_LIMIT_PER_SECOND`
 events a second (default 100, also the burst size; `0` turns the limit off).
 Over it, `POST /v1/events` answers `429` with a `Retry-After` header, in whole
-seconds. Every request counts, an `Idempotency-Key` repeat included. Reading and
-replaying are not limited. If Redis is down or slow, events are let through
+seconds. Every request counts, an `Idempotency-Key` repeat included, and so does
+a test event (`POST /v1/endpoints/:id/test`). Reading and replaying are not
+limited. If Redis is down or slow, events are let through
 instead of refused ([ADR 0010](docs/adr/0010-ingest-rate-limit-fail-open.md)).
 
 ## Delivery guarantees

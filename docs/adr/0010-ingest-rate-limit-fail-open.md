@@ -17,7 +17,8 @@ reconciler queues the deliveries later (#9).
 
 ## Decision
 A **token bucket per application** in Redis, taken by a guard on
-`POST /v1/events` after the API-key check. The bucket holds
+`POST /v1/events` after the API-key check (and, since #126, on
+`POST /v1/endpoints/:id/test`, which also creates an event). The bucket holds
 `INGEST_RATE_LIMIT_PER_SECOND` tokens (default 100) and refills continuously at
 that rate, so an idle application can burst one second's worth. `0` turns the
 limit off, and a blank value is rejected, so a templating slip can't switch it
