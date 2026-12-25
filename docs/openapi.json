@@ -1,0 +1,1000 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "HealthController_live",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Liveness: the process is running. Restart it if this fails.",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "HealthController_ready",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Readiness: should the load balancer send us traffic? Only Postgres decides\nthat: the API accepts events without Redis (ADR 0001, the reconciler\nenqueues them later). Failing on Redis would pull every instance out at once.\nA Redis outage is reported as `degraded` with a 200 instead.",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/v1/applications": {
+      "post": {
+        "operationId": "ApplicationsController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateApplicationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin": []
+          }
+        ],
+        "tags": [
+          "applications"
+        ]
+      },
+      "get": {
+        "operationId": "ApplicationsController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "admin": []
+          }
+        ],
+        "tags": [
+          "applications"
+        ]
+      }
+    },
+    "/v1/applications/{id}": {
+      "get": {
+        "operationId": "ApplicationsController_get",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "admin": []
+          }
+        ],
+        "tags": [
+          "applications"
+        ]
+      },
+      "patch": {
+        "operationId": "ApplicationsController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateApplicationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "admin": []
+          }
+        ],
+        "tags": [
+          "applications"
+        ]
+      },
+      "delete": {
+        "operationId": "ApplicationsController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "admin": []
+          }
+        ],
+        "tags": [
+          "applications"
+        ]
+      }
+    },
+    "/v1/applications/{id}/rotate-key": {
+      "post": {
+        "operationId": "ApplicationsController_rotateKey",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "admin": []
+          }
+        ],
+        "tags": [
+          "applications"
+        ]
+      }
+    },
+    "/v1/endpoints": {
+      "post": {
+        "operationId": "EndpointsController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEndpointDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "app": []
+          }
+        ],
+        "tags": [
+          "endpoints"
+        ]
+      },
+      "get": {
+        "operationId": "EndpointsController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "app": []
+          }
+        ],
+        "tags": [
+          "endpoints"
+        ]
+      }
+    },
+    "/v1/endpoints/{id}": {
+      "get": {
+        "operationId": "EndpointsController_get",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "app": []
+          }
+        ],
+        "tags": [
+          "endpoints"
+        ]
+      },
+      "patch": {
+        "operationId": "EndpointsController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateEndpointDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "app": []
+          }
+        ],
+        "tags": [
+          "endpoints"
+        ]
+      },
+      "delete": {
+        "operationId": "EndpointsController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "app": []
+          }
+        ],
+        "tags": [
+          "endpoints"
+        ]
+      }
+    },
+    "/v1/endpoints/{id}/secret": {
+      "get": {
+        "operationId": "EndpointsController_getSecret",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "app": []
+          }
+        ],
+        "tags": [
+          "endpoints"
+        ]
+      }
+    },
+    "/v1/endpoints/{id}/secret/rotate": {
+      "post": {
+        "operationId": "EndpointsController_rotateSecret",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "app": []
+          }
+        ],
+        "tags": [
+          "endpoints"
+        ]
+      }
+    },
+    "/v1/endpoints/{id}/test": {
+      "post": {
+        "description": "Stores an event of type `hookrelay.test`, marked `isTest`, with one\ndelivery: to this endpoint, whatever types it is subscribed to. It is then\ndelivered like any other (signed, retried, in the attempt log), and a failed\none counts towards disabling the endpoint. Answers with the event as\n`GET /v1/events/:id` shows it. It counts against the ingestion rate limit.",
+        "operationId": "EndpointsController_sendTest",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The test event is stored; it is delivered asynchronously"
+          },
+          "404": {
+            "description": "Endpoint not found"
+          },
+          "409": {
+            "description": "The endpoint is disabled"
+          },
+          "429": {
+            "description": "Rate limit exceeded: this application sent more than INGEST_RATE_LIMIT_PER_SECOND events in a second",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds to wait before sending again",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "app": []
+          }
+        ],
+        "summary": "Send a test event to this endpoint only.",
+        "tags": [
+          "endpoints"
+        ]
+      }
+    },
+    "/v1/endpoints/{id}/replay": {
+      "post": {
+        "description": "Goes through the application's events from `since` on, oldest\nfirst, a batch per call. An event the endpoint is subscribed to gets a new\ndelivery if the latest one to this endpoint `FAILED`, or if there is none\n(it arrived while the endpoint was disabled, or before it existed).\nDelivered and pending ones are left alone, and test events are never\nreplayed. While `nextCursor` is not null, call again with it as `cursor`,\nand the same `since`. The endpoint's rate and concurrency limits pace the\nsends.",
+        "operationId": "EndpointsController_replayMissed",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplayMissedDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "`replayed` new deliveries are stored; they are sent asynchronously"
+          },
+          "400": {
+            "description": "A bad `since` or `cursor`"
+          },
+          "404": {
+            "description": "Endpoint not found"
+          },
+          "409": {
+            "description": "The endpoint is disabled"
+          }
+        },
+        "security": [
+          {
+            "app": []
+          }
+        ],
+        "summary": "Replay everything this endpoint missed since a time.",
+        "tags": [
+          "endpoints"
+        ]
+      }
+    },
+    "/v1/endpoints/{id}/deliveries": {
+      "get": {
+        "description": "`hasNewerDelivery` is true on a delivery whose event was delivered\nto this endpoint again later (a replay), even if the filter or the page does\nnot show that later delivery.",
+        "operationId": "EndpointsController_listDeliveries",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PENDING",
+                "SUCCEEDED",
+                "FAILED"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "app": []
+          }
+        ],
+        "summary": "This endpoint's deliveries, newest first; `?status=FAILED` is its dead letters.",
+        "tags": [
+          "endpoints"
+        ]
+      }
+    },
+    "/v1/events": {
+      "post": {
+        "operationId": "EventsController_create",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Repeat within 24h to get the original event back instead of a duplicate; reusing it with a different body is a 422",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEventDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "This Idempotency-Key was used in the last 24h: the original event is returned instead of a new one",
+            "headers": {
+              "Idempotent-Replayed": {
+                "description": "Always true",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "true"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The event is stored; it is delivered asynchronously"
+          },
+          "429": {
+            "description": "Rate limit exceeded: this application sent more than INGEST_RATE_LIMIT_PER_SECOND events in a second",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds to wait before sending again",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "app": []
+          }
+        ],
+        "summary": "202 Accepted: the event is stored, delivery happens asynchronously.\n200 + `Idempotent-Replayed: true`: this Idempotency-Key was used in the\nlast 24h, and the original event is returned instead of a new one.\n422: that key was used for a different request (eventType or payload).\n429: this application is over its ingestion limit (a repeat with the same\nIdempotency-Key counts too); retry after the number of seconds in Retry-After.",
+        "tags": [
+          "events"
+        ]
+      },
+      "get": {
+        "operationId": "EventsController_list",
+        "parameters": [
+          {
+            "name": "eventType",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "app": []
+          }
+        ],
+        "tags": [
+          "events"
+        ]
+      }
+    },
+    "/v1/events/{id}": {
+      "get": {
+        "operationId": "EventsController_get",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "app": []
+          }
+        ],
+        "tags": [
+          "events"
+        ]
+      }
+    },
+    "/v1/events/{id}/replay": {
+      "post": {
+        "operationId": "EventsController_replayFailed",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "app": []
+          }
+        ],
+        "summary": "202: new deliveries are queued.",
+        "tags": [
+          "events"
+        ]
+      }
+    },
+    "/v1/events/{id}/endpoints/{endpointId}/replay": {
+      "post": {
+        "operationId": "EventsController_replayToEndpoint",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "endpointId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "app": []
+          }
+        ],
+        "tags": [
+          "events"
+        ]
+      }
+    },
+    "/v1/events/{id}/endpoints/{endpointId}/retry": {
+      "post": {
+        "description": "A failed delivery can wait hours for its next attempt. This brings\nthat attempt forward, for the latest delivery of this event to this\nendpoint. No attempt is added, and the rest of the retry schedule stays.\nThe endpoint's rate and concurrency limits still apply. Answers with the\ndelivery.",
+        "operationId": "EventsController_retryNow",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "endpointId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The attempt is made as soon as possible"
+          },
+          "404": {
+            "description": "Event or endpoint not found"
+          },
+          "409": {
+            "description": "The endpoint is disabled, or no retry is waiting: the delivery has finished, or its next attempt is already due"
+          },
+          "503": {
+            "description": "Redis did not confirm the retry; try again"
+          }
+        },
+        "security": [
+          {
+            "app": []
+          }
+        ],
+        "summary": "Try a waiting delivery now.",
+        "tags": [
+          "events"
+        ]
+      }
+    },
+    "/v1/events/{id}/attempts": {
+      "get": {
+        "operationId": "EventsController_listAttempts",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "app": []
+          }
+        ],
+        "tags": [
+          "events"
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "Hookrelay",
+    "description": "Webhook delivery service: send events, Hookrelay signs and delivers them to subscribed endpoints with retries (at-least-once). Receivers verify the Standard Webhooks signature headers.",
+    "version": "0.1.0",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [],
+  "components": {
+    "securitySchemes": {
+      "app": {
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "type": "http",
+        "description": "Application API key (hr_...)"
+      },
+      "admin": {
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "type": "http",
+        "description": "ADMIN_API_KEY"
+      }
+    },
+    "schemas": {
+      "CreateApplicationDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "UpdateApplicationDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      },
+      "TelegramConfigDto": {
+        "type": "object",
+        "properties": {
+          "botToken": {
+            "type": "string",
+            "description": "Bot token from @BotFather, e.g. 123456789:AAHk... Never returned by the API.",
+            "pattern": "^\\d+:[A-Za-z0-9_-]{20,}$"
+          },
+          "chatId": {
+            "type": "string",
+            "description": "Numeric chat ID (negative for groups) or @channelusername.",
+            "pattern": "^(-?\\d+|@[A-Za-z][A-Za-z0-9_]{4,31})$"
+          }
+        },
+        "required": [
+          "botToken",
+          "chatId"
+        ]
+      },
+      "CreateEndpointDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "HTTP (default) or TELEGRAM. Can't be changed later.",
+            "enum": [
+              "HTTP",
+              "TELEGRAM"
+            ]
+          },
+          "url": {
+            "type": "string",
+            "description": "Required for HTTP endpoints.",
+            "maxLength": 2048,
+            "format": "uri"
+          },
+          "telegram": {
+            "description": "Required for TELEGRAM endpoints.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TelegramConfigDto"
+              }
+            ]
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "eventTypes": {
+            "description": "Omit or send [] to receive every event type.",
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rateLimitPerSecond": {
+            "type": "number",
+            "description": "Omit for no limit (TELEGRAM endpoints default to 1/s, Telegram's own per-chat limit).",
+            "minimum": 1,
+            "maximum": 10000
+          }
+        }
+      },
+      "ReplayMissedDto": {
+        "type": "object",
+        "properties": {
+          "since": {
+            "type": "string",
+            "description": "Replay events accepted at or after this time: ISO 8601 with a zone, such as `2026-12-24T10:00:00Z`. It may be from before the endpoint existed."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "The `nextCursor` of the previous call, passed back unchanged; leave it out of the first one."
+          }
+        },
+        "required": [
+          "since"
+        ]
+      },
+      "UpdateEndpointDto": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "HTTP endpoints only.",
+            "maxLength": 2048,
+            "format": "uri"
+          },
+          "telegram": {
+            "description": "TELEGRAM endpoints only: replaces token and chat ID together.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TelegramConfigDto"
+              }
+            ]
+          },
+          "description": {
+            "type": "string",
+            "nullable": true,
+            "description": "null clears it.",
+            "maxLength": 500
+          },
+          "eventTypes": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "rateLimitPerSecond": {
+            "type": "number",
+            "nullable": true,
+            "description": "null removes the limit.",
+            "minimum": 1,
+            "maximum": 10000
+          }
+        }
+      },
+      "CreateEventDto": {
+        "type": "object",
+        "properties": {
+          "eventType": {
+            "type": "string"
+          },
+          "payload": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Any JSON object. Delivered to receivers as `data`, exactly as sent. At most 64 levels deep; no string or key may contain U+0000 (NUL) or an unpaired surrogate, and no key may be \"__proto__\", and no number may be out of range (such as 1e999)."
+          }
+        },
+        "required": [
+          "eventType",
+          "payload"
+        ]
+      }
+    }
+  }
+}

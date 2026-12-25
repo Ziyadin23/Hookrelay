@@ -1,12 +1,12 @@
 import type { INestApplication } from '@nestjs/common';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { DocumentBuilder, OpenAPIObject, SwaggerModule } from '@nestjs/swagger';
 
 /**
- * Interactive API docs at /docs, raw spec at /docs-json.
- * DTO schemas come from the @nestjs/swagger CLI plugin (nest-cli.json), which
- * reads the TypeScript types and JSDoc comments at build time.
+ * The API's OpenAPI document. Its schemas come from the @nestjs/swagger CLI
+ * plugin (nest-cli.json), which reads the TypeScript types and JSDoc comments
+ * at build time. A copy is committed as docs/openapi.json (see write-openapi.ts).
  */
-export function setupOpenApi(app: INestApplication): void {
+export function openApiDocument(app: INestApplication): OpenAPIObject {
   const config = new DocumentBuilder()
     .setTitle('Hookrelay')
     .setDescription(
@@ -28,6 +28,12 @@ export function setupOpenApi(app: INestApplication): void {
       'admin',
     )
     .build();
-  const document = SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup('docs', app, document, { jsonDocumentUrl: 'docs-json' });
+  return SwaggerModule.createDocument(app, config);
+}
+
+/** Interactive API docs at /docs, the document itself at /docs-json. */
+export function setupOpenApi(app: INestApplication): void {
+  SwaggerModule.setup('docs', app, openApiDocument(app), {
+    jsonDocumentUrl: 'docs-json',
+  });
 }
