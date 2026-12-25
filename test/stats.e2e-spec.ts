@@ -29,6 +29,7 @@ const plus = (date: Date, ms: number) => new Date(date.getTime() + ms);
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
 const none = { succeeded: 0, failed: 0, pending: 0 };
 
+// A 400 is the "failed for good" used here: a 410 would disable the endpoint too.
 describe('Statistics: GET /v1/stats', () => {
   let ctx: TestContext;
   let worker: TestingModule;
@@ -154,7 +155,7 @@ describe('Statistics: GET /v1/stats', () => {
     it('counts what was delivered and what failed, in total and in the buckets', async () => {
       await endpointViaApi();
       receiver.respondWith((request) => ({
-        status: request.rawBody.includes('order.refused') ? 410 : 200,
+        status: request.rawBody.includes('order.refused') ? 400 : 200,
       }));
       for (const type of ['order.paid', 'order.paid', 'order.refused']) {
         await settled(await sendEvent(type));
@@ -290,7 +291,7 @@ describe('Statistics: GET /v1/stats', () => {
         status: 'FAILED',
         createdAt: at(20),
         tookMs: 1000,
-        lastError: 'HTTP 410',
+        lastError: 'HTTP 400',
       });
       for (const minutesAgo of [50, 40, 10]) {
         await insertDelivery(threeFailures, {
@@ -323,7 +324,7 @@ describe('Statistics: GET /v1/stats', () => {
           deadLetters: 2,
           // When it failed, not when it was created.
           lastFailedAt: plus(at(20), 1000),
-          lastError: 'HTTP 410',
+          lastError: 'HTTP 400',
         },
       ]);
       expect(stats.failingEndpointCount).toBe(2);
@@ -350,14 +351,14 @@ describe('Statistics: GET /v1/stats', () => {
 
     it('drops a dead letter that was replayed successfully, but still counts it as failed', async () => {
       const endpointId = await endpointViaApi();
-      receiver.respondWith({ status: 410 });
+      receiver.respondWith({ status: 400 });
       const eventId = await sendEvent();
       await settled(eventId);
       expect((await getStats()).failingEndpoints).toEqual([
         expect.objectContaining({
           id: endpointId,
           deadLetters: 1,
-          lastError: 'HTTP 410',
+          lastError: 'HTTP 400',
         }),
       ]);
 
@@ -503,7 +504,7 @@ describe('Statistics: GET /v1/stats', () => {
 
     it('are left out of the numbers and of what needs attention', async () => {
       const endpoint = await endpointViaApi();
-      receiver.respondWith({ status: 410 });
+      receiver.respondWith({ status: 400 });
       await sendTest(endpoint);
       receiver.respondWith({ status: 200 });
       await sendTest(endpoint);
