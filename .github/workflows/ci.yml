@@ -148,8 +148,31 @@ jobs:
       # No `type=gha` cache: buildx gets the cache token only inside an action,
       # not in a `run:` step, and drops the flags without saying so (#117). The
       # targets still share layers within this job.
-      - name: Build api, worker and migrate targets
+      - name: Build the api, worker, migrate and dashboard images
         run: |
           for target in api worker migrate; do
             docker buildx build --target "$target" --tag "hookrelay-$target" .
           done
+          docker buildx build --tag hookrelay-dashboard dashboard
+      # The README's "Try it" command, detached: it must come up healthy.
+      - name: Start the demo
+        run: docker compose -f docker-compose.demo.yml up --build --wait --wait-timeout 300
+      - name: A delivery succeeds, and the dashboard shows it
+        run: |
+          key=$(docker compose -f docker-compose.demo.yml exec -T demo cat /shared/api-key)
+          id=
+          for _ in $(seq 30); do
+            id=$(curl -sf -H "authorization: Bearer $key" http://127.0.0.1:3000/v1/events |
+              jq -r 'first(.data[] | select(.deliveryCounts.SUCCEEDED > 0) | .id) // empty')
+            if [ -n "$id" ]; then break; fi
+            sleep 1
+          done
+          echo "Delivered event: ${id:?no delivery succeeded}"
+          curl -sf "http://127.0.0.1:3001/events/$id" | grep -q 'badge-good">succeeded<'
+          echo "The dashboard shows it."
+      - name: Logs of the demo
+        if: failure()
+        run: docker compose -f docker-compose.demo.yml logs --no-color --timestamps
+      - name: Stop the demo and remove its data
+        if: always()
+        run: docker compose -f docker-compose.demo.yml down --volumes
