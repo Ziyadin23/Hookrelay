@@ -365,7 +365,7 @@ and the bot token is never returned by the API.
 ## Dashboard
 
 ```bash
-cd dashboard && cp .env.example .env.local   # API URL + an application's API key
+cd dashboard && cp .env.example .env.local   # API URL, an application's key, a password
 npm install && npm run dev                   # http://localhost:3001
 ```
 
@@ -377,11 +377,16 @@ with either way of running the backend: `HOOKRELAY_API_URL` is
 the key is the `apiKey` of an application (step 1 of the walkthrough above, not
 the admin key).
 
-For a production build: `npm run build && npm start` (port 3001). **The dashboard
-has no login**: whoever can open it acts as its application, can read its events
-and payloads, replay deliveries and disable endpoints. `npm start` listens on
-every interface; keep it private (`npm start -- -H 127.0.0.1`, or a private
-network, or behind an auth proxy). See [`dashboard/README.md`](dashboard/README.md).
+It asks for a password first (`DASHBOARD_PASSWORD`, at least 12 characters): one
+for everyone, since the dashboard acts as one application. Without one it only
+says what to set, and shows no data. Behind a proxy with its own login,
+`DASHBOARD_LOGIN=off` switches it off.
+
+For a production build: `npm run build && npm start` (port 3001). It listens on
+every interface and speaks plain HTTP, so put HTTPS in front before anyone else
+can reach it (or keep it to this machine: `npm start -- -H 127.0.0.1`). What the
+login protects against, and what a proxy has to pass on:
+[`dashboard/README.md`](dashboard/README.md).
 
 ## Database connections
 
@@ -430,7 +435,8 @@ Short ADRs in [`docs/adr/`](docs/adr/):
 [per-endpoint concurrency leases](docs/adr/0008-endpoint-concurrency-leases.md) ·
 [connecting to the checked address (DNS pinning)](docs/adr/0009-ssrf-dns-pinning.md) ·
 [the ingestion limit fails open](docs/adr/0010-ingest-rate-limit-fail-open.md) ·
-[resolving host names without threads](docs/adr/0012-resolve-host-names-with-c-ares.md).
+[resolving host names without threads](docs/adr/0012-resolve-host-names-with-c-ares.md) ·
+[one password and a stateless cookie for the dashboard](docs/adr/0014-dashboard-login.md).
 The full plan and every deviation from it: [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Known limitations
@@ -457,8 +463,10 @@ The full plan and every deviation from it: [`docs/PLAN.md`](docs/PLAN.md).
   deliveries already waiting stay asleep until their reserved slots, so that
   backlog drains at the old pace. Disabling the endpoint is the same: its waiting
   deliveries are dead-lettered as their slots come, not at once.
-- **Dashboard has no login:** it acts as one application. Keep it on a private
-  network or behind an auth proxy.
+- **The dashboard's login is one shared password:** no user accounts and no audit
+  trail. A stolen session cookie works until it expires (12 h) or the password
+  changes, and someone flooding it with wrong passwords can keep you from logging
+  in until they stop ([ADR 0014](docs/adr/0014-dashboard-login.md)).
 - Postgres `jsonb` doesn't keep object key order, so payload keys may be
   reordered. Signatures are unaffected: we sign the exact bytes we send.
 - Two simultaneous replay requests for the same event can create one extra

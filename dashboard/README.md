@@ -4,7 +4,7 @@ A small Next.js app for one Hookrelay application: endpoints (enable/disable,
 dead-letter view), recent events, attempt history per event, and replay.
 
 ```bash
-cp .env.example .env.local   # HOOKRELAY_API_URL and an application's API key
+cp .env.example .env.local   # API URL, an application's API key, a password
 npm install
 npm run dev                  # http://localhost:3001
 ```
@@ -13,6 +13,42 @@ The API key is read only on the dashboard's server (server components and
 Server Actions). `lib/api.ts` imports `server-only`, so the build fails if it
 is ever pulled into browser code. The browser never sees the key and the API
 needs no CORS.
+
+## Login
+
+The dashboard acts as one application, so there is one password and no user
+accounts: whoever knows it can do everything the dashboard does.
+
+- **`DASHBOARD_PASSWORD`** (in `.env.local` or the environment): at least 12
+  characters, and not the placeholder from `.env.example`. Generate one with
+  `node -e "console.log(require('crypto').randomBytes(18).toString('base64url'))"`.
+  In a `.env` file write a `$` as `\$`: Next.js reads `$NAME` as another variable.
+- **Without it the dashboard only says what to set**, and shows no data.
+- **`DASHBOARD_LOGIN=off`** switches the login off, for a dashboard behind a proxy
+  that has its own. Any other value counts as a mistake: the dashboard then shows
+  only what to set.
+
+A session is a cookie that holds an expiry time, 12 hours ahead, and an HMAC over
+it, signed with a key derived from the password (scrypt). The server stores
+nothing. The cookie is `HttpOnly` and `SameSite=Lax`, and `Secure` when the browser
+came over HTTPS. Changing the password ends every session. "Log out" deletes the
+cookie from this browser; a copy of it, if someone made one, works until it
+expires. The check is in `lib/api.ts`, in front of every call to the API, so a new
+page or button is covered without doing anything. Why it is built this way:
+[ADR 0014](../docs/adr/0014-dashboard-login.md).
+
+**What it protects against, and what it doesn't:**
+
+- Wrong passwords are looked at one at a time and answered after a second, and at
+  most five attempts are in line at once. So a guesser gets about one try a second,
+  however many requests they send. That is far too slow for a random password of 12 characters,
+  but not for a word with a number after it.
+- While someone floods the login, your own attempt can be refused ("Too many
+  attempts at once") until they stop. The count is per dashboard process and for
+  everyone, not per address. For a public dashboard, also limit `/login` in the
+  proxy in front of it.
+- It does not encrypt anything. Over plain HTTP, others on the network can read the
+  password and the cookie: use HTTPS for anything but `localhost`.
 
 ## Production, and keeping it private
 
@@ -24,16 +60,18 @@ npm start -- -H 127.0.0.1    # this machine only
 `HOOKRELAY_API_URL` and `HOOKRELAY_API_KEY` come from `.env.local` or the
 process's environment, and are read on the server each time a page is built.
 
-**The dashboard has no login.** It acts as one application, whose API key it
-holds: whoever can open it can read that application's events and payloads,
-replay deliveries and disable endpoints. Keep it on a private network, bound to
-`127.0.0.1`, or behind a reverse proxy that authenticates. The root
-[README](../README.md#dashboard) says the same. It is not in `docker-compose.yml`
-(only the API, the worker and the migrations are): run it on the host next to the
-containers, with the API at `http://localhost:3000`.
+Set a password (above) and put HTTPS in front, with a reverse proxy, before
+anyone else can reach it. The proxy has to pass on the `Host` the browser asked
+for (nginx: `proxy_set_header Host $http_host;`, or set `X-Forwarded-Host`):
+Next.js refuses a form whose `Origin` is another host, so the login would fail with
+"Something went wrong". The dashboard is not in `docker-compose.yml` (only the API,
+the worker and the migrations are): run it on the host next to the containers, with
+the API at `http://localhost:3000`.
 
 ## What it does when things go wrong
 
+- **The session has run out** (after 12 hours): the next page load, click or
+  automatic refresh goes to the login page.
 - **The API can't be reached, times out, or refuses the key:** the page shows a
   panel with the cause and what to check (`HOOKRELAY_API_URL`,
   `HOOKRELAY_API_KEY`), and "Try again" asks the server for the page again.
@@ -80,5 +118,6 @@ while it is pending, the API refuses a second one, and the page shows why.
 
 | Command | |
 |---|---|
-| `npm test` | Unit tests for the pure helpers in `lib/` (`node --test`) |
+| `npm test` | Unit tests for the helpers in `lib/` (`node --test`) |
+| `npm run test:e2e` | The login on the built app (`npm run build` first), against a fake API: without a session no page or Server Action reaches it |
 | `npm run lint` / `typecheck` / `build` | Same checks CI runs |
