@@ -3,10 +3,12 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
   UnauthorizedException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { INVALID_API_KEY_MESSAGE } from '../auth/api-key.js';
+import { withDeadline } from '../common/deadline.js';
 import { Page, pageArgs, toPage } from '../common/pagination.js';
 import {
   isForeignKeyViolation,
@@ -16,13 +18,14 @@ import { Prisma } from '../generated/prisma/client.js';
 import { DeliveryStatus } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { DeliveryQueue } from '../queue/delivery-queue.js';
+import { DeliveryJobData } from '../queue/queue.constants.js';
 import { CreateEventDto, ListEventsQueryDto } from './dto/event.dto.js';
 import { requestFingerprint } from './request-fingerprint.js';
 
 export const IDEMPOTENCY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
-/** How long a request waits for the first-attempt jobs to be queued. */
-const ENQUEUE_DEADLINE_MS = 1000;
+/** How long a request waits for Redis to take its jobs. */
+const QUEUE_DEADLINE_MS = 1000;
 
 /** The foreign key from a delivery to its endpoint (violated if the endpoint is gone). */
 const DELIVERY_ENDPOINT_FKEY = 'deliveries_endpoint_id_fkey';
@@ -287,30 +290,21 @@ export class EventsService {
    * PENDING and the reconciler enqueues them once Redis is back. So a failure
    * here is logged, not returned to the client.
    *
-   * The API's producer connection has no offline queue (see QueueModule), so
-   * while Redis is disconnected the enqueue is rejected at once instead of
-   * waiting in memory. The deadline still covers Redis that is connected but
-   * not answering (a half-open TCP connection, a stalled server): we stop
-   * waiting after ENQUEUE_DEADLINE_MS. That enqueue keeps running in the
-   * background (it may still succeed; job IDs make a duplicate harmless),
-   * hence the `.catch` on it.
+   * We stop waiting after QUEUE_DEADLINE_MS (see withDeadline). An enqueue that
+   * timed out keeps running in the background and may still succeed; job IDs
+   * make a duplicate harmless.
    */
   async enqueueFirstAttempts(deliveryIds: string[]): Promise<void> {
-    const enqueue = this.queue.enqueue(
-      deliveryIds.map((deliveryId) => ({ deliveryId, attemptNumber: 1 })),
-    );
-    // Without this, a rejection that arrives after the deadline is unhandled.
-    enqueue.catch(() => undefined);
-
-    let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<'timeout'>((resolve) => {
-      timer = setTimeout(() => resolve('timeout'), ENQUEUE_DEADLINE_MS);
-    });
     try {
-      const result = await Promise.race([enqueue, deadline]);
+      const result = await withDeadline(
+        this.queue.enqueue(
+          deliveryIds.map((deliveryId) => ({ deliveryId, attemptNumber: 1 })),
+        ),
+        QUEUE_DEADLINE_MS,
+      );
       if (result === 'timeout') {
         this.logger.warn(
-          { deliveryIds, deadlineMs: ENQUEUE_DEADLINE_MS },
+          { deliveryIds, deadlineMs: QUEUE_DEADLINE_MS },
           'enqueue timed out; the reconciler will pick these up',
         );
       }
@@ -319,8 +313,6 @@ export class EventsService {
         { deliveryIds, error: String(error) },
         'enqueue failed; the reconciler will pick these up',
       );
-    } finally {
-      clearTimeout(timer);
     }
   }
 
@@ -470,6 +462,79 @@ export class EventsService {
       }
       throw error;
     }
+  }
+
+  /**
+   * Brings forward the next attempt of the latest delivery of this event to this
+   * endpoint, if it is waiting for a retry. No attempt is added, and the rest of
+   * the schedule stays.
+   *
+   * Refused when nothing is waiting. A delivery that is due (being sent, or its
+   * job asleep for a rate-limit or concurrency slot) has nothing to bring
+   * forward, so this is no way around the limits.
+   */
+  async retryNow(applicationId: string, eventId: string, endpointId: string) {
+    const event = await this.get(applicationId, eventId);
+    await this.assertEndpointEnabled(this.prisma, applicationId, endpointId);
+    // Oldest first, so the last one is the latest.
+    const latest = event.deliveries.findLast(
+      (d) => d.endpointId === endpointId,
+    );
+    // Only a recorded failure puts the due time of a delivery in the future.
+    if (
+      latest?.status !== DeliveryStatus.PENDING ||
+      !latest.nextAttemptAt ||
+      latest.nextAttemptAt <= new Date()
+    ) {
+      throw new ConflictException(
+        'No retry is waiting: the latest delivery of this event to this endpoint has finished, or its next attempt is already due',
+      );
+    }
+    const { id, attemptCount } = latest;
+
+    // Redis first. The other way round, a failure here would leave the row saying
+    // "due now" while the job still sleeps: the reconciler finds that job in the
+    // queue and leaves it alone, so the retry would silently wait for its old time.
+    await this.bringJobForward({
+      deliveryId: id,
+      attemptNumber: attemptCount + 1,
+    });
+
+    // Only if that attempt hasn't been recorded meanwhile (the job may have run
+    // already): the due time of the attempt after it must not be overwritten.
+    await this.prisma.delivery.updateMany({
+      where: { id, status: DeliveryStatus.PENDING, attemptCount },
+      data: { nextAttemptAt: new Date() },
+    });
+    return this.prisma.delivery.findUniqueOrThrow({
+      where: { id },
+      select: deliverySummarySelect,
+    });
+  }
+
+  /** Runs this attempt's job now; 503 if Redis doesn't confirm it in time. */
+  private async bringJobForward(job: DeliveryJobData): Promise<void> {
+    try {
+      const result = await withDeadline(
+        this.queue.runNow(job),
+        QUEUE_DEADLINE_MS,
+      );
+      if (result !== 'timeout') return;
+      // It may still go through in the background. That is harmless: the attempt
+      // then runs earlier than the row says.
+      this.logger.warn(
+        { ...job, deadlineMs: QUEUE_DEADLINE_MS },
+        'bringing the retry forward timed out',
+      );
+    } catch (error) {
+      this.logger.warn(
+        { ...job, error: String(error) },
+        'could not bring the retry forward',
+      );
+    }
+    throw new ServiceUnavailableException(
+      'The queue did not confirm the retry; try again in a moment',
+    );
   }
 
   /** 404 for an endpoint this application doesn't have, 409 for a disabled one. */

@@ -292,6 +292,7 @@ JSON, and authenticate with `Authorization: Bearer <key>`.
 | GET | `/v1/events/:id/attempts` | app | Full attempt history (for the dashboard) |
 | POST | `/v1/events/:id/replay` | app | New delivery to each endpoint whose delivery FAILED |
 | POST | `/v1/events/:id/endpoints/:endpointId/replay` | app | New delivery to one endpoint, any status |
+| POST | `/v1/events/:id/endpoints/:endpointId/retry` | app | Brings forward the next attempt of a waiting delivery: `202` with the delivery, `409` if none is waiting or the endpoint is disabled, `503` if Redis doesn't confirm it *(addition, #128)* |
 | GET | `/docs` | none | OpenAPI (Phase 4) |
 
 **Two kinds of key.** The spec doesn't say who creates applications. An app's own
@@ -818,6 +819,14 @@ Changes made during Phase 7:
 44. **`Retry-After` and `410 Gone`** (#129, Standard Webhooks asks for both). A
     retry waits as long as the receiver asked plus our jittered delay (§5.4); a
     410 disables an HTTP endpoint at once (§5.8). The plan had neither.
+45. **Retrying a waiting delivery now** (#128):
+    `POST /v1/events/:id/endpoints/:endpointId/retry` brings forward the next
+    attempt of a delivery that is waiting for a retry. No attempt is added and
+    the schedule stays. Redis goes first (the job is added if missing, then
+    promoted), and only then is `nextAttemptAt` set to now, unless that attempt
+    has been recorded meanwhile. Had Postgres gone first and Redis failed, the
+    row would say "due now" while the job still slept, and the reconciler would
+    leave it alone. The plan had nothing between waiting and replaying.
 
 ## 9. Known limitations (to go in the README)
 
