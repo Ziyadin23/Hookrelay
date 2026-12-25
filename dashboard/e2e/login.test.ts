@@ -359,6 +359,17 @@ describe('the dashboard with a password', () => {
     assert.match(loggedIn.body, /<nav aria-label="Main">/);
   });
 
+  // The browser asks for it before anyone has logged in.
+  it('has a favicon, served without a session', async () => {
+    const { body } = await get(`${base}/login`);
+    const href = /<link rel="icon" href="(\/icon\.svg[^"]*)"/.exec(body)?.[1];
+    assert.ok(href, 'the page names the icon');
+    const icon = await get(base + unescape(href));
+    assert.equal(icon.response.status, 200);
+    assert.match(icon.response.headers.get('content-type')!, /image\/svg/);
+    assert.deepEqual(calls, []);
+  });
+
   // A `td` with `display: flex` is no table cell any more, so its row's border
   // doesn't line up: the badges sit in a box inside the cell instead.
   it('keeps the cells of the events table as table cells', async () => {
