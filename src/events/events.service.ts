@@ -7,6 +7,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { INVALID_API_KEY_MESSAGE } from '../auth/api-key.js';
+import { withDeadline } from '../common/deadline.js';
 import { Page, pageArgs, toPage } from '../common/pagination.js';
 import {
   isForeignKeyViolation,
@@ -21,8 +22,8 @@ import { requestFingerprint } from './request-fingerprint.js';
 
 export const IDEMPOTENCY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
-/** How long a request waits for the first-attempt jobs to be queued. */
-const ENQUEUE_DEADLINE_MS = 1000;
+/** How long a request waits for Redis to take its jobs. */
+const QUEUE_DEADLINE_MS = 1000;
 
 /** The foreign key from a delivery to its endpoint (violated if the endpoint is gone). */
 const DELIVERY_ENDPOINT_FKEY = 'deliveries_endpoint_id_fkey';
@@ -287,30 +288,21 @@ export class EventsService {
    * PENDING and the reconciler enqueues them once Redis is back. So a failure
    * here is logged, not returned to the client.
    *
-   * The API's producer connection has no offline queue (see QueueModule), so
-   * while Redis is disconnected the enqueue is rejected at once instead of
-   * waiting in memory. The deadline still covers Redis that is connected but
-   * not answering (a half-open TCP connection, a stalled server): we stop
-   * waiting after ENQUEUE_DEADLINE_MS. That enqueue keeps running in the
-   * background (it may still succeed; job IDs make a duplicate harmless),
-   * hence the `.catch` on it.
+   * We stop waiting after QUEUE_DEADLINE_MS (see withDeadline). An enqueue that
+   * timed out keeps running in the background and may still succeed; job IDs
+   * make a duplicate harmless.
    */
   async enqueueFirstAttempts(deliveryIds: string[]): Promise<void> {
-    const enqueue = this.queue.enqueue(
-      deliveryIds.map((deliveryId) => ({ deliveryId, attemptNumber: 1 })),
-    );
-    // Without this, a rejection that arrives after the deadline is unhandled.
-    enqueue.catch(() => undefined);
-
-    let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<'timeout'>((resolve) => {
-      timer = setTimeout(() => resolve('timeout'), ENQUEUE_DEADLINE_MS);
-    });
     try {
-      const result = await Promise.race([enqueue, deadline]);
+      const result = await withDeadline(
+        this.queue.enqueue(
+          deliveryIds.map((deliveryId) => ({ deliveryId, attemptNumber: 1 })),
+        ),
+        QUEUE_DEADLINE_MS,
+      );
       if (result === 'timeout') {
         this.logger.warn(
-          { deliveryIds, deadlineMs: ENQUEUE_DEADLINE_MS },
+          { deliveryIds, deadlineMs: QUEUE_DEADLINE_MS },
           'enqueue timed out; the reconciler will pick these up',
         );
       }
@@ -319,8 +311,6 @@ export class EventsService {
         { deliveryIds, error: String(error) },
         'enqueue failed; the reconciler will pick these up',
       );
-    } finally {
-      clearTimeout(timer);
     }
   }
 
