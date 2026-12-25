@@ -88,10 +88,14 @@ export class EventsService {
     try {
       created = await this.retryOnceIfEndpointDeleted(applicationId, () =>
         this.insertWithDeliveries(
-          applicationId,
-          dto,
-          fingerprint,
-          idempotencyKey,
+          {
+            applicationId,
+            eventType: dto.eventType,
+            payload: dto.payload as Prisma.InputJsonObject,
+            idempotencyKey,
+            requestFingerprint: fingerprint,
+          },
+          (tx) => this.subscribedEndpointIds(tx, applicationId, dto.eventType),
         ),
       );
     } catch (error) {
@@ -106,12 +110,7 @@ export class EventsService {
         );
         if (winner) return this.replay(winner, fingerprint);
       }
-      // The application was deleted after the API-key guard found it: its key
-      // is unknown now, so answer as the guard would have.
-      if (isForeignKeyViolation(error, EVENT_APPLICATION_FKEY)) {
-        this.logger.log({ applicationId }, 'application deleted during ingest');
-        throw new UnauthorizedException(INVALID_API_KEY_MESSAGE);
-      }
+      this.throwIfApplicationDeleted(error, applicationId);
       throw error;
     }
 
@@ -180,48 +179,61 @@ export class EventsService {
   }
 
   /**
-   * One transaction: the event plus a delivery row for every enabled endpoint
-   * subscribed to its type. There is never an event without its deliveries.
+   * One transaction: the event plus its deliveries, so there is never an event
+   * without them. `endpointIds` says which endpoints get one. It is asked after
+   * the event is inserted, so a deleted application fails on that insert first
+   * (401), not as a missing endpoint.
    */
   private insertWithDeliveries(
-    applicationId: string,
-    dto: CreateEventDto,
-    fingerprint: string,
-    idempotencyKey?: string,
+    data: Prisma.EventUncheckedCreateInput,
+    endpointIds: (tx: Prisma.TransactionClient) => Promise<string[]>,
   ) {
     return this.prisma.$transaction(async (tx) => {
-      const event = await tx.event.create({
-        data: {
-          applicationId,
-          eventType: dto.eventType,
-          payload: dto.payload as Prisma.InputJsonObject,
-          idempotencyKey,
-          requestFingerprint: fingerprint,
-        },
-        select: eventSelect,
-      });
-      const endpoints = await tx.endpoint.findMany({
-        where: {
-          applicationId,
-          enabled: true,
-          // [] means "all types"
-          OR: [
-            { eventTypes: { isEmpty: true } },
-            { eventTypes: { has: dto.eventType } },
-          ],
-        },
-        select: { id: true },
-      });
+      const event = await tx.event.create({ data, select: eventSelect });
       const deliveries = await tx.delivery.createManyAndReturn({
-        data: endpoints.map((endpoint) => ({
+        data: (await endpointIds(tx)).map((endpointId) => ({
           eventId: event.id,
-          endpointId: endpoint.id,
+          endpointId,
           nextAttemptAt: event.createdAt,
         })),
         select: { id: true },
       });
       return { event, deliveryIds: deliveries.map((d) => d.id) };
     });
+  }
+
+  /** Every enabled endpoint of the application that is subscribed to this type. */
+  private async subscribedEndpointIds(
+    tx: Prisma.TransactionClient,
+    applicationId: string,
+    eventType: string,
+  ): Promise<string[]> {
+    const endpoints = await tx.endpoint.findMany({
+      where: {
+        applicationId,
+        enabled: true,
+        // [] means "all types"
+        OR: [
+          { eventTypes: { isEmpty: true } },
+          { eventTypes: { has: eventType } },
+        ],
+      },
+      select: { id: true },
+    });
+    return endpoints.map((endpoint) => endpoint.id);
+  }
+
+  /**
+   * The application was deleted after the API-key guard found it: its key is
+   * unknown now, so answer as the guard would have.
+   */
+  private throwIfApplicationDeleted(
+    error: unknown,
+    applicationId: string,
+  ): void {
+    if (!isForeignKeyViolation(error, EVENT_APPLICATION_FKEY)) return;
+    this.logger.log({ applicationId }, 'application deleted during ingest');
+    throw new UnauthorizedException(INVALID_API_KEY_MESSAGE);
   }
 
   /**
@@ -393,14 +405,7 @@ export class EventsService {
     endpointId: string,
   ) {
     await this.get(applicationId, eventId);
-    const endpoint = await this.prisma.endpoint.findFirst({
-      where: { id: endpointId, applicationId },
-      select: { enabled: true },
-    });
-    if (!endpoint) throw new NotFoundException('Endpoint not found');
-    if (!endpoint.enabled) {
-      throw new ConflictException('Endpoint is disabled; re-enable it first');
-    }
+    await this.assertEndpointEnabled(this.prisma, applicationId, endpointId);
     const inProgress = await this.prisma.delivery.count({
       where: { eventId, endpointId, status: DeliveryStatus.PENDING },
     });
@@ -418,6 +423,22 @@ export class EventsService {
         throw new NotFoundException('Endpoint not found');
       }
       throw error;
+    }
+  }
+
+  /** 404 for an endpoint this application doesn't have, 409 for a disabled one. */
+  private async assertEndpointEnabled(
+    db: Prisma.TransactionClient,
+    applicationId: string,
+    endpointId: string,
+  ): Promise<void> {
+    const endpoint = await db.endpoint.findFirst({
+      where: { id: endpointId, applicationId },
+      select: { enabled: true },
+    });
+    if (!endpoint) throw new NotFoundException('Endpoint not found');
+    if (!endpoint.enabled) {
+      throw new ConflictException('Endpoint is disabled; re-enable it first');
     }
   }
 

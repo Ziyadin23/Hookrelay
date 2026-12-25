@@ -5,6 +5,7 @@ import {
   HttpStatus,
   Injectable,
 } from '@nestjs/common';
+import { ApiTooManyRequestsResponse } from '@nestjs/swagger';
 import type { Response } from 'express';
 import type { AuthenticatedRequest } from '../auth/authenticated-request.js';
 import { IngestRateLimiter } from './ingest-rate-limiter.js';
@@ -13,6 +14,19 @@ import { IngestRateLimiter } from './ingest-rate-limiter.js';
 export function retryAfterSeconds(ms: number): number {
   return Math.max(1, Math.ceil(ms / 1000));
 }
+
+/** The guard's 429 in the OpenAPI document, for every route that uses it. */
+export const ApiIngestRateLimitResponse = () =>
+  ApiTooManyRequestsResponse({
+    description:
+      'Rate limit exceeded: this application sent more than INGEST_RATE_LIMIT_PER_SECOND events in a second',
+    headers: {
+      'Retry-After': {
+        description: 'Whole seconds to wait before sending again',
+        schema: { type: 'integer', minimum: 1 },
+      },
+    },
+  });
 
 /**
  * Answers 429 with a Retry-After header when the authenticated application has
