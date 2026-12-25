@@ -431,10 +431,11 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 
 function verify(secret: string, headers: Record<string, string>, rawBody: string): boolean {
   const id = headers['webhook-id'], ts = headers['webhook-timestamp'];
-  if (Math.abs(Date.now() / 1000 - Number(ts)) > 300) return false;
+  // Not `> 300`: a missing or garbled timestamp is NaN, and passes that.
+  if (!(Math.abs(Date.now() / 1000 - Number(ts)) <= 300)) return false;
   const key = Buffer.from(secret.replace(/^whsec_/, ''), 'base64');
   const expected = createHmac('sha256', key).update(`${id}.${ts}.${rawBody}`).digest();
-  return headers['webhook-signature'].split(' ').some((sig) => {
+  return (headers['webhook-signature'] ?? '').split(' ').some((sig) => {
     const received = Buffer.from(sig.replace(/^v1,/, ''), 'base64');
     return received.length === expected.length && timingSafeEqual(received, expected);
   });

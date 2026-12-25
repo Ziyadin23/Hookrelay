@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { describe, it } from 'node:test';
+import { createHmac } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { VERIFY_DOCS_URL, VERIFY_SNIPPET } from './verify-webhooks.ts';
 
 // The dashboard shows a copy of the root README's example. It can't read the
@@ -27,5 +31,72 @@ describe('the webhook verification example', () => {
       .replaceAll(' ', '-');
     assert.ok(VERIFY_DOCS_URL.endsWith(`#${anchor}`), anchor);
     assert.ok(readme.includes(`\n${HEADING}\n`));
+  });
+});
+
+// People copy it, so it is run here as they would run it. A receiver also gets
+// requests that no Hookrelay sent, from any scanner: those are refused, not an
+// error.
+describe('running the verification example', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'hookrelay-verify-'));
+  let verify: (
+    secret: string,
+    headers: Record<string, string>,
+    rawBody: string,
+  ) => boolean;
+  before(async () => {
+    const file = join(folder, 'verify.mts');
+    writeFileSync(file, `${VERIFY_SNIPPET}\nexport { verify };\n`);
+    ({ verify } = await import(pathToFileURL(file).href));
+  });
+  after(() => rmSync(folder, { recursive: true }));
+
+  const key = Buffer.from('a test key of 32 bytes, not more');
+  const secret = `whsec_${key.toString('base64')}`;
+  const body = '{"id":"evt_1","type":"order.paid"}';
+  const signature = (timestamp: string) =>
+    createHmac('sha256', key)
+      .update(`evt_1.${timestamp}.${body}`)
+      .digest('base64');
+  /** The headers Hookrelay sends, at this time. */
+  const headers = (timestamp = `${Math.floor(Date.now() / 1000)}`) => ({
+    'webhook-id': 'evt_1',
+    'webhook-timestamp': timestamp,
+    'webhook-signature': `v1,${signature(timestamp)}`,
+  });
+
+  it('accepts a request signed now, also with a second signature', () => {
+    const request = headers();
+    assert.equal(verify(secret, request, body), true);
+    const two = `v1,c29tZXRoaW5nIGVsc2U= ${request['webhook-signature']}`;
+    assert.equal(
+      verify(secret, { ...request, 'webhook-signature': two }, body),
+      true,
+    );
+  });
+
+  for (const missing of [
+    'webhook-id',
+    'webhook-timestamp',
+    'webhook-signature',
+  ]) {
+    it(`refuses a request without ${missing}`, () => {
+      const request: Record<string, string> = headers();
+      delete request[missing];
+      assert.equal(verify(secret, request, body), false);
+    });
+  }
+
+  it('refuses a wrong signature and a changed body', () => {
+    const forged = { ...headers(), 'webhook-signature': 'v1,Zm9yZ2Vk' };
+    assert.equal(verify(secret, forged, body), false);
+    assert.equal(verify(secret, headers(), `${body} `), false);
+  });
+
+  it('refuses a time that is old, far ahead or no time, even if signed', () => {
+    const now = Math.floor(Date.now() / 1000);
+    for (const timestamp of [`${now - 301}`, `${now + 400}`, 'soon']) {
+      assert.equal(verify(secret, headers(timestamp), body), false, timestamp);
+    }
   });
 });
