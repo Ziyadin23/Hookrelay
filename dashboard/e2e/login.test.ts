@@ -199,16 +199,22 @@ async function logIn(
 const sessionCookie = (response: Response) =>
   response.headers.getSetCookie().find((line) => line.startsWith(`${COOKIE}=`));
 
-/** Every way Next says "go to the login page". */
-function leadsToLogin({ response, body }: Awaited<ReturnType<typeof get>>) {
+/** Every way Next says "go to `path`". */
+function leadsTo(
+  { response, body }: Awaited<ReturnType<typeof get>>,
+  path: string,
+) {
   const { status, headers } = response;
   return (
-    ([303, 307].includes(status) && headers.get('location') === '/login') ||
-    headers.get('x-action-redirect')?.startsWith('/login;') === true ||
+    ([303, 307].includes(status) && headers.get('location') === path) ||
+    headers.get('x-action-redirect')?.startsWith(`${path};`) === true ||
     // A page or an RSC request that had started to answer already.
-    body.includes('NEXT_REDIRECT;replace;/login;307;')
+    body.includes(`NEXT_REDIRECT;replace;${path};307;`)
   );
 }
+
+const leadsToLogin = (answer: Awaited<ReturnType<typeof get>>) =>
+  leadsTo(answer, '/login');
 
 /** A page load and the RSC request a click on a link makes. */
 async function assertShowsNothing(url: string, cookie?: string) {
@@ -245,8 +251,11 @@ describe('the dashboard with a password', () => {
   it('shows the data after the right password', async () => {
     const { response } = await logIn(base, PASSWORD);
     assert.equal(response.status, 303);
-    assert.equal(response.headers.get('location'), '/events');
+    // To the start page, whatever that shows.
+    assert.equal(response.headers.get('location'), '/');
     cookie = sessionCookie(response)!.split(';')[0];
+    // The login page sends someone who is logged in there too.
+    assert.ok(leadsTo(await get(`${base}/login`, { cookie }), '/'));
 
     for (const path of PAGES.slice(1)) {
       const { response: page, body } = await get(base + path, { cookie });

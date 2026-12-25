@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
 
 export default async function LoginPage() {
   // Logged in already, or there is no login: nothing to do here.
-  if ((await loginStatus()) !== 'out') redirect('/events');
+  if ((await loginStatus()) !== 'out') redirect('/');
   const login = readLoginConfig(process.env);
 
   if (login.state === 'setup') {

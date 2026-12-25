@@ -122,7 +122,9 @@ export async function logIn(
   if (answer === 'wrong') return { error: 'Wrong password.' };
 
   await startSession(login.password);
-  redirect('/events');
+  // To the start page, not the page that was asked for: a Server Component
+  // isn't told its own address.
+  redirect('/');
 }
 
 export async function logOut(): Promise<void> {
