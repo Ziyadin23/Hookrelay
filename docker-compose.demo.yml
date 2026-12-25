@@ -1,0 +1,129 @@
+# Try Hookrelay with one command, nothing to configure:
+#
+#   docker compose -f docker-compose.demo.yml up --build     (or podman compose)
+#
+# then open http://localhost:3001. The `demo` service plays your application and
+# its receivers (scripts/demo.ts). Ctrl+C stops it; `down -v` also removes its
+# data. It shares nothing with docker-compose.yml, and only this machine can
+# reach it. Every key and password below is for the demo only.
+name: hookrelay-demo
+
+services:
+  postgres:
+    image: docker.io/library/postgres:17-alpine
+    environment:
+      POSTGRES_USER: hookrelay
+      POSTGRES_PASSWORD: demo-only-password
+      POSTGRES_DB: hookrelay
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U hookrelay']
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  redis:
+    image: docker.io/library/redis:7-alpine
+    command: ['redis-server', '--appendonly', 'yes']
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  migrate:
+    build: { context: ., target: migrate }
+    image: hookrelay-demo-migrate
+    environment:
+      DATABASE_URL: postgresql://hookrelay:demo-only-password@postgres:5432/hookrelay
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    build: { context: ., target: api }
+    image: hookrelay-demo-api
+    # Only what differs from the production defaults, and what it needs to run.
+    environment: &app-env
+      DATABASE_URL: postgresql://hookrelay:demo-only-password@postgres:5432/hookrelay
+      REDIS_URL: redis://redis:6379
+      ADMIN_API_KEY: demo-only-admin-key-never-use-it-elsewhere
+      # 32 bytes in base64: "demo-only-secrets-key-32-bytes!!".
+      SECRETS_ENCRYPTION_KEY: ZGVtby1vbmx5LXNlY3JldHMta2V5LTMyLWJ5dGVzISE=
+      # The demo's receivers are a container, on a private address.
+      ALLOW_PRIVATE_URLS: 'true'
+      # Short, so that retries and dead letters show up within a minute.
+      RETRY_SCHEDULE: 2s,4s,8s
+      # The demo may run for days.
+      EVENT_RETENTION_DAYS: '1'
+    ports:
+      - '127.0.0.1:${DEMO_API_PORT:-3000}:3000'
+    restart: on-failure
+    depends_on: &app-deps
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    # The health checks repeat the Dockerfiles': podman's images drop those.
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:3000/health || exit 1']
+      interval: 10s
+      timeout: 3s
+      start_period: 10s
+
+  worker:
+    build: { context: ., target: worker }
+    image: hookrelay-demo-worker
+    environment: *app-env
+    depends_on: *app-deps
+    restart: on-failure
+    stop_grace_period: 30s
+    healthcheck:
+      test: ['CMD', 'node', 'dist/worker-healthcheck.js']
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 2
+
+  dashboard:
+    build: { context: ./dashboard }
+    image: hookrelay-demo-dashboard
+    environment:
+      HOOKRELAY_API_URL: http://api:3000
+      # The demo service writes the application's key there.
+      HOOKRELAY_API_KEY_FILE: /demo-key/api-key
+      # No login: only this machine can reach it, and it shows made-up data.
+      DASHBOARD_LOGIN: 'off'
+    volumes:
+      - demo-key:/demo-key:ro
+    ports:
+      - '127.0.0.1:${DEMO_DASHBOARD_PORT:-3001}:3001'
+    restart: on-failure
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:3001/health || exit 1']
+      interval: 10s
+      timeout: 3s
+      start_period: 10s
+
+  demo:
+    build: { context: ., target: demo }
+    image: hookrelay-demo-demo
+    environment:
+      ADMIN_API_KEY: demo-only-admin-key-never-use-it-elsewhere
+      # Only to print where to look.
+      DASHBOARD_URL: http://localhost:${DEMO_DASHBOARD_PORT:-3001}
+    volumes:
+      - demo-key:/shared
+    depends_on:
+      api: { condition: service_healthy }
+    restart: on-failure
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:4000/health || exit 1']
+      interval: 5s
+      timeout: 3s
+      start_period: 30s
+
+volumes:
+  postgres-data:
+  redis-data:
+  demo-key:

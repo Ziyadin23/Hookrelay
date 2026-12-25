@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { newRequest, sendsToLogin } from '../test/fake-next.ts';
 import { api, ApiError } from './api.ts';
@@ -271,5 +274,63 @@ describe('the login check', () => {
   it('asks who is there before it says what is wrong with its own settings', async () => {
     delete process.env.HOOKRELAY_API_KEY;
     await assert.rejects(api.listEvents({}), sendsToLogin);
+  });
+});
+
+describe('the API key from a file (HOOKRELAY_API_KEY_FILE)', () => {
+  let dir: string;
+  let file: string;
+  let sent: (string | undefined)[];
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'hookrelay-key-'));
+    file = join(dir, 'api-key');
+    // Compose passes a variable that isn't set in .env as an empty string.
+    process.env.HOOKRELAY_API_KEY = '';
+    process.env.HOOKRELAY_API_KEY_FILE = file;
+    sent = [];
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      sent.push(new Headers(init.headers).get('authorization') ?? undefined);
+      return Response.json({});
+    }) as typeof fetch;
+  });
+
+  afterEach(() => {
+    delete process.env.HOOKRELAY_API_KEY_FILE;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const namesTheFile = (error: unknown) =>
+    error instanceof ApiError &&
+    error.message.includes('HOOKRELAY_API_KEY_FILE') &&
+    error.message.includes(file);
+
+  // The demo writes the file while the dashboard is already running.
+  it('looks for the file again on every call', async () => {
+    await assert.rejects(api.listEvents({}), namesTheFile);
+    assert.deepEqual(sent, []);
+
+    writeFileSync(file, 'first-key\n');
+    await api.listEvents({});
+    writeFileSync(file, 'second-key');
+    await api.listEvents({});
+
+    assert.deepEqual(sent, ['Bearer first-key', 'Bearer second-key']);
+  });
+
+  it('treats an empty file like a missing one', async () => {
+    writeFileSync(file, '\n');
+
+    await assert.rejects(api.listEvents({}), namesTheFile);
+    assert.deepEqual(sent, []);
+  });
+
+  it('prefers HOOKRELAY_API_KEY when both are set', async () => {
+    process.env.HOOKRELAY_API_KEY = 'from-the-variable';
+    writeFileSync(file, 'from-the-file');
+
+    await api.listEvents({});
+
+    assert.deepEqual(sent, ['Bearer from-the-variable']);
   });
 });

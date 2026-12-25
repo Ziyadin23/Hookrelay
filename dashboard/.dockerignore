@@ -1,0 +1,7 @@
+# No local settings or secrets in the image, at any depth.
+**/.env*
+node_modules
+.next
+*.tsbuildinfo
+next-env.d.ts
+AGENTS.md

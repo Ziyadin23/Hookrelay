@@ -14,6 +14,8 @@ export default async function LoginPage() {
   const login = readLoginConfig(process.env);
 
   if (login.state === 'setup') {
+    const noKey =
+      !process.env.HOOKRELAY_API_KEY && !process.env.HOOKRELAY_API_KEY_FILE;
     return (
       <section className="panel error-panel login">
         <h1>The dashboard isn’t set up</h1>
@@ -21,9 +23,16 @@ export default async function LoginPage() {
         <p>
           Set <code>DASHBOARD_PASSWORD</code> (at least {MIN_PASSWORD_LENGTH}{' '}
           characters) where the dashboard runs, for example in{' '}
-          <code>dashboard/.env.local</code>, and restart it. Behind a proxy with
-          its own login, set <code>DASHBOARD_LOGIN=off</code> instead.
+          <code>dashboard/.env.local</code> (<code>.env</code> with Docker
+          Compose), and restart it. Behind a proxy with its own login, set{' '}
+          <code>DASHBOARD_LOGIN=off</code> instead.
         </p>
+        {noKey && (
+          <p>
+            It also needs <code>HOOKRELAY_API_KEY</code>, the API key of an
+            application.
+          </p>
+        )}
       </section>
     );
   }
