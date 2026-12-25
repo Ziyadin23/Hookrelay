@@ -1,6 +1,7 @@
 import {
   formatTelegramMessage,
   TELEGRAM_MAX_MESSAGE_LENGTH,
+  telegramRetryAfterMs,
   telegramSendMessage,
 } from './telegram.js';
 
@@ -67,5 +68,33 @@ describe('telegramSendMessage', () => {
       text: formatTelegramMessage(event),
       disable_web_page_preview: true,
     });
+  });
+});
+
+describe('telegramRetryAfterMs', () => {
+  it('reads parameters.retry_after of a 429, in seconds', () => {
+    const body =
+      '{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 35","parameters":{"retry_after":35}}';
+    expect(telegramRetryAfterMs(body)).toBe(35_000);
+  });
+
+  it.each([
+    null,
+    '',
+    'Too Many Requests',
+    '<html>502 Bad Gateway</html>',
+    'null',
+    '35',
+    '[]',
+    '{"ok":false}',
+    '{"parameters":null}',
+    '{"parameters":{"retry_after":"35"}}',
+    '{"parameters":{"retry_after":-1}}',
+    '{"parameters":{"retry_after":1.5}}',
+    '{"parameters":{"retry_after":1e999}}', // parses to Infinity
+    // Cut off: we only keep the first 1 KB of a response.
+    '{"ok":false,"parameters":{"retry_after":35},"description":"Too Ma',
+  ])('ignores %j', (body) => {
+    expect(telegramRetryAfterMs(body)).toBeUndefined();
   });
 });

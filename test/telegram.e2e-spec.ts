@@ -224,6 +224,12 @@ describe('Telegram destination', () => {
         'RETRYABLE_FAILURE',
         'SUCCESS',
       ]);
+      // It asked for a second (retry_after in the body), and got at least that,
+      // though the schedule alone would have retried within 50 ms.
+      const [first, second] = telegram.requests;
+      expect(
+        second.receivedAt.getTime() - first.receivedAt.getTime(),
+      ).toBeGreaterThanOrEqual(1000);
     });
 
     it('fans out to HTTP and Telegram endpoints alike', async () => {

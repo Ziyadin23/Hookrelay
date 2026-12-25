@@ -1,6 +1,7 @@
 import { type Dispatcher, fetch, type Response } from 'undici';
 import { findBlockedAddressError } from '../security/guarded-lookup.js';
 import { unsendableUrlReason } from '../security/url-syntax.js';
+import { parseRetryAfter } from './retry-after.js';
 
 export const MAX_STORED_RESPONSE_BYTES = 1024;
 
@@ -26,6 +27,11 @@ export interface SendResult {
   /** First 1 KB of the response, for debugging in the dashboard. */
   responseBody: string | null;
   error: string | null;
+  /**
+   * How long the receiver asked us to wait before trying again (its Retry-After
+   * header, or Telegram's retry_after). Only set when it sent one we can read.
+   */
+  retryAfterMs?: number;
   /**
    * The SSRF guard refused the address the host resolves to, so nothing was
    * sent. Only ever set to true, and decided by the refusal's code, never by
@@ -91,11 +97,13 @@ export async function sendWebhook(request: SendRequest): Promise<SendResult> {
       dispatcher: request.dispatcher,
     });
     const responseBody = await readStart(response, MAX_STORED_RESPONSE_BYTES);
+    const retryAfterMs = parseRetryAfter(response.headers.get('retry-after'));
     return {
       statusCode: response.status,
       responseTimeMs: elapsed(),
       responseBody,
       error: null,
+      ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
     };
   } catch (error) {
     const block = findBlockedAddressError(error);

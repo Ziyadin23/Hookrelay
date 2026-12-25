@@ -22,12 +22,13 @@ import { webhookHeaders } from '../signing/signature.js';
 import { classify } from './classify.js';
 import { buildRequestBody } from './envelope.js';
 import { blockedResult, SendResult, sendWebhook } from './http-sender.js';
+import { addRetryAfter } from './retry-after.js';
 import {
   busyRetryDelayMs,
   nextRetryDelayMs,
   parseRetrySchedule,
 } from './retry-policy.js';
-import { telegramSendMessage } from './telegram.js';
+import { telegramRetryAfterMs, telegramSendMessage } from './telegram.js';
 import { TELEGRAM_AGENT, WEBHOOK_AGENT } from './webhook-agents.js';
 
 /** The foreign key from an attempt to its delivery (violated if the delivery is gone). */
@@ -227,6 +228,10 @@ export class DeliveryAttemptService {
         responseTimeMs: result.responseTimeMs,
         result: recorded,
         ...(result.error ? { error: result.error } : {}),
+        // Why a retry may come later than the schedule says.
+        ...(result.retryAfterMs === undefined
+          ? {}
+          : { retryAfterMs: result.retryAfterMs }),
         // Server-side only: what the tenant is not told (see BLOCKED_ADDRESS_MESSAGE).
         ...(result.blockedAddress
           ? { blockedAddress: result.blockedAddress }
@@ -363,13 +368,18 @@ export class DeliveryAttemptService {
         endpoint.telegramChatId ?? '',
         event,
       );
-      return sendWebhook({
+      const result = await sendWebhook({
         url,
         body,
         timeoutMs: this.timeoutMs,
         headers: { 'content-type': 'application/json' },
         dispatcher: this.telegramAgent,
       });
+      // Telegram says how long to wait in the body of its 429.
+      if (result.statusCode !== 429) return result;
+      const retryAfterMs =
+        telegramRetryAfterMs(result.responseBody) ?? result.retryAfterMs;
+      return { ...result, retryAfterMs };
     }
 
     const url = endpoint.url ?? '';
@@ -397,13 +407,20 @@ export class DeliveryAttemptService {
     });
   }
 
-  private decide(outcome: AttemptOutcome, attemptNumber: number): Decision {
+  private decide(
+    outcome: AttemptOutcome,
+    attemptNumber: number,
+    retryAfterMs: number | undefined,
+  ): Decision {
     if (outcome === AttemptOutcome.SUCCESS) {
       return { status: DeliveryStatus.SUCCEEDED, retryInMs: null };
     }
     if (outcome === AttemptOutcome.RETRYABLE_FAILURE) {
-      const retryInMs = nextRetryDelayMs(attemptNumber, this.retrySchedule);
-      if (retryInMs !== null) {
+      // The schedule alone says whether there is another attempt; what the
+      // receiver asked only says how much longer to wait for it.
+      const ownDelayMs = nextRetryDelayMs(attemptNumber, this.retrySchedule);
+      if (ownDelayMs !== null) {
+        const retryInMs = addRetryAfter(ownDelayMs, retryAfterMs);
         return { status: DeliveryStatus.PENDING, retryInMs };
       }
     }
@@ -417,7 +434,11 @@ export class DeliveryAttemptService {
     result: SendResult,
     outcome: AttemptOutcome,
   ): Promise<AttemptResult> {
-    const { status, retryInMs } = this.decide(outcome, attemptNumber);
+    const { status, retryInMs } = this.decide(
+      outcome,
+      attemptNumber,
+      result.retryAfterMs,
+    );
     const now = new Date();
     const finished = status !== DeliveryStatus.PENDING;
     try {

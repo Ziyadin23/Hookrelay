@@ -41,3 +41,26 @@ export function telegramSendMessage(
     }),
   };
 }
+
+/**
+ * How long Telegram asks us to wait: its 429 says it in the body, as
+ * parameters.retry_after, in whole seconds. Undefined if it isn't there or the
+ * body can't be read: we only keep the first 1 KB of a response, and JSON that
+ * was cut off doesn't parse.
+ */
+export function telegramRetryAfterMs(
+  responseBody: string | null,
+): number | undefined {
+  let body: { parameters?: { retry_after?: unknown } | null } | null;
+  try {
+    body = JSON.parse(responseBody ?? '') as typeof body;
+  } catch {
+    return undefined;
+  }
+  const seconds = body?.parameters?.retry_after;
+  return typeof seconds === 'number' &&
+    Number.isInteger(seconds) &&
+    seconds >= 0
+    ? seconds * 1000
+    : undefined;
+}

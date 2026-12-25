@@ -17,8 +17,11 @@ export interface ReceivedRequest {
 export interface MockResponse {
   status: number;
   body?: string;
+  headers?: Record<string, string>;
   /** Wait this long before answering (to simulate a slow receiver). */
   delayMs?: number;
+  /** Answer only once this has resolved: the test decides when. */
+  after?: Promise<unknown>;
 }
 
 type Responder = (request: ReceivedRequest) => MockResponse;
@@ -35,8 +38,8 @@ export class MockReceiver {
     const server = createServer();
     const receiver = new MockReceiver(server);
     server.on('request', (req, res) => {
-      void receiver.handle(req).then(({ status, body }) => {
-        res.writeHead(status).end(body);
+      void receiver.handle(req).then(({ status, body, headers }) => {
+        res.writeHead(status, headers).end(body);
       });
     });
     await new Promise<void>((resolve) =>
@@ -79,6 +82,7 @@ export class MockReceiver {
     if (response.delayMs) {
       await new Promise((resolve) => setTimeout(resolve, response.delayMs));
     }
+    await response.after;
     return response;
   }
 }
