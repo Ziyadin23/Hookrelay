@@ -288,7 +288,7 @@ describe('what the routes answer', () => {
     // starts by refusing for good.
     let brokenStatus = 400;
     receiver.respondWith(({ path }) => ({
-      status: path === '/broken' ? brokenStatus : 200,
+      status: path === '/broken' ? brokenStatus : path === '/gone' ? 410 : 200,
       body: 'seen',
     }));
     const good = await call('post', '/v1/endpoints', 201, {
@@ -383,6 +383,30 @@ describe('what the routes answer', () => {
       body: { enabled: false },
     });
     await call('post', '/v1/endpoints/{id}/test', 409, toGood);
+
+    // The overview while things are wrong, so that each field that can be null
+    // has a value: an endpoint that says 410 Gone (Hookrelay disables it, with
+    // a dead letter), and a delivery that no worker has taken yet.
+    await call('post', '/v1/endpoints', 201, {
+      auth,
+      body: { url: `${receiver.url}/gone`, description: 'Old shop' },
+    });
+    const closed = await call('post', '/v1/events', 202, {
+      auth,
+      body: { eventType: 'shop.closed', payload: {} },
+    });
+    await waitFor(
+      async () =>
+        (await api.prisma.delivery.count({
+          where: { eventId: closed.id, status: 'PENDING' },
+        })) === 0,
+    );
+    await api.prisma.delivery.create({
+      data: { eventId: event.id, endpointId: broken.id },
+    });
+    const stats = await call('get', '/v1/stats', 200, { auth });
+    expect(Object.values(stats.failingEndpoints[0])).not.toContain(null);
+    expect(stats.waitingSince).not.toBeNull();
 
     // What an error looks like: a list of messages, one message, and the
     // answers that come without `error`.

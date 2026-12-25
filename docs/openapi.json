@@ -1582,6 +1582,77 @@
           "events"
         ]
       }
+    },
+    "/v1/stats": {
+      "get": {
+        "description": "Counts the deliveries created in the last `hours`, in total and per\ntime bucket, with the p50 and p95 time to success. Lists the endpoints with\ndead letters, with deliveries being retried, or that Hookrelay disabled, and\nsays since when a delivery has been waiting for its first attempt. Test\nsends are not counted.",
+        "operationId": "StatsController_overview",
+        "parameters": [
+          {
+            "name": "hours",
+            "required": false,
+            "in": "query",
+            "description": "How far back to look: deliveries created in the last this many hours.",
+            "schema": {
+              "minimum": 1,
+              "maximum": 168,
+              "default": 24,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`hours` is not a whole number from 1 to 168",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The API key is missing or wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Counting took too long; ask for fewer hours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "app": []
+          }
+        ],
+        "summary": "Is everything being delivered, and what needs attention?",
+        "tags": [
+          "stats"
+        ]
+      }
     }
   },
   "info": {
@@ -1602,6 +1673,10 @@
     {
       "name": "events",
       "description": "Send events, follow their delivery, replay and retry it."
+    },
+    {
+      "name": "stats",
+      "description": "Is everything being delivered, and what needs attention?"
     },
     {
       "name": "health",
@@ -2633,6 +2708,226 @@
         },
         "required": [
           "data"
+        ]
+      },
+      "StatsCountsResponse": {
+        "type": "object",
+        "properties": {
+          "succeeded": {
+            "type": "number"
+          },
+          "failed": {
+            "type": "number",
+            "description": "Given up: the retries ran out, a permanent error, or its endpoint was disabled."
+          },
+          "pending": {
+            "type": "number",
+            "description": "Not finished: waiting for the first attempt or for a retry."
+          },
+          "retrying": {
+            "type": "number",
+            "description": "The part of `pending` that has failed at least once. During an outage this\ngrows hours before anything counts as `failed`."
+          }
+        },
+        "required": [
+          "succeeded",
+          "failed",
+          "pending",
+          "retrying"
+        ]
+      },
+      "LatencyResponse": {
+        "type": "object",
+        "properties": {
+          "p50": {
+            "type": "number",
+            "description": "Half of the successful deliveries took no longer than this."
+          },
+          "p95": {
+            "type": "number",
+            "description": "95 of 100 took no longer than this."
+          }
+        },
+        "required": [
+          "p50",
+          "p95"
+        ]
+      },
+      "StatsBucketResponse": {
+        "type": "object",
+        "properties": {
+          "succeeded": {
+            "type": "number"
+          },
+          "failed": {
+            "type": "number",
+            "description": "Given up: the retries ran out, a permanent error, or its endpoint was disabled."
+          },
+          "pending": {
+            "type": "number",
+            "description": "Not finished: waiting for the first attempt or for a retry."
+          },
+          "retrying": {
+            "type": "number",
+            "description": "The part of `pending` that has failed at least once. During an outage this\ngrows hours before anything counts as `failed`."
+          },
+          "start": {
+            "format": "date-time",
+            "type": "string",
+            "description": "Holds the deliveries created from here up to the next bucket's start."
+          }
+        },
+        "required": [
+          "succeeded",
+          "failed",
+          "pending",
+          "retrying",
+          "start"
+        ]
+      },
+      "FailingEndpointResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "HTTP",
+              "TELEGRAM"
+            ]
+          },
+          "url": {
+            "type": "string",
+            "nullable": true,
+            "description": "HTTP endpoints only."
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "disabledReason": {
+            "type": "string",
+            "nullable": true,
+            "description": "Why it was disabled; null while it is enabled."
+          },
+          "disabledAt": {
+            "format": "date-time",
+            "type": "string",
+            "nullable": true
+          },
+          "deadLetters": {
+            "type": "number",
+            "description": "Failed deliveries of the window that nobody has dealt with: no later\ndelivery of the same event to this endpoint exists (a replay, say)."
+          },
+          "retrying": {
+            "type": "number",
+            "description": "Waiting deliveries of the window that have failed at least once."
+          },
+          "lastError": {
+            "type": "string",
+            "nullable": true,
+            "description": "What the newest of those deliveries got at its last attempt, e.g.\n\"HTTP 503\". A delivery that was given up unsent doesn't count; null if none\nof them was ever sent."
+          },
+          "lastFailedAt": {
+            "format": "date-time",
+            "type": "string",
+            "nullable": true,
+            "description": "When that attempt was made."
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "url",
+          "description",
+          "enabled",
+          "disabledReason",
+          "disabledAt",
+          "deadLetters",
+          "retrying",
+          "lastError",
+          "lastFailedAt"
+        ]
+      },
+      "StatsResponse": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "format": "date-time",
+            "type": "string",
+            "description": "The start of the first bucket: a round UTC time, `hours` or a little more ago."
+          },
+          "to": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "totals": {
+            "description": "The sum of the buckets.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StatsCountsResponse"
+              }
+            ]
+          },
+          "latencyMs": {
+            "nullable": true,
+            "description": "Null when nothing succeeded.",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LatencyResponse"
+              }
+            ]
+          },
+          "waitingSince": {
+            "format": "date-time",
+            "type": "string",
+            "nullable": true,
+            "description": "When the oldest delivery without any attempt was created, however long ago;\nnull when there is none. If that is long ago, the worker is probably not\nrunning, or a rate limit is too low."
+          },
+          "bucketMinutes": {
+            "type": "number",
+            "description": "The length of each bucket: 5 minutes to 6 hours, by `hours`."
+          },
+          "buckets": {
+            "description": "Oldest first, the empty ones included.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StatsBucketResponse"
+            }
+          },
+          "failingEndpoints": {
+            "description": "At most 10: first those that need a person, then those only being retried.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FailingEndpointResponse"
+            }
+          },
+          "failingEndpointCount": {
+            "type": "number",
+            "description": "How many there are, not only how many are listed."
+          },
+          "needsAttentionCount": {
+            "type": "number",
+            "description": "How many of them need a person: they have dead letters, or Hookrelay\ndisabled them. Retries alone need nobody yet."
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "totals",
+          "latencyMs",
+          "waitingSince",
+          "bucketMinutes",
+          "buckets",
+          "failingEndpoints",
+          "failingEndpointCount",
+          "needsAttentionCount"
         ]
       }
     }

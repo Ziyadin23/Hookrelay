@@ -28,6 +28,7 @@ export function openApiDocument(app: INestApplication): OpenAPIObject {
       'events',
       'Send events, follow their delivery, replay and retry it.',
     )
+    .addTag('stats', 'Is everything being delivered, and what needs attention?')
     .addTag('health', 'For load balancers and monitoring. No key.')
     .addBearerAuth(
       {
