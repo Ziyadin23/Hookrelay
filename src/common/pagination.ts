@@ -75,6 +75,28 @@ function olderThan({ createdAt, id }: PageCursor) {
 }
 
 /**
+ * Rows after `cursor` in oldest-first order: (createdAt, id) > (cursor's). The
+ * mirror image of olderThan(), with the same plain range for the index scan.
+ */
+export function newerThan({ createdAt, id }: PageCursor) {
+  return {
+    createdAt: { gte: createdAt },
+    OR: [{ createdAt: { gt: createdAt } }, { createdAt, id: { gt: id } }],
+  };
+}
+
+/** The position `cursor` stands for; 400 unless it is one we handed out. */
+export function readCursor(cursor: string): PageCursor {
+  const position = decodeCursor(cursor);
+  if (!position) {
+    throw new BadRequestException(
+      'cursor is not valid; pass the nextCursor of a previous response, unchanged',
+    );
+  }
+  return position;
+}
+
+/**
  * Prisma arguments for keyset ("cursor") pagination, newest first. Spread them
  * into `findMany`, and give the list's own filter (the tenant scope!) here
  * rather than as a separate `where`: the cursor's condition is merged into the
@@ -88,12 +110,7 @@ export function pageArgs<W extends object>(
   where: W,
 ) {
   // An empty `?cursor=` has always meant "from the start".
-  const after = cursor ? decodeCursor(cursor) : undefined;
-  if (after === null) {
-    throw new BadRequestException(
-      'cursor is not valid; pass the nextCursor of a previous response, unchanged',
-    );
-  }
+  const after = cursor ? readCursor(cursor) : undefined;
   return {
     take: limit + 1,
     orderBy: [{ createdAt: 'desc' as const }, { id: 'desc' as const }],

@@ -1,5 +1,9 @@
 import { validate } from 'class-validator';
-import { IsStorableJson, IsStorableText } from './validation.js';
+import {
+  IsStorableJson,
+  IsStorableText,
+  IsZonedDateTime,
+} from './validation.js';
 
 class Sample {
   @IsStorableText()
@@ -67,4 +71,45 @@ describe('IsStorableJson', () => {
       expect(await messagesFor({ document })).toEqual([]);
     },
   );
+});
+
+describe('IsZonedDateTime', () => {
+  class Query {
+    @IsZonedDateTime()
+    since: unknown;
+  }
+  const refused = async (since: unknown) =>
+    (await validate(Object.assign(new Query(), { since }))).length > 0;
+
+  it.each([
+    ['2026-12-24T10:00:00Z'],
+    ['2026-12-24T10:00Z'], // seconds are optional
+    ['2026-12-24T10:00:00.123456Z'],
+    ['2026-12-24T15:00:00+05:00'],
+    ['2026-12-24T02:00:00-08:00'],
+    ['2028-02-29T00:00:00Z'],
+    ['1970-01-01T00:00:00Z'],
+  ])('accepts %s', async (since) => {
+    expect(await refused(since)).toBe(false);
+  });
+
+  it.each([
+    ['2026-12-24T10:00:00'], // no zone: it would mean the server's local time
+    ['2026-12-24'],
+    ['2026-12-24 10:00:00Z'],
+    ['2026-12-24T10:00:00+05'],
+    ['2026-12-24T10:00:00+0500'],
+    ['2026-02-29T00:00:00Z'], // no such day
+    ['2026-12-24T24:00:00Z'],
+    ['2026-12-31T23:59:60Z'], // JavaScript has no leap second
+    ['2026-12-24T10:00:00+24:00'],
+    ['0001-01-01T00:00:00+05:00'], // year 0, which Postgres refuses
+    ['yesterday'],
+    [''],
+    [1_790_000_000_000],
+    [null],
+    [undefined],
+  ])('refuses %p', async (since) => {
+    expect(await refused(since)).toBe(true);
+  });
 });

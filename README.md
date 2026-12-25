@@ -169,12 +169,13 @@ curl -s localhost:3000/v1/events/<eventId>/attempts -H "Authorization: Bearer $K
 curl -s "localhost:3000/v1/endpoints/<endpointId>/deliveries?status=FAILED" -H "Authorization: Bearer $KEY"
 curl -s -X POST localhost:3000/v1/events/<eventId>/replay -H "Authorization: Bearer $KEY"
 curl -s -X POST localhost:3000/v1/events/<eventId>/endpoints/<endpointId>/replay -H "Authorization: Bearer $KEY"
+# After an outage, everything the endpoint missed: see "Replaying what an endpoint missed".
 ```
 
 | Resource | Routes |
 |---|---|
 | Applications (admin key) | `POST/GET /v1/applications`, `GET/PATCH/DELETE /v1/applications/:id`, `POST …/:id/rotate-key` |
-| Endpoints | `POST/GET /v1/endpoints`, `GET/PATCH/DELETE /v1/endpoints/:id`, `GET …/:id/secret`, `POST …/:id/secret/rotate`, `GET …/:id/deliveries`, `POST …/:id/test` |
+| Endpoints | `POST/GET /v1/endpoints`, `GET/PATCH/DELETE /v1/endpoints/:id`, `GET …/:id/secret`, `POST …/:id/secret/rotate`, `GET …/:id/deliveries`, `POST …/:id/test`, `POST …/:id/replay` |
 | Events | `POST/GET /v1/events`, `GET /v1/events/:id`, `GET …/:id/attempts`, `POST …/:id/replay`, `POST …/:id/endpoints/:endpointId/replay` |
 | Health | `GET /health` (liveness), `GET /health/ready` (503 if Postgres is down; Redis down = 200 `degraded`) |
 
@@ -287,7 +288,8 @@ and that delay, so retries after an outage don't all hit the receiver at once
 After the last attempt the delivery is `FAILED` (dead-letter). An endpoint with
 **5 dead-lettered deliveries in a row** (`ENDPOINT_DISABLE_THRESHOLD`) is disabled,
 with the reason recorded; a success resets the streak. Re-enable it with
-`PATCH /v1/endpoints/:id {"enabled":true}` and replay what it missed. Rate-limited
+`PATCH /v1/endpoints/:id {"enabled":true}` and
+[replay what it missed](#replaying-what-an-endpoint-missed). Rate-limited
 deliveries wait for a token without using up an attempt (see Known limitations
 for a limit that changes while they wait).
 
@@ -306,6 +308,46 @@ thread ([ADR 0012](docs/adr/0012-resolve-host-names-with-c-ares.md)).
 Events, with their deliveries and attempts, are deleted after
 `EVENT_RETENTION_DAYS` (default 30) by an hourly job; events with a delivery
 still in progress are kept.
+
+## Replaying what an endpoint missed
+
+After an outage, replay everything the endpoint should have had since a time:
+
+```bash
+curl -s -X POST localhost:3000/v1/endpoints/<endpointId>/replay \
+  -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
+  -d '{"since":"2026-12-24T10:00:00Z"}'
+# 202 {"replayed":37,"nextCursor":null}
+```
+
+It goes through the application's events since then, oldest first. Each one the
+endpoint is subscribed to gets a new delivery if the latest delivery to this
+endpoint `FAILED`, or if there is none: the event arrived while the endpoint was
+disabled, or before it existed (so this also backfills a new endpoint).
+Delivered and pending ones are left alone, and test events are never replayed.
+`since` needs a zone (`Z` or an offset like `+05:00`), and a disabled endpoint
+answers 409, so enable it first. The deliveries go out at the pace the
+endpoint's rate and concurrency limits allow.
+
+One call looks at 500 events at most, of any type, so `replayed` can be 0 with
+more still to come. While `nextCursor` isn't null, call again with it as
+`cursor` and the same `since`:
+
+```bash
+body='{"since":"2026-12-24T10:00:00Z"}'
+while [ -n "$body" ]; do
+  res=$(curl -fsS -X POST localhost:3000/v1/endpoints/<endpointId>/replay \
+    -H "Authorization: Bearer $KEY" -H 'content-type: application/json' -d "$body") || break
+  echo "$res"
+  # Empty once nextCursor is null, which ends the loop.
+  body=$(jq -c 'select(.nextCursor) | {since: "2026-12-24T10:00:00Z", cursor: .nextCursor}' <<<"$res")
+done
+```
+
+Running it again later is safe: what was delivered, or is still on its way, is
+skipped. `POST /v1/events/:id/replay` does less: it replays the `FAILED`
+deliveries of one event, so it sends nothing for an event that arrived while the
+endpoint was disabled, which has no delivery at all.
 
 ## Verifying webhooks (for receivers)
 
@@ -469,8 +511,9 @@ The full plan and every deviation from it: [`docs/PLAN.md`](docs/PLAN.md).
   in until they stop ([ADR 0014](docs/adr/0014-dashboard-login.md)).
 - Postgres `jsonb` doesn't keep object key order, so payload keys may be
   reordered. Signatures are unaffected: we sign the exact bytes we send.
-- Two simultaneous replay requests for the same event can create one extra
-  delivery (receivers dedupe it).
+- Two replay requests for the same event at the same moment can create one extra
+  delivery, and so can one while the endpoint's missed events are being replayed
+  (receivers dedupe it).
 
 ## Development
 

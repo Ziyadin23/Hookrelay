@@ -168,6 +168,8 @@ export class RetentionService {
     //  - purge first: the replay's INSERT waits for this one small batch, then
     //    finds the event deleted and fails its foreign key, which
     //    createReplays() turns into a 404.
+    // The replay of everything an endpoint missed (replay-missed.service.ts)
+    // skips the events this batch holds instead of waiting for them.
     // Skipping is fine because an event that is locked right now is in use, so
     // it is not a deletion candidate this run anyway. And the purge is
     // background work: it must never queue behind foreground work, and one

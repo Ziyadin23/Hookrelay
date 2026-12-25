@@ -295,7 +295,7 @@ export class EventsService {
    * background (it may still succeed; job IDs make a duplicate harmless),
    * hence the `.catch` on it.
    */
-  private async enqueueFirstAttempts(deliveryIds: string[]): Promise<void> {
+  async enqueueFirstAttempts(deliveryIds: string[]): Promise<void> {
     const enqueue = this.queue.enqueue(
       deliveryIds.map((deliveryId) => ({ deliveryId, attemptNumber: 1 })),
     );

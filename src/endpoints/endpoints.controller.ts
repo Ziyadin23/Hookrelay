@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiAcceptedResponse,
+  ApiBadRequestResponse,
   ApiBearerAuth,
   ApiConflictResponse,
   ApiNotFoundResponse,
@@ -22,7 +23,9 @@ import type { AuthenticatedApplication } from '../auth/authenticated-request.js'
 import { CurrentApplication } from '../auth/current-application.decorator.js';
 import { PaginationQueryDto } from '../common/pagination.js';
 import { ResourceIdPipe } from '../common/resource-id.pipe.js';
+import { ReplayMissedDto } from '../events/dto/replay-missed.dto.js';
 import { EventsService } from '../events/events.service.js';
+import { ReplayMissedService } from '../events/replay-missed.service.js';
 import {
   ApiIngestRateLimitResponse,
   IngestRateLimitGuard,
@@ -45,6 +48,7 @@ export class EndpointsController {
   constructor(
     private readonly endpoints: EndpointsService,
     private readonly events: EventsService,
+    private readonly replays: ReplayMissedService,
   ) {}
 
   @Post()
@@ -111,6 +115,36 @@ export class EndpointsController {
     @Param('id', endpointIdPipe) id: string,
   ) {
     return this.events.sendTest(app.id, id);
+  }
+
+  /**
+   * Replay everything this endpoint missed since a time.
+   *
+   * @remarks Goes through the application's events from `since` on, oldest
+   * first, a batch per call. An event the endpoint is subscribed to gets a new
+   * delivery if the latest one to this endpoint `FAILED`, or if there is none
+   * (it arrived while the endpoint was disabled, or before it existed).
+   * Delivered and pending ones are left alone, and test events are never
+   * replayed. While `nextCursor` is not null, call again with it as `cursor`,
+   * and the same `since`. The endpoint's rate and concurrency limits pace the
+   * sends.
+   */
+  @Post(':id/replay')
+  @HttpCode(202)
+  @ApiAcceptedResponse({
+    description:
+      '`replayed` new deliveries are stored; they are sent asynchronously',
+  })
+  @ApiBadRequestResponse({ description: 'A bad `since` or `cursor`' })
+  @ApiNotFoundResponse({ description: 'Endpoint not found' })
+  @ApiConflictResponse({ description: 'The endpoint is disabled' })
+  replayMissed(
+    @CurrentApplication() app: AuthenticatedApplication,
+    @Param('id', endpointIdPipe) id: string,
+    @Body() dto: ReplayMissedDto,
+  ) {
+    const from = { since: new Date(dto.since), cursor: dto.cursor };
+    return this.replays.replayMissed(app.id, id, from);
   }
 
   /**
