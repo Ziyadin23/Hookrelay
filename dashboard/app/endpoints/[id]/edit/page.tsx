@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { updateEndpoint } from '@/app/actions';
+import { deleteEndpoint, updateEndpoint } from '@/app/actions';
+import { DeleteEndpoint } from '@/components/DeleteEndpoint';
 import { EndpointForm } from '@/components/EndpointForm';
 import { withApiProblem } from '@/components/withApiProblem';
 import { api } from '@/lib/api';
@@ -45,6 +46,9 @@ export default withApiProblem(async function EditEndpointPage({
           type={endpoint.type}
           cancelHref={`/endpoints/${id}`}
         />
+      </div>
+      <div className="form-panel">
+        <DeleteEndpoint action={deleteEndpoint.bind(null, endpoint.id)} />
       </div>
     </>
   );

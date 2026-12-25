@@ -162,6 +162,20 @@ export async function updateEndpoint(
   redirect(`/endpoints/${endpointId}?saved=1`);
 }
 
+export async function deleteEndpoint(
+  endpointId: string,
+  _previous: ActionState,
+  _form: FormData,
+): Promise<ActionState> {
+  requireIds(endpointId);
+  return report(async () => {
+    await api.deleteEndpoint(endpointId);
+    revalidatePath('/endpoints');
+    // It leaves by throwing, which report() lets through.
+    redirect('/endpoints?deleted=1');
+  });
+}
+
 // ---- the login (no API call, so no session is needed) ------------------------
 
 // One line for the whole process: see lib/login-throttle.ts.

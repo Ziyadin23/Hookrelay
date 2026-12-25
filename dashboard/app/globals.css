@@ -246,3 +246,5 @@ a.button, a.button:hover { display: inline-block; text-decoration: none; }
 .endpoint-form:has(input[value='TELEGRAM']:checked) .for-http,
 .endpoint-form:has(input[value='HTTP']:checked) .for-telegram { display: none; }
 .form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+
+.panel summary { cursor: pointer; }

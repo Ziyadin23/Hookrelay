@@ -110,6 +110,10 @@ function answer(req: IncomingMessage, res: ServerResponse) {
     res.end(JSON.stringify({ message: refusal }));
     return;
   }
+  if (req.method === 'DELETE') {
+    res.writeHead(204).end();
+    return;
+  }
   const found = answers.find(([path]) => path.test(req.url ?? ''));
   res.writeHead(found ? 200 : 404, { 'content-type': 'application/json' });
   res.end(JSON.stringify(found ? found[1] : { message: 'Not found' }));
@@ -390,6 +394,7 @@ describe('the dashboard with a password', () => {
           ['url', 'https://changed.example/'],
         ],
       ],
+      ['/endpoints/ep1/edit', formWith(edit, 'Delete this endpoint')],
     ];
     calls.length = 0;
 
@@ -417,6 +422,7 @@ describe('the dashboard with a password', () => {
       ...twice('PATCH /v1/endpoints/ep1'),
       ...twice('POST /v1/endpoints'),
       ...twice('PATCH /v1/endpoints/ep1'),
+      ...twice('DELETE /v1/endpoints/ep1'),
     ]);
   });
 
