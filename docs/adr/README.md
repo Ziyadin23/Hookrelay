@@ -16,4 +16,5 @@ what it costs.
 | [0009](0009-ssrf-dns-pinning.md) | Connect to the address the SSRF guard checked (DNS pinning) |
 | [0010](0010-ingest-rate-limit-fail-open.md) | The ingestion rate limit fails open |
 | [0012](0012-resolve-host-names-with-c-ares.md) | Resolve customers' host names with c-ares, so a silent name server can't stall other lookups |
+| [0013](0013-replay-missed-in-bounded-calls.md) | Replay what an endpoint missed in bounded calls, with a cursor |
 | [0014](0014-dashboard-login.md) | One password and a stateless cookie for the dashboard |

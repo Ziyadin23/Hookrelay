@@ -284,6 +284,7 @@ JSON, and authenticate with `Authorization: Bearer <key>`.
 | PATCH | `/v1/endpoints/:id` | app | url, description, eventTypes, enabled, rateLimitPerSecond. Re-enabling clears `disabledReason` and resets the failure counter |
 | DELETE | `/v1/endpoints/:id` | app | |
 | POST | `/v1/endpoints/:id/test` | app | A test event, to this endpoint only, whatever types it is subscribed to. `202` with the event and its delivery, `409` if the endpoint is disabled; counts against the ingestion limit *(addition, #126)* |
+| POST | `/v1/endpoints/:id/replay` | app | Body `{since, cursor?}`. Delivers again what this endpoint missed since then, a batch of events per call: `202 {replayed, nextCursor}`, `409` if the endpoint is disabled *(addition, #127)* |
 | POST | `/v1/events` | app | `Idempotency-Key` header. `202` new, `200` + `Idempotent-Replayed: true` repeat, `429` + `Retry-After` over the application's ingestion limit *(addition, hardening)* |
 | GET | `/v1/events` | app | Paginated, `?eventType=` filter |
 | GET | `/v1/events/:id` | app | Event plus per-endpoint delivery status |
@@ -790,6 +791,15 @@ Changes made during Phase 7:
     `lib/api.ts` in front of every call to the API. Without `DASHBOARD_PASSWORD` it
     shows no data; `DASHBOARD_LOGIN=off` switches the login off. No user accounts
     and no new dependency.
+43. **Replaying everything an endpoint missed** (#127,
+    [ADR 0013](adr/0013-replay-missed-in-bounded-calls.md)):
+    `POST /v1/endpoints/:id/replay` with `{since, cursor?}`. One call looks at the
+    next 500 events of the application, oldest first, and makes a new delivery of
+    each one the endpoint subscribes to whose latest delivery to it `FAILED`, or
+    that has none. Test events are never replayed. One short transaction: the
+    endpoint row is locked first (`FOR NO KEY UPDATE`), so two calls at once
+    don't send twice, and events the retention purge is deleting are skipped
+    (`FOR KEY SHARE SKIP LOCKED`). The jobs are queued after the commit.
 
 ## 9. Known limitations (to go in the README)
 
@@ -799,7 +809,9 @@ Changes made during Phase 7:
   trail, a stolen session cookie works until it expires (12 h) or the password
   changes, and a flood of wrong passwords can keep the owner out while it lasts.
 - Two replay requests for the same event at the same moment can both create a
-  delivery (one extra, deduplicated by receivers via `webhook-id`).
+  delivery (one extra, deduplicated by receivers via `webhook-id`). So can one
+  that runs while the endpoint's missed events are being replayed: replaying one
+  event doesn't take the endpoint lock.
 - Ordering isn't guaranteed: retries mean event 2 can arrive before event 1. That's
   normal for webhook systems, and receivers should use the payload timestamp.
 - Integers beyond 2^53 lose precision. The body is read with `JSON.parse`, which
