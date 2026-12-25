@@ -69,7 +69,9 @@ export default withApiProblem(async function EndpointsPage({
                       <span className="tag">telegram</span>
                     )}
                     {endpoint.description && (
-                      <div className="muted">{endpoint.description}</div>
+                      <div className="muted description">
+                        {endpoint.description}
+                      </div>
                     )}
                   </td>
                   <td>
