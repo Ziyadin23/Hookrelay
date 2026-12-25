@@ -1,6 +1,7 @@
 import { PageLink } from '@/components/PageLink';
 import {
   redeliver,
+  replayMissed,
   sendTestEvent,
   setEndpointEnabled,
   signingSecret,
@@ -9,6 +10,7 @@ import { ActionForm } from '@/components/ActionForm';
 import { Badge } from '@/components/Badge';
 import { InvalidListParams } from '@/components/InvalidListParams';
 import { Notice } from '@/components/Notice';
+import { ReplayMissed } from '@/components/ReplayMissed';
 import { TableScroll } from '@/components/TableScroll';
 import { SigningSecret } from '@/components/SigningSecret';
 import { RelativeTime } from '@/components/Time';
@@ -111,6 +113,10 @@ export default withApiProblem(async function EndpointPage({
           nothingSentYet={nothingSentYet}
         />
       )}
+      <ReplayMissed
+        action={replayMissed.bind(null, endpoint.id)}
+        enabled={endpoint.enabled}
+      />
 
       <nav className="tabs" aria-label="Filter deliveries by status">
         {FILTERS.map((filter) => (

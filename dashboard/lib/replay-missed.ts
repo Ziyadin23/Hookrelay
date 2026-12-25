@@ -15,6 +15,8 @@ export const RANGES = [
   { value: 'week', label: 'Last 7 days', ms: 7 * 24 * HOUR },
   { value: 'month', label: 'Last 30 days', ms: 30 * 24 * HOUR },
 ];
+/** Chosen at first: long enough for an outage noticed the next morning. */
+export const DEFAULT_RANGE = 'day';
 
 /** When that range began, as the API takes it. */
 export function sinceFor(

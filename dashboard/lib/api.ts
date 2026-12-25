@@ -193,6 +193,12 @@ export const api = {
     }),
   deleteEndpoint: async (id: string) =>
     request<void>(`/v1/endpoints/${segment(id)}`, { method: 'DELETE' }),
+  // One batch of 500 events; go on with `nextCursor` (lib/replay-missed.ts).
+  replayMissed: async (id: string, body: { since: string; cursor?: string }) =>
+    request<{ replayed: number; nextCursor: string | null }>(
+      `/v1/endpoints/${segment(id)}/replay`,
+      { method: 'POST', body },
+    ),
   sendTestEvent: async (id: string) =>
     request<EventDetail>(`/v1/endpoints/${segment(id)}/test`, {
       method: 'POST',

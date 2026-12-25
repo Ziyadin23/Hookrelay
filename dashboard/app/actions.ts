@@ -12,6 +12,11 @@ import {
   type Fields,
 } from '@/lib/endpoint-form';
 import { readLoginConfig } from '@/lib/login-config';
+import {
+  replayInBatches,
+  replayMissedMessage,
+  sinceFor,
+} from '@/lib/replay-missed';
 import { createLoginThrottle } from '@/lib/login-throttle';
 import {
   replayErrorMessage,
@@ -214,6 +219,47 @@ export async function signingSecret(
     }
     throw error;
   }
+}
+
+/** The "Replay missed events" form after a press. */
+export type ReplayMissedState = {
+  ok: boolean;
+  message: string;
+  /** What was chosen, so that it stays chosen. */
+  range?: string;
+  /** Set while events are left to look at: what "Continue" sends back. */
+  more?: { since: string; cursor: string; replayed: number };
+} | null;
+
+export async function replayMissed(
+  endpointId: string,
+  previous: ReplayMissedState,
+  form: FormData,
+): Promise<ReplayMissedState> {
+  requireIds(endpointId);
+  const field = (name: string) => {
+    const value = form.get(name);
+    return typeof value === 'string' && value ? value : undefined;
+  };
+  const range = field('range') ?? previous?.range;
+  // Worked out once, when a pass starts: "Continue" sends the same one back.
+  const since = field('since') ?? sinceFor(range, Date.now()) ?? '';
+  const pass = await replayInBatches(
+    (cursor) => api.replayMissed(endpointId, { since, cursor }),
+    field('cursor'),
+  );
+  const { error, cursor } = pass;
+  if (error !== undefined && !(error instanceof ApiError)) throw error;
+  if (pass.replayed > 0) revalidatePath(`/endpoints/${endpointId}`);
+  // The count of the whole pass, not only of this press.
+  const replayed = Number(field('replayed') ?? 0) + pass.replayed;
+  const problem = error && replayErrorMessage(error.status, error.message);
+  return {
+    ok: !problem,
+    message: replayMissedMessage(replayed, cursor !== null, problem),
+    range,
+    more: cursor === null ? undefined : { since, cursor, replayed },
+  };
 }
 
 /** Sends a test event and goes to its page, where the delivery can be watched. */

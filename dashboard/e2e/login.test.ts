@@ -100,6 +100,7 @@ const answers: [RegExp, unknown][] = [
   ],
   [/^\/v1\/endpoints\/ep1$/, endpoint],
   [/^\/v1\/endpoints\/ep1\/test$/, { ...event, deliveries: [] }],
+  [/^\/v1\/endpoints\/ep1\/replay$/, { replayed: 0, nextCursor: null }],
   // An endpoint that nothing was sent to yet.
   [/^\/v1\/endpoints\/ep2$/, { ...endpoint, id: 'ep2' }],
   [/^\/v1\/endpoints\/ep2\/deliveries\?/, { data: [], nextCursor: null }],
@@ -473,6 +474,10 @@ describe('the dashboard with a password', () => {
       ['/endpoints/ep1', formWith(detail, 'Rotate secret')],
       ['/endpoints/ep1', formWith(detail, 'Send test event')],
       ['/events/evt2', formWith(later, 'Retry now')],
+      [
+        '/endpoints/ep1',
+        [...formWith(detail, 'Replay missed events'), ['range', 'hour']],
+      ],
     ];
     calls.length = 0;
 
@@ -505,6 +510,7 @@ describe('the dashboard with a password', () => {
       ...twice('POST /v1/endpoints/ep1/secret/rotate'),
       ...twice('POST /v1/endpoints/ep1/test'),
       ...twice('POST /v1/events/evt2/endpoints/ep1/retry'),
+      ...twice('POST /v1/endpoints/ep1/replay'),
     ]);
   });
 
