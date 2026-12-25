@@ -31,6 +31,11 @@ export interface DeliveryJobData {
    * The job waits after each, for longer each time (see recordRetryDelayMs).
    */
   recordFailures?: number;
+  /**
+   * How many times the job found that the endpoint's secret can't be decrypted.
+   * It waits after each, for longer each time.
+   */
+  decryptFailures?: number;
 }
 
 /**

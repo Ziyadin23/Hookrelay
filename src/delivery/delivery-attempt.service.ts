@@ -5,6 +5,8 @@ import {
   isForeignKeyViolation,
   isUniqueViolation,
 } from '../common/prisma-errors.js';
+import { SecretDecryptionError } from '../crypto/secret-box.js';
+import { SecretCipher } from '../crypto/secret-cipher.js';
 import { EnvironmentVariables } from '../config/env.validation.js';
 import { Prisma } from '../generated/prisma/client.js';
 import {
@@ -114,12 +116,36 @@ export class RecordFailedError extends Error {
   }
 }
 
+/**
+ * A secret this attempt needs (a signing secret or the bot token) can't be
+ * decrypted: our configuration or our data is wrong, not the receiver. Nothing
+ * was sent and no attempt was used. The processor puts the job back to wait.
+ */
+export class UnreadableSecretError extends Error {
+  constructor(
+    readonly applicationId: string,
+    readonly endpointId: string,
+  ) {
+    super('The endpoint secret cannot be decrypted');
+  }
+}
+
 /** Thrown inside the transaction to roll it back when another run got there first. */
 class AlreadyRecordedError extends Error {}
 
 type DeliveryWithRelations = Prisma.DeliveryGetPayload<{
   include: { event: true; endpoint: true };
 }>;
+
+/**
+ * What a send needs from the endpoint, decrypted. One part is used: the bot
+ * token by a Telegram endpoint, the signing secrets by an HTTP one.
+ */
+interface Credentials {
+  botToken: string;
+  /** The current secret, and the previous one while its overlap lasts. */
+  signingSecrets: string[];
+}
 
 interface Decision {
   status: DeliveryStatus;
@@ -131,6 +157,8 @@ interface Decision {
  * Makes ONE delivery attempt. Safe to run twice for the same attempt:
  *
  * 1. Postgres says whether this attempt is still due. If not, do nothing.
+ *    Then decrypt what the send needs (see `decryptCredentials`): if that fails,
+ *    UnreadableSecretError, with nothing sent and nothing taken.
  * 2. Take the endpoint's limits (see `sendWithinLimits`): a slot, so that no
  *    more than ENDPOINT_MAX_CONCURRENCY attempts to one endpoint are in flight
  *    at once, and a rate-limit token if the endpoint has a rate limit. If
@@ -167,6 +195,7 @@ export class DeliveryAttemptService {
     private readonly rateLimiter: TokenBucket,
     private readonly concurrency: EndpointConcurrencyLimiter,
     private readonly urlPolicy: UrlPolicy,
+    private readonly cipher: SecretCipher,
     @Inject(WEBHOOK_AGENT) private readonly webhookAgent: Dispatcher,
     @Inject(TELEGRAM_AGENT) private readonly telegramAgent: Dispatcher,
     config: ConfigService<EnvironmentVariables, true>,
@@ -207,8 +236,12 @@ export class DeliveryAttemptService {
       return 'skipped';
     }
 
+    // Before any limit is taken: a send that can't happen must not use up a
+    // concurrency slot or a rate-limit token.
+    const credentials = this.decryptCredentials(delivery.endpoint);
     const result = await this.sendWithinLimits(
       delivery,
+      credentials,
       attemptNumber,
       rateLimitReservation,
     );
@@ -294,6 +327,7 @@ export class DeliveryAttemptService {
    */
   private async sendWithinLimits(
     delivery: DeliveryWithRelations,
+    credentials: Credentials,
     attemptNumber: number,
     reservation: RateLimitReservation | undefined,
   ): Promise<SendResult> {
@@ -334,7 +368,7 @@ export class DeliveryAttemptService {
           throw new RateLimitedError(waitMs, reserved);
         }
       }
-      return await this.send(delivery);
+      return await this.send(delivery, credentials);
     } finally {
       await this.releaseSlot(deliveryId, endpointId, lease);
     }
@@ -357,11 +391,41 @@ export class DeliveryAttemptService {
   }
 
   /**
+   * Only what this send uses is decrypted: a Telegram endpoint signs nothing,
+   * and a previous secret counts only during its overlap. A value that can't be
+   * read means nothing at all is sent: never a request signed with the stored
+   * (encrypted) text, and never one without the signature of the previous
+   * secret, which a receiver that has not switched yet would refuse.
+   */
+  private decryptCredentials(
+    endpoint: DeliveryWithRelations['endpoint'],
+  ): Credentials {
+    const open = (stored: string) =>
+      this.cipher.decrypt(stored, endpoint.applicationId);
+    try {
+      if (endpoint.type === EndpointType.TELEGRAM) {
+        const botToken = open(endpoint.telegramBotToken ?? '');
+        return { botToken, signingSecrets: [] };
+      }
+      return {
+        botToken: '',
+        signingSecrets: signingSecrets(endpoint).map(open),
+      };
+    } catch (error) {
+      if (!(error instanceof SecretDecryptionError)) throw error;
+      throw new UnreadableSecretError(endpoint.applicationId, endpoint.id);
+    }
+  }
+
+  /**
    * `result.blocked` is set from the kind of refusal (the URL policy's error,
    * or the guarded connection's error code), not from the recorded error text,
    * so rewording a message can't change the outcome.
    */
-  private async send(delivery: DeliveryWithRelations): Promise<SendResult> {
+  private async send(
+    delivery: DeliveryWithRelations,
+    credentials: Credentials,
+  ): Promise<SendResult> {
     const { event, endpoint } = delivery;
     if (endpoint.type === EndpointType.TELEGRAM) {
       // Same pipeline (retries, dead-letter, attempt log); different request.
@@ -369,7 +433,7 @@ export class DeliveryAttemptService {
       // The URL is the operator's, not an API user's: no SSRF guard.
       const { url, body } = telegramSendMessage(
         this.telegramApiUrl,
-        endpoint.telegramBotToken ?? '',
+        credentials.botToken,
         endpoint.telegramChatId ?? '',
         event,
       );
@@ -406,7 +470,7 @@ export class DeliveryAttemptService {
       headers: {
         'content-type': 'application/json',
         'user-agent': USER_AGENT,
-        ...webhookHeaders(signingSecrets(endpoint), event.id, body),
+        ...webhookHeaders(credentials.signingSecrets, event.id, body),
       },
       dispatcher: this.webhookAgent,
     });
@@ -593,7 +657,10 @@ export class DeliveryAttemptService {
   }
 }
 
-/** The current secret, plus the previous one while a rotation's overlap lasts. */
+/**
+ * The stored (still encrypted) secrets that sign now: the current one, plus the
+ * previous one while a rotation's overlap lasts.
+ */
 function signingSecrets(endpoint: {
   secret: string;
   previousSecret: string | null;

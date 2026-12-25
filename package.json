@@ -16,6 +16,7 @@
     "start:worker": "nest start --entryFile worker",
     "start:worker:dev": "nest start --watch --entryFile worker",
     "start:worker:prod": "node dist/worker.js",
+    "secrets:encrypt": "node dist/encrypt-secrets.js",
     "demo:receiver": "node scripts/demo-receiver.ts",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\" \"scripts/**/*.ts\" \"dashboard/{app,lib,components,test,e2e}/**/*.{ts,tsx}\"",
     "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\" \"scripts/**/*.ts\" \"dashboard/{app,lib,components,test,e2e}/**/*.{ts,tsx}\"",

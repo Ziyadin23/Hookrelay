@@ -107,6 +107,7 @@ export class UpdateEndpointDto {
 
   /** TELEGRAM endpoints only: replaces token and chat ID together. */
   @OptionalNotNull()
+  @IsObject() // @ValidateNested alone accepts an array, which has no botToken
   @ValidateNested()
   @Type(() => TelegramConfigDto)
   telegram?: TelegramConfigDto;

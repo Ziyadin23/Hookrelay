@@ -68,6 +68,7 @@ explicit design because it's easier to reason about and to explain.
 │   ├── config/                  # env schema + validation (fails fast on boot)
 │   ├── prisma/                  # PrismaService (connect/disconnect lifecycle)
 │   ├── common/                  # pagination helpers, exception filter, decorators
+│   ├── crypto/                  # encrypting secrets and bot tokens at rest (ADR 0011)
 │   ├── auth/                    # ApiKeyGuard, AdminGuard, key generation/hashing
 │   ├── health/                  # /health (liveness), /health/ready (PG + Redis)
 │   ├── applications/            # controller, service, DTOs
@@ -142,7 +143,7 @@ model Endpoint {
   applicationId       String    @map("application_id")
   url                 String
   description         String?
-  secret              String    // "whsec_<base64>"; must be readable to sign
+  secret              String    // "whsec_<base64>"; stored encrypted (ADR 0011)
   eventTypes          String[]  @map("event_types") // empty array = all types
   enabled             Boolean   @default(true)
   disabledReason      String?   @map("disabled_reason")
@@ -244,10 +245,10 @@ model DeliveryAttempt {
   can't be brute-forced, so a fast hash is safe. A fast hash is also
   *deterministic*, so we can look up `WHERE api_key_hash = sha256(key)` with a
   unique index. bcrypt's per-row salt would force a scan.
-- **Signing secrets stored readable.** We need the actual secret to compute the
-  HMAC, so it can't be hashed. Encrypting it at rest with a server key is the
-  production answer. I'm listing it as a known limitation to keep things simple
-  (tell me if you want it).
+- **Signing secrets and bot tokens are encrypted, not hashed.** We need the actual
+  value to sign and to send, so it can't be hashed. It is encrypted with a key
+  from the environment before it is stored
+  ([ADR 0011](adr/0011-encrypt-secrets-at-rest.md)).
 - **cuid IDs.** URL-safe, collision-resistant, and they don't leak counts the way
   auto-increment integers do ("you're customer #12").
 - **Idempotency.** Postgres enforces a unique `(applicationId, idempotencyKey)`.
@@ -633,8 +634,10 @@ run with an admin key that anyone can read in the repository. Startup now refuse
 key that starts with `change-me`.
 
 This is the Phase 0 list. Later phases added `ALLOW_PRIVATE_URLS`,
-`EVENT_RETENTION_DAYS`, `INGEST_RATE_LIMIT_PER_SECOND` and `ENDPOINT_MAX_CONCURRENCY`;
-`.env.example` is the current list.
+`EVENT_RETENTION_DAYS`, `INGEST_RATE_LIMIT_PER_SECOND` and `ENDPOINT_MAX_CONCURRENCY`,
+and #123 `SECRETS_ENCRYPTION_KEY` and `SECRETS_ENCRYPTION_KEY_PREVIOUS`;
+`.env.example` is the current list. Startup refuses a missing or malformed encryption
+key, the placeholder included.
 
 ---
 
@@ -835,11 +838,16 @@ Changes made during Phase 7:
     The dashboard got an image (Next's standalone server), joined the `app`
     profile and can read its key from a file (`HOOKRELAY_API_KEY_FILE`). CI starts
     the demo and checks that a delivery arrives.
+47. **Secrets are encrypted at rest** (#123,
+    [ADR 0011](adr/0011-encrypt-secrets-at-rest.md)). The plan had them stored
+    readable as a known limitation. A delivery whose secret can't be decrypted is
+    held: nothing is sent and no attempt is used.
 
 ## 9. Known limitations (to go in the README)
 
-- Signing secrets aren't encrypted at rest.
-- Telegram bot tokens are stored unencrypted, like endpoint secrets.
+- Secrets are encrypted with a key from the environment, not a KMS. That protects a
+  copy of the database, not a compromised API or worker process, and not against
+  someone who can write to the database (ADR 0011). Event payloads are not encrypted.
 - The dashboard's login is one shared password (42): no user accounts or audit
   trail, a stolen session cookie works until it expires (12 h) or the password
   changes, and a flood of wrong passwords can keep the owner out while it lasts.
@@ -857,8 +865,8 @@ Changes made during Phase 7:
   in no particular order.
 
 *Closed since this list was first written:* DNS rebinding (#37, §5.3), the
-missing per-application ingestion limit (#38, §5.1) and the dashboard having no
-login at all (#130).
+missing per-application ingestion limit (#38, §5.1), the dashboard having no
+login at all (#130) and secrets stored in plain text (#123).
 
 ## 10. Resolved questions and additions
 

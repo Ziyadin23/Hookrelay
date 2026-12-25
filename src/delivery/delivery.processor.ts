@@ -12,6 +12,7 @@ import {
   EndpointBusyError,
   RateLimitedError,
   RecordFailedError,
+  UnreadableSecretError,
 } from './delivery-attempt.service.js';
 import { recordRetryDelayMs } from './retry-policy.js';
 
@@ -70,6 +71,9 @@ export class DeliveryProcessor
       if (error instanceof RecordFailedError) {
         return this.putBackAfterRefusedRecord(job, token, error);
       }
+      if (error instanceof UnreadableSecretError) {
+        return this.putBackUnreadableSecret(job, token, error);
+      }
       throw error;
     }
   }
@@ -119,6 +123,42 @@ export class DeliveryProcessor
     await job.updateData({
       ...job.data,
       recordFailures,
+      rateLimitReservation: undefined,
+    });
+    await job.moveToDelayed(Date.now() + retryInMs, token);
+    throw new DelayedError();
+  }
+
+  /**
+   * The endpoint's secret (or bot token) can't be decrypted: the configured key
+   * is wrong, or the stored value is damaged. That is ours to fix, so the tenant
+   * pays nothing: no delivery attempt, no dead-letter, no failure streak, and no
+   * BullMQ retry. Nothing was sent. The job waits and looks again, for longer
+   * each time (the pacing of a refused record), so that a wrong key doesn't make
+   * the workers spin. Once the key is right, the delivery goes out.
+   */
+  private async putBackUnreadableSecret(
+    job: Job<DeliveryJobData>,
+    token: string | undefined,
+    error: UnreadableSecretError,
+  ): Promise<never> {
+    const decryptFailures = (job.data.decryptFailures ?? 0) + 1;
+    const retryInMs = recordRetryDelayMs(decryptFailures);
+    this.logger.error(
+      {
+        deliveryId: job.data.deliveryId,
+        attempt: job.data.attemptNumber,
+        endpointId: error.endpointId,
+        applicationId: error.applicationId,
+        decryptFailures,
+        retryInMs,
+      },
+      'the endpoint secret cannot be decrypted: check SECRETS_ENCRYPTION_KEY; nothing was sent and the job waits',
+    );
+    // A rate-limit slot reserved before the pause has long passed by its end.
+    await job.updateData({
+      ...job.data,
+      decryptFailures,
       rateLimitReservation: undefined,
     });
     await job.moveToDelayed(Date.now() + retryInMs, token);

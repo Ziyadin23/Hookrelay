@@ -152,6 +152,24 @@ describe('Telegram destination', () => {
       await api.http().post('/v1/endpoints').set(auth).send(body).expect(400);
     });
 
+    // An array of valid configs would pass @ValidateNested, and an empty one
+    // passes it too.
+    it.each([
+      ['an empty array', []],
+      ['an array of one', [{ botToken: BOT_TOKEN, chatId: '-42' }]],
+    ])(
+      'rejects a PATCH where telegram is %s with 400',
+      async (_label, value) => {
+        const { body } = await createTelegramEndpoint().expect(201);
+        await api
+          .http()
+          .patch(`/v1/endpoints/${body.id}`)
+          .set(auth)
+          .send({ telegram: value })
+          .expect(400);
+      },
+    );
+
     it('can change the chat, but not give a TELEGRAM endpoint a url', async () => {
       const { body } = await createTelegramEndpoint().expect(201);
       const res = await api

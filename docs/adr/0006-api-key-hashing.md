@@ -22,5 +22,5 @@ query. bcrypt's per-row salt would mean checking every row.
 - The admin key is compared in constant time (`timingSafeEqual` on two SHA-256
   digests, so the lengths match).
 - Endpoint signing secrets **can't** be hashed: we need them to compute HMACs.
-  They're stored readable (a known limitation; encrypting them at rest is the
-  production fix).
+  They're encrypted at rest instead
+  ([ADR 0011](0011-encrypt-secrets-at-rest.md)).
