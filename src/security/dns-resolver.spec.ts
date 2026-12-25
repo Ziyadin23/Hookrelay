@@ -143,13 +143,17 @@ describe('createDnsResolver', () => {
     });
 
     try {
-      const started = Date.now();
+      // Timed with a monotonic clock, as timers are: Date.now() is another clock,
+      // in whole milliseconds. A timer counts whole milliseconds too, so it may
+      // fire just under 1 ms early.
+      const started = performance.now();
       await expect(stuck('both.test', { all: true })).rejects.toMatchObject({
         code: 'ETIMEOUT',
       });
+      const took = performance.now() - started;
 
-      expect(Date.now() - started).toBeGreaterThanOrEqual(500);
-      expect(Date.now() - started).toBeLessThan(1500);
+      expect(took).toBeGreaterThan(500 - 1);
+      expect(took).toBeLessThan(1500);
     } finally {
       // Even after a failure: an open socket would keep Jest from exiting.
       await Promise.all(silent.map((s) => s.close()));
