@@ -18,7 +18,7 @@ import { parseListParams, type SearchParams } from '@/lib/list-params';
 import { orBadRequest, orNotFound } from '@/lib/load';
 import { nextPageHref } from '@/lib/pager';
 import { isReplayedFailure, replayEligibility } from '@/lib/replay';
-import type { DeliveryStatus } from '@/lib/types';
+import type { DeliveryStatus, Endpoint } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -118,7 +118,11 @@ export default withApiProblem(async function EndpointPage({
       {deliveries === null ? (
         <InvalidListParams firstPage={`/endpoints/${id}`} />
       ) : deliveries.data.length === 0 ? (
-        <p className="empty">Nothing here.</p>
+        status || cursor ? (
+          <p className="empty">Nothing here.</p>
+        ) : (
+          <NextSteps endpoint={endpoint} />
+        )
       ) : (
         <TableScroll label="Deliveries">
           <table>
@@ -210,3 +214,34 @@ export default withApiProblem(async function EndpointPage({
     </>
   );
 });
+
+/** What to do with an endpoint that nothing has been sent to yet. */
+function NextSteps({ endpoint }: { endpoint: Endpoint }) {
+  // One type as the example: the whole list is in the header.
+  const [type] = endpoint.eventTypes;
+  const send = (
+    <>
+      Send an event{type && ` it is subscribed to, such as ${type},`} with{' '}
+      <code>POST /v1/events</code>.
+    </>
+  );
+  return (
+    <section className="panel" aria-labelledby="next-steps">
+      <h2 id="next-steps">No deliveries yet</h2>
+      {!endpoint.enabled && (
+        <p>Enable the endpoint first: a disabled one receives nothing.</p>
+      )}
+      {endpoint.type === 'HTTP' ? (
+        <ol>
+          <li>Copy the signing secret above into your receiver.</li>
+          <li>
+            Have the receiver check it: see “How to verify a webhook” above.
+          </li>
+          <li>{send}</li>
+        </ol>
+      ) : (
+        <p>{send} It arrives in the chat.</p>
+      )}
+    </section>
+  );
+}
