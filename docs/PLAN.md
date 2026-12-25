@@ -856,6 +856,11 @@ Changes made during Phase 7:
     committed as `docs/openapi.json`: a diff shows that the API changed, and
     CI fails when the file is stale. It is written from the built app in Nest's
     preview mode, which needs no database or Redis.
+50. **The dashboard has a dark theme** (#132, first part): it follows the system's
+    setting. Every colour is a variable with two values, and a test reads the
+    stylesheet and fails on a colour or a pair it doesn't check. Text boxes got an
+    outline that reaches WCAG's 3:1, and the navigation is hidden while nobody is
+    logged in.
 
 ## 9. Known limitations (to go in the README)
 

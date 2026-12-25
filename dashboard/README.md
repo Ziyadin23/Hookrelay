@@ -82,6 +82,15 @@ file out of the image, so give settings to the container. `GET /health` answers
   Docker secrets; `HOOKRELAY_API_KEY` wins if both are set). It is read on every
   call, so it may appear after the dashboard has started.
 
+## Light and dark
+
+It follows the system's setting; there is no switch. Every colour is a variable
+in `app/globals.css` with a light and a dark value, and `lib/contrast.test.ts`
+reads that file. It fails on a colour written anywhere else, on a variable
+without a dark value, and on a pair below WCAG's minimum (4.5:1 for text, 3:1
+for the outline of a text box). So a new combination of colours goes into its
+lists.
+
 ## What it does when things go wrong
 
 - **The session has run out** (after 12 hours): the next page load, click or

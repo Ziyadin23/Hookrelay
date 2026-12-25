@@ -476,7 +476,7 @@ works with either way of running the backend: `HOOKRELAY_API_URL` is
 `http://localhost:3000` for `npm run start:dev` and for the containers alike, and
 the key is the `apiKey` of an application (step 1 of the walkthrough above, not
 the admin key). It has a Docker image too, which `docker compose --profile app`
-and the [demo](#try-it) use.
+and the [demo](#try-it) use. It follows the system's light or dark setting.
 
 It asks for a password first (`DASHBOARD_PASSWORD`, at least 12 characters): one
 for everyone, since the dashboard acts as one application. Without one it only
