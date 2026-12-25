@@ -3,6 +3,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
   UnauthorizedException,
   UnprocessableEntityException,
 } from '@nestjs/common';
@@ -17,6 +18,7 @@ import { Prisma } from '../generated/prisma/client.js';
 import { DeliveryStatus } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { DeliveryQueue } from '../queue/delivery-queue.js';
+import { DeliveryJobData } from '../queue/queue.constants.js';
 import { CreateEventDto, ListEventsQueryDto } from './dto/event.dto.js';
 import { requestFingerprint } from './request-fingerprint.js';
 
@@ -460,6 +462,79 @@ export class EventsService {
       }
       throw error;
     }
+  }
+
+  /**
+   * Brings forward the next attempt of the latest delivery of this event to this
+   * endpoint, if it is waiting for a retry. No attempt is added, and the rest of
+   * the schedule stays.
+   *
+   * Refused when nothing is waiting. A delivery that is due (being sent, or its
+   * job asleep for a rate-limit or concurrency slot) has nothing to bring
+   * forward, so this is no way around the limits.
+   */
+  async retryNow(applicationId: string, eventId: string, endpointId: string) {
+    const event = await this.get(applicationId, eventId);
+    await this.assertEndpointEnabled(this.prisma, applicationId, endpointId);
+    // Oldest first, so the last one is the latest.
+    const latest = event.deliveries.findLast(
+      (d) => d.endpointId === endpointId,
+    );
+    // Only a recorded failure puts the due time of a delivery in the future.
+    if (
+      latest?.status !== DeliveryStatus.PENDING ||
+      !latest.nextAttemptAt ||
+      latest.nextAttemptAt <= new Date()
+    ) {
+      throw new ConflictException(
+        'No retry is waiting: the latest delivery of this event to this endpoint has finished, or its next attempt is already due',
+      );
+    }
+    const { id, attemptCount } = latest;
+
+    // Redis first. The other way round, a failure here would leave the row saying
+    // "due now" while the job still sleeps: the reconciler finds that job in the
+    // queue and leaves it alone, so the retry would silently wait for its old time.
+    await this.bringJobForward({
+      deliveryId: id,
+      attemptNumber: attemptCount + 1,
+    });
+
+    // Only if that attempt hasn't been recorded meanwhile (the job may have run
+    // already): the due time of the attempt after it must not be overwritten.
+    await this.prisma.delivery.updateMany({
+      where: { id, status: DeliveryStatus.PENDING, attemptCount },
+      data: { nextAttemptAt: new Date() },
+    });
+    return this.prisma.delivery.findUniqueOrThrow({
+      where: { id },
+      select: deliverySummarySelect,
+    });
+  }
+
+  /** Runs this attempt's job now; 503 if Redis doesn't confirm it in time. */
+  private async bringJobForward(job: DeliveryJobData): Promise<void> {
+    try {
+      const result = await withDeadline(
+        this.queue.runNow(job),
+        QUEUE_DEADLINE_MS,
+      );
+      if (result !== 'timeout') return;
+      // It may still go through in the background. That is harmless: the attempt
+      // then runs earlier than the row says.
+      this.logger.warn(
+        { ...job, deadlineMs: QUEUE_DEADLINE_MS },
+        'bringing the retry forward timed out',
+      );
+    } catch (error) {
+      this.logger.warn(
+        { ...job, error: String(error) },
+        'could not bring the retry forward',
+      );
+    }
+    throw new ServiceUnavailableException(
+      'The queue did not confirm the retry; try again in a moment',
+    );
   }
 
   /** 404 for an endpoint this application doesn't have, 409 for a disabled one. */

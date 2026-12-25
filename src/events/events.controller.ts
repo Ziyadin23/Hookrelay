@@ -14,8 +14,11 @@ import {
   ApiAcceptedResponse,
   ApiBearerAuth,
   ApiBody,
+  ApiConflictResponse,
   ApiHeader,
+  ApiNotFoundResponse,
   ApiOkResponse,
+  ApiServiceUnavailableResponse,
   ApiTags,
 } from '@nestjs/swagger';
 import type { Response } from 'express';
@@ -137,6 +140,36 @@ export class EventsController {
     @Param('endpointId', endpointIdPipe) endpointId: string,
   ) {
     return this.events.replayToEndpoint(app.id, id, endpointId);
+  }
+
+  /**
+   * Try a waiting delivery now.
+   *
+   * @remarks A failed delivery can wait hours for its next attempt. This brings
+   * that attempt forward, for the latest delivery of this event to this
+   * endpoint. No attempt is added, and the rest of the retry schedule stays.
+   * The endpoint's rate and concurrency limits still apply. Answers with the
+   * delivery.
+   */
+  @Post(':id/endpoints/:endpointId/retry')
+  @HttpCode(202)
+  @ApiAcceptedResponse({
+    description: 'The attempt is made as soon as possible',
+  })
+  @ApiNotFoundResponse({ description: 'Event or endpoint not found' })
+  @ApiConflictResponse({
+    description:
+      'The endpoint is disabled, or no retry is waiting: the delivery has finished, or its next attempt is already due',
+  })
+  @ApiServiceUnavailableResponse({
+    description: 'Redis did not confirm the retry; try again',
+  })
+  retryNow(
+    @CurrentApplication() app: AuthenticatedApplication,
+    @Param('id', eventIdPipe) id: string,
+    @Param('endpointId', endpointIdPipe) endpointId: string,
+  ) {
+    return this.events.retryNow(app.id, id, endpointId);
   }
 
   @Get(':id/attempts')
