@@ -144,10 +144,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
-      # No `type=gha` cache: buildx gets the cache token only inside an action,
-      # not in a `run:` step, and drops the flags without saying so (#117). The
-      # targets still share layers within this job.
+      # Docker's own builder, not `setup-buildx-action`'s: that one runs in a
+      # container, and the demo's images would have to be copied out of it, most
+      # of a minute. The builds share layers within this job, and nothing is
+      # cached between jobs (#117).
       - name: Build the api, worker, migrate and dashboard images
         run: |
           for target in api worker migrate; do
