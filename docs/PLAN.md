@@ -848,6 +848,14 @@ Changes made during Phase 7:
     400 and 409 answers are what the person reads), and an edit sends only what
     was changed. The loading screen (`app/loading.tsx`) is gone: with it, a
     browser without JavaScript saw only "Loading…" on every page with data.
+49. **`/docs` says what every route answers** (#134); the plan only asked for
+    OpenAPI. Each response has a class that is the controller method's return
+    type, so the compiler fails when a field is missing or has another type. It
+    does not notice a field that is returned but not documented, so a test calls
+    every route and compares the real answers with the document. The document is
+    committed as `docs/openapi.json`: a diff shows that the API changed, and
+    CI fails when the file is stale. It is written from the built app in Nest's
+    preview mode, which needs no database or Redis.
 
 ## 9. Known limitations (to go in the README)
 
