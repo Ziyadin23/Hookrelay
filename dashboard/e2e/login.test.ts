@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -89,12 +90,18 @@ const answers: [RegExp, unknown][] = [
 const calls: string[] = [];
 /** What the API was asked to change. */
 const changes = () => calls.filter((call) => !call.startsWith('GET '));
+/** While a test sets this, the API takes this many milliseconds to answer. */
+let delay = 0;
 const api = createServer((req, res) => {
   calls.push(`${req.method} ${req.url}`);
+  setTimeout(() => answer(req, res), delay);
+});
+
+function answer(req: IncomingMessage, res: ServerResponse) {
   const found = answers.find(([path]) => path.test(req.url ?? ''));
   res.writeHead(found ? 200 : 404, { 'content-type': 'application/json' });
   res.end(JSON.stringify(found ? found[1] : { message: 'Not found' }));
-});
+}
 
 async function listen(server: ReturnType<typeof createServer>) {
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
@@ -263,6 +270,21 @@ describe('the dashboard with a password', () => {
       assert.equal(page.status, 200, path);
       assert.match(body, DATA, path);
       assert.match(body, />Log out<\/button>/, path);
+    }
+  });
+
+  it('sends each page whole, so it can be read without JavaScript', async () => {
+    // Slow enough that a loading screen (app/loading.tsx) would be sent first,
+    // and the page after it in a hidden block that only a script reveals.
+    delay = 100;
+    try {
+      for (const path of PAGES.slice(1)) {
+        const { body } = await get(base + path, { cookie });
+        const main = body.slice(body.indexOf('<main'), body.indexOf('</main>'));
+        assert.match(main, /<h1/, path);
+      }
+    } finally {
+      delay = 0;
     }
   });
 
