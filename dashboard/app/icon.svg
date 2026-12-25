@@ -1,0 +1,10 @@
+<!-- A hook that ends in an arrow, on the accent colour. The square behind it
+     keeps it readable on a light tab and on a dark one, and the strokes are
+     thick enough for 16px. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect width="32" height="32" rx="7" fill="#3554d1"/>
+  <g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke-width="4" d="M22 7v12a6.5 6.5 0 0 1-13 0v-8"/>
+    <path stroke-width="3.5" d="M5 15l4-5 4 5"/>
+  </g>
+</svg>

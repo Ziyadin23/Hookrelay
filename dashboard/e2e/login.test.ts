@@ -351,6 +351,32 @@ describe('the dashboard with a password', () => {
     assert.equal(calls.length, 0);
   });
 
+  // While nobody is logged in, the links would only lead back to the login page.
+  it('shows the navigation only to someone who can use it', async () => {
+    const loggedOut = await get(`${base}/login`);
+    assert.doesNotMatch(loggedOut.body, /<nav\b/);
+    const loggedIn = await get(`${base}/events`, { cookie });
+    assert.match(loggedIn.body, /<nav aria-label="Main">/);
+  });
+
+  // The browser asks for it before anyone has logged in.
+  it('has a favicon, served without a session', async () => {
+    const { body } = await get(`${base}/login`);
+    const href = /<link rel="icon" href="(\/icon\.svg[^"]*)"/.exec(body)?.[1];
+    assert.ok(href, 'the page names the icon');
+    const icon = await get(base + unescape(href));
+    assert.equal(icon.response.status, 200);
+    assert.match(icon.response.headers.get('content-type')!, /image\/svg/);
+    assert.deepEqual(calls, []);
+  });
+
+  // A `td` with `display: flex` is no table cell any more, so its row's border
+  // doesn't line up: the badges sit in a box inside the cell instead.
+  it('keeps the cells of the events table as table cells', async () => {
+    const { body } = await get(`${base}/events`, { cookie });
+    assert.match(body, /<td><div class="badges">/);
+  });
+
   it('gives a browser without a session nothing, and asks the API nothing', async () => {
     for (const path of [...PAGES, FORM_PAGE]) {
       await assertShowsNothing(base + path);
@@ -532,6 +558,7 @@ describe('the dashboard with a password', () => {
       assert.equal(response.status, 200);
       assert.match(body, DATA);
       assert.doesNotMatch(body, />Log out<\/button>/);
+      assert.match(body, /<nav aria-label="Main">/);
       assert.ok(!leadsToLogin(await get(`${open.url}/events/evt1`)));
     } finally {
       open.stop();

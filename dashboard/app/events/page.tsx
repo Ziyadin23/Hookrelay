@@ -86,22 +86,26 @@ export default withApiProblem(async function EventsPage({
                       </Link>
                     </td>
                     <td className="mono">{event.id}</td>
-                    <td className="badges">
-                      {SUCCEEDED + PENDING + FAILED === 0 && (
-                        <span className="muted">none</span>
-                      )}
-                      {SUCCEEDED > 0 && (
-                        <Badge
-                          value="SUCCEEDED"
-                          label={`${SUCCEEDED} succeeded`}
-                        />
-                      )}
-                      {PENDING > 0 && (
-                        <Badge value="PENDING" label={`${PENDING} pending`} />
-                      )}
-                      {FAILED > 0 && (
-                        <Badge value="FAILED" label={`${FAILED} failed`} />
-                      )}
+                    <td>
+                      {/* The flex box is inside the cell: a `td` with
+                          `display: flex` is no table cell any more. */}
+                      <div className="badges">
+                        {SUCCEEDED + PENDING + FAILED === 0 && (
+                          <span className="muted">none</span>
+                        )}
+                        {SUCCEEDED > 0 && (
+                          <Badge
+                            value="SUCCEEDED"
+                            label={`${SUCCEEDED} succeeded`}
+                          />
+                        )}
+                        {PENDING > 0 && (
+                          <Badge value="PENDING" label={`${PENDING} pending`} />
+                        )}
+                        {FAILED > 0 && (
+                          <Badge value="FAILED" label={`${FAILED} failed`} />
+                        )}
+                      </div>
                     </td>
                     <td>
                       <RelativeTime iso={event.createdAt} />
