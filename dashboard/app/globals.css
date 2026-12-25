@@ -1,10 +1,14 @@
+/* Every colour is a variable with a light and a dark value, and
+   lib/contrast.test.ts checks each pair that is used. */
 :root {
   --bg: #f6f7f9;
   --surface: #ffffff;
   --text: #1c2430;
   --muted: #647082;
-  --border: #e2e6ec;
+  --border: #e2e6ec; /* decoration only: cards, table rows, buttons */
+  --border-input: #848d9c; /* the outline of a text box, which must be seen */
   --accent: #3554d1;
+  --on-accent: #ffffff;
   --good: #1f7a4d;
   --good-bg: #e3f4ea;
   --warn: #8a5a00;
@@ -13,7 +17,29 @@
   --bad-bg: #fde8e6;
   --radius: 8px;
   --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-  color-scheme: light;
+  color-scheme: light; /* the browser draws inputs and scrollbars to match */
+}
+
+/* The dark theme follows the system's setting. Only the values change: every
+   rule below uses the variables, so none has to be written twice. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1217;
+    --surface: #181c23;
+    --text: #e4e8ee;
+    --muted: #9aa4b5;
+    --border: #2b313c;
+    --border-input: #667085;
+    --accent: #8ea4ff;
+    --on-accent: #0f1217;
+    --good: #6fd39c;
+    --good-bg: #13301f;
+    --warn: #eec06a;
+    --warn-bg: #31270d;
+    --bad: #ff958a;
+    --bad-bg: #3a1c1a;
+    color-scheme: dark;
+  }
 }
 
 * { box-sizing: border-box; }
@@ -134,18 +160,22 @@ tbody tr + tr td { border-top: 1px solid var(--border); }
   white-space: nowrap;
 }
 .button:disabled { opacity: 0.45; cursor: not-allowed; }
-.button-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.button-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .button-danger { color: var(--bad); }
+
+/* Every text box looks the same, in both themes. */
+input:not([type='radio']), textarea {
+  font: inherit;
+  border: 1px solid var(--border-input);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+}
+::placeholder { color: var(--muted); opacity: 1; } /* Firefox dims it by default */
 
 /* `min-width: 0`: the input's 280px no longer sets the form's smallest width. */
 .filter { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
-.filter input {
-  font: inherit;
-  padding: 6px 10px;
-  width: 280px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-}
+.filter input { padding: 6px 10px; width: 280px; }
 
 .tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; }
 .tabs a { padding: 6px 12px; border-radius: 6px; color: var(--muted); }
@@ -197,7 +227,7 @@ pre { margin: 0; padding: 12px; background: var(--bg); border-radius: 6px; overf
 /* The login page: one narrow panel in the middle. */
 .login { max-width: 360px; margin: 32px auto; }
 .login label { display: block; margin: 12px 0 4px; font-weight: 600; }
-.login input { font: inherit; width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; }
+.login input { width: 100%; padding: 8px 10px; }
 .login input[aria-invalid] { border-color: var(--bad); }
 .login .error-text { margin: 4px 0 8px; min-height: 1.5em; }
 
@@ -228,15 +258,7 @@ a.button, a.button:hover { display: inline-block; text-decoration: none; }
 .field label, .field legend { display: block; margin: 0 0 4px; padding: 0; font-weight: 600; }
 .field label.choice { display: flex; align-items: baseline; gap: 8px; font-weight: 400; }
 .field-hint { margin: 0 0 4px; color: var(--muted); font-size: 12px; }
-.field input:not([type='radio']), .field textarea, .secret input {
-  font: inherit;
-  width: 100%;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--text);
-}
+.field input:not([type='radio']), .field textarea, .secret input { width: 100%; padding: 8px 10px; }
 .field textarea { resize: vertical; }
 .field input[aria-invalid], .field textarea[aria-invalid] { border-color: var(--bad); }
 .field-error { margin: 4px 0 0; }
