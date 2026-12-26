@@ -211,8 +211,12 @@ export class StatsService {
     const order = Prisma.sql`
       ORDER BY ("deadLetters" > 0 OR "byHookrelay") DESC, "deadLetters" DESC,
                retrying DESC, "disabledAt" DESC NULLS LAST, id`;
-    // `dead` is joined to the endpoints, unlike `retries`: that lets Postgres
-    // use parallel workers for it (twice as fast with 1,000 endpoints).
+    // `dead` is joined to the endpoints, `retries` takes their IDs as an array,
+    // and it is worth the difference. This whole statement, with a million
+    // deliveries and 1,000 endpoints: 1.7 s as written; with the array for both
+    // 3 s, as `dead` then gets no parallel workers; with the join for both 2 to
+    // 3 s, as Postgres then hashes every event there is to find the retries.
+    // With 10 endpoints all three take under 0.2 s.
     //
     // `|| ''` in the check for a newer delivery is on purpose: it rules out the
     // endpoint's index there. Given the choice, Postgres has picked it and read
