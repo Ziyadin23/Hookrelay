@@ -5,7 +5,12 @@ import { DelayedError, Job } from 'bullmq';
 import { postgresSqlState } from '../common/prisma-errors.js';
 import { EnvironmentVariables } from '../config/env.validation.js';
 import { LoggingWorkerHost } from '../queue/logging-worker-host.js';
-import { DELIVERY_QUEUE, DeliveryJobData } from '../queue/queue.constants.js';
+import {
+  DEFAULT_PRIORITY,
+  DELIVERY_QUEUE,
+  LOWEST_PRIORITY,
+  DeliveryJobData,
+} from '../queue/queue.constants.js';
 import {
   AttemptResult,
   DeliveryAttemptService,
@@ -65,6 +70,16 @@ export class DeliveryProcessor
         // again later, the same way, but leave its data alone: this bounce took
         // no rate-limit token, and a slot the job already holds
         // (rateLimitReservation) must stay, or it would take a second token.
+        //
+        // It also goes one priority level down (ADR 0015), so that work nobody
+        // has turned away yet is taken before it. Without this a big backlog
+        // stands in front of every other application's new events. A job without
+        // a level (added before jobs had one) counts as new work, so it goes to
+        // the level below that, like any other.
+        if (job.priority < LOWEST_PRIORITY) {
+          const level = Math.max(job.priority, DEFAULT_PRIORITY);
+          await job.changePriority({ priority: level + 1 });
+        }
         await job.moveToDelayed(Date.now() + error.retryInMs, token);
         throw new DelayedError();
       }

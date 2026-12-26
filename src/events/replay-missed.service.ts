@@ -8,6 +8,7 @@ import { encodeCursor, newerThan, readCursor } from '../common/pagination.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { DeliveryStatus } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { REPLAY_PRIORITY } from '../queue/queue.constants.js';
 import { EventsService } from './events.service.js';
 
 /** How many events one call looks at. Chosen by measuring: see ADR 0013. */
@@ -71,7 +72,8 @@ export class ReplayMissedService {
 
     // Only after the commit: a job must never point at a row that might still
     // roll back.
-    await this.events.enqueueFirstAttempts(batch.deliveryIds);
+    // One level down: a bulk replay must not stand in front of new events.
+    await this.events.enqueueFirstAttempts(batch.deliveryIds, REPLAY_PRIORITY);
     this.logger.log(
       {
         endpointId,

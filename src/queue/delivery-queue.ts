@@ -2,6 +2,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import {
+  DEFAULT_PRIORITY,
   DELIVERY_QUEUE,
   DeliveryJobData,
   deliveryJobId,
@@ -10,6 +11,8 @@ import {
 export interface EnqueueRequest extends DeliveryJobData {
   /** Wait this long before the attempt runs. Default: run now. */
   delayMs?: number;
+  /** BullMQ priority level (ADR 0015). Default: DEFAULT_PRIORITY. */
+  priority?: number;
 }
 
 /** Producer side of the deliveries queue. */
@@ -20,10 +23,10 @@ export class DeliveryQueue {
   async enqueue(requests: EnqueueRequest[]): Promise<void> {
     if (requests.length === 0) return;
     await this.queue.addBulk(
-      requests.map(({ delayMs, ...data }) => ({
+      requests.map(({ delayMs, priority = DEFAULT_PRIORITY, ...data }) => ({
         name: 'attempt',
         data,
-        opts: { jobId: deliveryJobId(data), delay: delayMs },
+        opts: { jobId: deliveryJobId(data), delay: delayMs, priority },
       })),
     );
   }

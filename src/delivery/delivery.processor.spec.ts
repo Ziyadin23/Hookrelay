@@ -317,3 +317,73 @@ describe('DeliveryProcessor, when the endpoint secret cannot be decrypted', () =
     expect(String(message)).toContain('SECRETS_ENCRYPTION_KEY');
   });
 });
+
+/**
+ * A job that finds its endpoint full goes one priority level down, to 10 at most
+ * (ADR 0015). The queue is faked; test/backlog-priority.e2e-spec.ts uses a real one.
+ */
+describe('DeliveryProcessor, the priority level of a job it puts back', () => {
+  const putBack = async (error: Error, priority: number) => {
+    const job = {
+      data: { deliveryId: 'd1', attemptNumber: 1 },
+      attemptsMade: 0,
+      priority,
+      changePriority: jest.fn(async () => undefined),
+      updateData: jest.fn(async () => undefined),
+      moveToDelayed: jest.fn(async () => undefined),
+    };
+    const processor = new DeliveryProcessor(
+      {
+        attempt: () => Promise.reject(error),
+      } as unknown as DeliveryAttemptService,
+      {} as ConfigService<EnvironmentVariables, true>,
+    );
+    await expect(
+      processor.process(job as unknown as Job<DeliveryJobData>, 'token'),
+    ).rejects.toBeInstanceOf(DelayedError);
+    expect(job.moveToDelayed).toHaveBeenCalledTimes(1);
+    return job;
+  };
+
+  let logError: jest.SpiedFunction<Logger['error']>;
+  beforeEach(() => {
+    logError = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    logError.mockRestore();
+  });
+
+  it.each([
+    [0, 2], // added before jobs had levels: counts as new work, level 1
+    [1, 2],
+    [9, 10],
+  ])(
+    'moves a job that found its endpoint full from level %i to %i',
+    async (from, to) => {
+      const job = await putBack(new EndpointBusyError(4_000), from);
+
+      expect(job.changePriority).toHaveBeenCalledWith({ priority: to });
+    },
+  );
+
+  it('leaves a job at level 10 where it is, without asking the queue', async () => {
+    const job = await putBack(new EndpointBusyError(4_000), 10);
+
+    expect(job.changePriority).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'waiting for its rate limit',
+      new RateLimitedError(1_000, { rate: 1, until: Date.now() + 1_000 }),
+    ],
+    ['whose record was refused', new RecordFailedError(new Error('read-only'))],
+    ['with an unreadable secret', new UnreadableSecretError('app_1', 'ep_1')],
+  ])('keeps the level of a job %s', async (_case, error) => {
+    const job = await putBack(error, 3);
+
+    expect(job.changePriority).not.toHaveBeenCalled();
+  });
+});
