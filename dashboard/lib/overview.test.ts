@@ -72,11 +72,21 @@ describe('when nothing is wrong', () => {
     ]);
   });
 
-  // Failures that were all replayed: the replays got through, so nothing is
-  // missing, even though the failed deliveries are still counted.
-  it('counts a failure that was replayed as delivered by its replay', () => {
-    assert.deepEqual(lines(stats({ succeeded: 12, failed: 3 })), [
-      'Everything from the last 24 hours was delivered.',
+  // Failures that were all replayed: nothing needs a person, but the failed
+  // deliveries are still counted below, so the answer says what became of them.
+  it('says that failed deliveries were replayed', () => {
+    const answer = overviewAnswer(stats({ succeeded: 12, failed: 3 }), day);
+    assert.equal(answer.tone, 'good');
+    assert.deepEqual(
+      answer.statements.map((s) => s.text),
+      [
+        'Everything from the last 24 hours was delivered.',
+        '3 failed deliveries have been replayed.',
+      ],
+    );
+    assert.deepEqual(lines(stats({ failed: 1, pending: 1 })), [
+      '1 delivery from the last 24 hours is on its way.',
+      '1 failed delivery has been replayed.',
     ]);
   });
 
@@ -251,6 +261,20 @@ describe('whyFailing', () => {
       'Auto-disabled after 20 consecutive failed deliveries, since 25 Dec, 22:05 UTC',
       '1 dead letter',
       '3 being retried',
+    ]);
+  });
+
+  it('says so when a person switched it off', () => {
+    const off: FailingEndpoint = {
+      ...failing,
+      enabled: false,
+      disabledReason: 'Disabled manually',
+      disabledAt: '2026-12-26T09:00:00.000Z',
+      deadLetters: 2,
+    };
+    assert.deepEqual(whyFailing(off, today), [
+      'Disabled manually, since 09:00 UTC',
+      '2 dead letters',
     ]);
   });
 

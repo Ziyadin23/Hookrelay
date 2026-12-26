@@ -303,6 +303,7 @@ a:has(> .link-waiting) { animation: link-waiting 0s 0.2s forwards; }
 .answer::before {
   content: '';
   flex: none;
+  align-self: flex-start; /* stretched, it would be an oval */
   margin-top: calc(0.65em - 5px); /* beside the first line */
   border: 5px solid var(--muted);
   border-radius: 50%;

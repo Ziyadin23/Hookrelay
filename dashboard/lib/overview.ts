@@ -94,23 +94,36 @@ function waitingStatement(stats: Stats): Statement | null {
 
 /** Nothing is wrong: what became of what was sent. */
 function allWell(totals: StatsCounts, { span }: Range): Answer {
-  const { succeeded, pending } = totals;
+  const { succeeded, failed, pending } = totals;
   const onTheWay = pending === 1 ? 'on its way' : 'on their way';
+  let answer: Answer;
   if (succeeded > 0) {
     const except = pending
       ? `, apart from ${count(pending)} still ${onTheWay}`
       : '';
-    return {
+    answer = {
       tone: 'good',
       statements: [
         { text: `Everything from the ${span} was delivered${except}.` },
       ],
     };
+  } else {
+    const text = pending
+      ? `${plural(pending, 'delivery', 'deliveries')} from the ${span} ${pending === 1 ? 'is' : 'are'} ${onTheWay}.`
+      : `Nothing was sent in the ${span}.`;
+    answer = { tone: 'muted', statements: [{ text }] };
   }
-  const text = pending
-    ? `${plural(pending, 'delivery', 'deliveries')} from the ${span} ${pending === 1 ? 'is' : 'are'} ${onTheWay}.`
-    : `Nothing was sent in the ${span}.`;
-  return { tone: 'muted', statements: [{ text }] };
+  // With nothing to deal with, every failed delivery has been replayed. It is
+  // still counted as failed, so say what became of it.
+  if (failed > 0) {
+    const deliveries = plural(
+      failed,
+      'failed delivery has',
+      'failed deliveries have',
+    );
+    answer.statements.push({ text: `${deliveries} been replayed.` });
+  }
+  return answer;
 }
 
 /** A failing endpoint's row: why it is there. */
