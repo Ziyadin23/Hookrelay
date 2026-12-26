@@ -28,7 +28,9 @@ export class StatsController {
   @Get()
   @ApiErrors({
     400: '`hours` is not a whole number from 1 to 168',
-    503: 'Counting took too long; ask for fewer hours',
+    503:
+      'Counting took too long (ask for fewer hours), or too many statistics ' +
+      'are being computed (try again in a moment)',
   })
   overview(
     @CurrentApplication() app: AuthenticatedApplication,

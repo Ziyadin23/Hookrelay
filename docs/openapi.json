@@ -1633,7 +1633,7 @@
             }
           },
           "503": {
-            "description": "Counting took too long; ask for fewer hours",
+            "description": "Counting took too long (ask for fewer hours), or too many statistics are being computed (try again in a moment)",
             "content": {
               "application/json": {
                 "schema": {

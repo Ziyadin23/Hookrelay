@@ -251,9 +251,14 @@ everything being delivered, and if not, what needs me?" about the deliveries
 
 The list holds at most 10; `failingEndpointCount` says how many there are, and
 `needsAttentionCount` how many of those need a person. Test sends are not counted.
-It is all computed from the deliveries when you ask, and Postgres cancels any
-query of it that runs longer than 2 s: the answer is then `503`, so ask for fewer
-hours.
+It is all computed from the deliveries when you ask, which keeps a database
+connection busy for a moment. So the answer can be `503`, for two reasons:
+
+- Postgres cancels any query of it that runs longer than 2 s: ask for fewer
+  hours.
+- One API process computes at most 3 at the same time, so that statistics can't
+  use up its connections and stop events from being accepted: try again in a
+  moment.
 
 **404.** Another application's resources answer 404, and so does an ID in the
 path that can't be one of ours (anything but 1 to 64 letters, digits, `_` and
