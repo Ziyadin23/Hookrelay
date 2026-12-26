@@ -26,7 +26,9 @@ export default async function RootLayout({
           {/* Logged out, these would only lead back to the login page. */}
           {status !== 'out' && (
             <nav aria-label="Main">
-              <PageLink href="/">Overview</PageLink>
+              <PageLink href="/" className="overview-link">
+                Overview
+              </PageLink>
               <PageLink href="/events">Events</PageLink>
               <PageLink href="/endpoints">Endpoints</PageLink>
             </nav>

@@ -441,7 +441,10 @@ describe('the dashboard with a password', () => {
     assert.doesNotMatch(loggedOut.body, /<nav\b/);
     const loggedIn = await get(`${base}/events`, { cookie });
     assert.match(loggedIn.body, /<nav aria-label="Main">/);
-    assert.match(loggedIn.body, /<a href="\/">Overview<\/a>/);
+    assert.match(
+      loggedIn.body,
+      /<a class="overview-link" href="\/">Overview<\/a>/,
+    );
     assert.match(loggedIn.body, /<a class="brand" href="\/">/);
   });
 
