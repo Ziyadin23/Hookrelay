@@ -1,0 +1,41 @@
+# Known limitations
+
+For anyone who is deciding whether to use Hookrelay: what it does not do.
+
+- **Secrets at rest** are encrypted with a key from the environment, not a KMS. That
+  protects a copy of the database, not a process that has the key or someone who can
+  write to the database, and event payloads are not encrypted
+  ([Encryption at rest](running.md#encryption-at-rest)).
+- **No ordering** between events ([Guarantees](delivery.md#guarantees)).
+- **Large integers lose precision.** The API reads the body with `JSON.parse`, so
+  an integer beyond 2^53 can be rounded to the nearest number a JavaScript double
+  holds before we store it: `12345678901234567890` is delivered as
+  `12345678901234567000`. Send such values as strings.
+- **Per-endpoint throughput is capped.** At most `ENDPOINT_MAX_CONCURRENCY`
+  requests to one endpoint are in flight at once, so its throughput is about that
+  number divided by the receiver's response time: a receiver that takes 500 ms
+  gets about 10 deliveries a second at the default of 5. The setting is global
+  (there is no per-endpoint override), and jobs waiting for a free slot check
+  again by polling, in no particular order.
+- **A rate limit that changes while deliveries wait.** A delivery that cannot go
+  yet reserves a slot in the endpoint's limit and sleeps until it, so a backlog
+  costs nothing while it waits. New deliveries use the new limit at once. A
+  lowered limit reaches the backlog too: at its slot each waiting delivery takes
+  a token at the new rate. A raised or removed limit does not hurry it: the
+  deliveries already waiting stay asleep until their reserved slots, so that
+  backlog drains at the old pace. Disabling the endpoint is the same: its waiting
+  deliveries are dead-lettered as their slots come, not at once.
+- **`Retry-After` holds back one delivery, not the endpoint.** Only the delivery
+  that was told to wait waits: others to the same endpoint still go out when they
+  are due, are told the same, and use up an attempt doing it. A
+  `rateLimitPerSecond` slows the whole endpoint, but only down to 1 a second,
+  which is still more than Telegram allows a bot in a group (about 20 a minute).
+- **The dashboard's login is one shared password:** no user accounts and no audit
+  trail. A stolen session cookie works until it expires (12 h) or the password
+  changes, and someone flooding it with wrong passwords can keep you from logging
+  in until they stop ([ADR 0014](adr/0014-dashboard-login.md)).
+- Postgres `jsonb` doesn't keep object key order, so payload keys may be
+  reordered. Signatures are unaffected: we sign the exact bytes we send.
+- Two replay requests for the same event at the same moment can create one extra
+  delivery, and so can one while the endpoint's missed events are being replayed
+  (receivers dedupe it).
