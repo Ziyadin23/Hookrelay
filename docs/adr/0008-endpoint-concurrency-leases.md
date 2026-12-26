@@ -70,7 +70,9 @@ The order inside one attempt matters:
   every slot. The load test sets it to 100, because all its events go to one
   endpoint ([LOAD_TEST.md](../LOAD_TEST.md)).
 - **No order among waiting jobs.** Whichever job checks when a slot is free gets
-  it. (Delivery order was never guaranteed.)
+  it. (Delivery order was never guaranteed.) Since [ADR
+  0015](0015-a-backlog-goes-last.md), jobs turned away more often are looked at
+  later, so that a backlog can't delay other work.
 - **A reserved rate-limit token can be used late.** A job woken from a
   rate-limit wait already holds its reservation (`rateLimitReservation`), and a
   job put back for a full endpoint keeps it, so it never takes a second token. If

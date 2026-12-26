@@ -296,11 +296,18 @@ export class EventsService {
    * timed out keeps running in the background and may still succeed; job IDs
    * make a duplicate harmless.
    */
-  async enqueueFirstAttempts(deliveryIds: string[]): Promise<void> {
+  async enqueueFirstAttempts(
+    deliveryIds: string[],
+    priority?: number,
+  ): Promise<void> {
     try {
       const result = await withDeadline(
         this.queue.enqueue(
-          deliveryIds.map((deliveryId) => ({ deliveryId, attemptNumber: 1 })),
+          deliveryIds.map((deliveryId) => ({
+            deliveryId,
+            attemptNumber: 1,
+            priority,
+          })),
         ),
         QUEUE_DEADLINE_MS,
       );

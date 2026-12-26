@@ -21,6 +21,19 @@ export interface RateLimitReservation {
   until: number;
 }
 
+/**
+ * BullMQ priorities of delivery jobs: level 1 is taken first, then 2, and so on
+ * (ADR 0015). This is the level of new work, which `DeliveryQueue.enqueue` gives
+ * to every job that isn't given another. New work needs a level at all so that
+ * no job waits in BullMQ's plain list: `changePriority` searches that whole
+ * list, which is slow exactly when a lot is waiting.
+ */
+export const DEFAULT_PRIORITY = 1;
+/** Where a bulk replay starts: behind new work. */
+export const REPLAY_PRIORITY = 2;
+/** A job that keeps finding its endpoint full sinks to this level. */
+export const LOWEST_PRIORITY = 10;
+
 export interface DeliveryJobData {
   deliveryId: string;
   attemptNumber: number;

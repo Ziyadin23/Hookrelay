@@ -87,6 +87,12 @@ events is 20 calls.
 - The caller loops, and `replayed` can be 0 while `nextCursor` isn't null.
 - While a call runs, this endpoint's failures can't be counted, and a second call
   for it waits.
+- An event that is being accepted in the same moment in which the endpoint is
+  enabled can be missed by both. Ingestion read the subscribed endpoints while
+  this one was still disabled, and commits after the replay has read the events,
+  so the replay says it has finished. Closing that window would take a lock on
+  the ingestion path, which every event would pay for. So a script waits a few
+  seconds between enabling and replaying, or replays twice.
 - Replaying a single event (`POST /v1/events/:id/replay` or
   `.../endpoints/:endpointId/replay`) doesn't take the endpoint lock, so one at
   the same moment can make a second delivery of that event. The receiver drops

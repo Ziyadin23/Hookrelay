@@ -19,3 +19,4 @@ what it costs.
 | [0012](0012-resolve-host-names-with-c-ares.md) | Resolve customers' host names with c-ares, so a silent name server can't stall other lookups |
 | [0013](0013-replay-missed-in-bounded-calls.md) | Replay what an endpoint missed in bounded calls, with a cursor |
 | [0014](0014-dashboard-login.md) | One password and a stateless cookie for the dashboard |
+| [0015](0015-a-backlog-goes-last.md) | A backlog goes last: BullMQ priorities for work that was turned away or replayed |

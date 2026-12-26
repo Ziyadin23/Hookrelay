@@ -603,10 +603,11 @@ plain `INCR` / `DECR` counter would.
 
 A job that finds its endpoint full isn't failed and uses no attempt. It is moved to
 delayed, like the rate-limit wait, for a random time between a quarter of the timeout
-and the whole timeout, and then looks again. The price: waiting jobs poll, an
-endpoint's throughput is about the limit divided by its response time, and waiting
-jobs get slots in no particular order. See
-[ADR 0008](adr/0008-endpoint-concurrency-leases.md).
+and the whole timeout, and then looks again. The price: waiting jobs poll, and an
+endpoint's throughput is about the limit divided by its response time. See
+[ADR 0008](adr/0008-endpoint-concurrency-leases.md). Each time it is put back, a
+job also goes one BullMQ priority level down, so that a backlog doesn't stand in
+front of other work ([ADR 0015](adr/0015-a-backlog-goes-last.md), deviation 53).
 
 ---
 
@@ -887,6 +888,11 @@ Changes made during Phase 7:
     filled. A refresh that gets no numbers keeps the ones on screen, with their
     time, and says why. On phones "Overview" leaves the top bar: the name leads
     there.
+53. **A backlog goes last** (#149). The plan had one queue, first in, first out,
+    so one application's 20,000 replayed events made everybody's new events wait
+    about 10 s. Every job now has a BullMQ priority level: new work 1, a bulk
+    replay 2, and one level down (10 at most) each time a job finds its endpoint
+    full ([ADR 0015](adr/0015-a-backlog-goes-last.md)).
 
 ## 9. Known limitations (to go in the README)
 
@@ -906,8 +912,8 @@ Changes made during Phase 7:
   rounds them to the nearest number a JavaScript double can hold, before we store
   anything.
 - An endpoint's throughput is capped at about `ENDPOINT_MAX_CONCURRENCY` divided by
-  its response time (§5.9). The setting is global, and jobs waiting for a slot poll,
-  in no particular order.
+  its response time (§5.9). The setting is global, and jobs waiting for a slot poll;
+  those turned away most often are taken last.
 
 *Closed since this list was first written:* DNS rebinding (#37, §5.3), the
 missing per-application ingestion limit (#38, §5.1), the dashboard having no
