@@ -2,8 +2,8 @@
  * The overview's answer in words (no React, so node --test can try every case):
  * is everything being delivered, and if not, what needs a person?
  */
-import { count, plural, utcClock } from './format.ts';
-import type { Stats, StatsCounts } from './types.ts';
+import { count, duration, plural, utcClock } from './format.ts';
+import type { FailingEndpoint, Stats, StatsCounts } from './types.ts';
 
 /** The time ranges the overview offers. */
 export const RANGES = [
@@ -12,6 +12,11 @@ export const RANGES = [
   { hours: 168, label: '7 days', span: 'last 7 days' },
 ];
 export type Range = (typeof RANGES)[number];
+
+/** The overview for a range; 24 hours is the plain address. */
+export function rangeHref({ hours }: Range): string {
+  return hours === 24 ? '/' : `/?hours=${hours}`;
+}
 
 /** `?hours=` as one of the ranges; 24 hours for anything else. */
 export function parseRange(value: string | string[] | undefined): Range {
@@ -106,4 +111,39 @@ function allWell(totals: StatsCounts, { span }: Range): Answer {
     ? `${plural(pending, 'delivery', 'deliveries')} from the ${span} ${pending === 1 ? 'is' : 'are'} ${onTheWay}.`
     : `Nothing was sent in the ${span}.`;
   return { tone: 'muted', statements: [{ text }] };
+}
+
+/** A failing endpoint's row: why it is there. */
+export function whyFailing(endpoint: FailingEndpoint, now: Date): string[] {
+  const { enabled, disabledReason, disabledAt, deadLetters, retrying } =
+    endpoint;
+  const why: string[] = [];
+  if (!enabled) {
+    const since = disabledAt ? `, since ${utcClock(disabledAt, now)}` : '';
+    why.push(`${disabledReason ?? 'Disabled'}${since}`);
+  }
+  if (deadLetters > 0) {
+    why.push(plural(deadLetters, 'dead letter', 'dead letters'));
+  }
+  if (retrying > 0) why.push(`${count(retrying)} being retried`);
+  return why;
+}
+
+/** Where to act on a failing endpoint: its dead letters, if it has any. */
+export function placeToAct({ id, deadLetters }: FailingEndpoint): string {
+  return deadLetters > 0
+    ? `/endpoints/${id}?status=FAILED`
+    : `/endpoints/${id}`;
+}
+
+/** The API's 50th and 95th percentile, in words. */
+export function latencyWords({ p50, p95 }: { p50: number; p95: number }) {
+  return `Half were delivered within ${duration(p50)}, and 95 in 100 within ${duration(p95)}.`;
+}
+
+/** 5 -> "5 minutes", 360 -> "6 hours". */
+export function bucketLength(minutes: number): string {
+  return minutes < 60
+    ? plural(minutes, 'minute', 'minutes')
+    : plural(minutes / 60, 'hour', 'hours');
 }

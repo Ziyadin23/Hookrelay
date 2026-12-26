@@ -1,12 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import {
-  CHART_HEIGHT,
-  CHART_WIDTH,
-  niceTop,
-  stackedBars,
-  timeLabels,
-} from './chart.ts';
+import { CHART_HEIGHT, niceTop, stackedBars, timeLabels } from './chart.ts';
 
 const bucket = (succeeded = 0, pending = 0, failed = 0) => ({
   succeeded,
@@ -94,14 +88,15 @@ describe('stackedBars', () => {
   });
 
   for (const n of [1, 13, 37]) {
-    it(`fits ${n} bars side by side, at most 22 units wide`, () => {
+    it(`fits ${n} bars side by side, each at most 2.2% of the plot`, () => {
       const { bars } = stackedBars(Array.from({ length: n }, () => bucket(1)));
       assert.equal(bars.length, n);
       for (const [i, bar] of bars.entries()) {
-        assert.ok(bar.width > 0 && bar.width <= 22, `width ${bar.width}`);
-        const previousEnd = i ? bars[i - 1].x + bars[i - 1].width : -2;
-        assert.ok(bar.x >= previousEnd + 2, `bar ${i} leaves a gap`);
-        assert.ok(bar.x + bar.width <= CHART_WIDTH, `bar ${i} fits`);
+        assert.ok(bar.width > 0 && bar.width <= 2.2, `width ${bar.width}`);
+        const previousEnd = i ? bars[i - 1].x + bars[i - 1].width : 0;
+        assert.ok(bar.x >= previousEnd, `bar ${i} is after the one before`);
+        assert.ok(i === 0 || bar.x > previousEnd, `bar ${i} leaves a gap`);
+        assert.ok(bar.x + bar.width <= 100, `bar ${i} fits`);
       }
     });
   }

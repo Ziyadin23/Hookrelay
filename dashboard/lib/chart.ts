@@ -5,12 +5,12 @@
 import { utcDay } from './format.ts';
 import type { StatsCounts } from './types.ts';
 
-// The SVG is this wide and is stretched to the page (preserveAspectRatio="none").
-// The height is in real pixels. Text is not in the SVG, so it never shrinks.
-export const CHART_WIDTH = 1000;
+// Across, positions are percentages of the plot's width; down, real pixels. So
+// the SVG needs no viewBox, nothing in it is stretched, and it needs no
+// JavaScript to fit the page. Text is not in it, so it never shrinks.
 export const CHART_HEIGHT = 160;
-/** About 24px on a wide screen. */
-const MAX_BAR_WIDTH = 22;
+/** Of the plot's width, about 24px on a wide screen. */
+const MAX_BAR_WIDTH = 2.2;
 const BAR_SHARE = 0.7; // of the room each time slot has
 /** Between the parts of a bar, so they are apart even without colour. */
 const GAP = 2;
@@ -46,13 +46,13 @@ export function niceTop(max: number): number {
   return [1, 2, 5, 10].map((n) => n * power).find((n) => n >= max)!;
 }
 
-const round = (n: number) => Math.round(n * 100) / 100;
+const round = (n: number) => Math.round(n * 1000) / 1000;
 
 export function stackedBars(buckets: Pick<StatsCounts, Kind>[]): Chart {
   const top = niceTop(
     Math.max(0, ...buckets.map((b) => b.succeeded + b.pending + b.failed)),
   );
-  const slot = CHART_WIDTH / buckets.length;
+  const slot = 100 / buckets.length;
   const width = Math.min(MAX_BAR_WIDTH, slot * BAR_SHARE);
 
   const bars = buckets.map((bucket, i) => ({

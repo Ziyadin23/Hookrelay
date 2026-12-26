@@ -74,7 +74,46 @@ const waiting = {
   nextAttemptAt: new Date(Date.now() + 3_600_000).toISOString(),
   completedAt: null,
 };
+const sent = { succeeded: 40, failed: 2, pending: 0, retrying: 0 };
+const stats = {
+  from: now,
+  to: now,
+  totals: sent,
+  latencyMs: { p50: 120, p95: 2400 },
+  waitingSince: null,
+  bucketMinutes: 60,
+  buckets: [{ start: now, ...sent }],
+  failingEndpoints: [
+    {
+      id: 'ep1',
+      type: 'HTTP',
+      url: 'https://secret-receiver.example/hook',
+      telegramChatId: null,
+      description: null,
+      enabled: true,
+      disabledReason: null,
+      disabledAt: null,
+      deadLetters: 2,
+      retrying: 0,
+      lastError: 'HTTP 500',
+      lastFailedAt: now,
+    },
+  ],
+  failingEndpointCount: 1,
+  needsAttentionCount: 1,
+};
+/** Nothing sent, nothing wrong. */
+const quiet = {
+  ...stats,
+  totals: { succeeded: 0, failed: 0, pending: 0, retrying: 0 },
+  latencyMs: null,
+  buckets: [],
+  failingEndpoints: [],
+  failingEndpointCount: 0,
+  needsAttentionCount: 0,
+};
 const answers: [RegExp, unknown][] = [
+  [/^\/v1\/stats\?/, stats],
   [/^\/v1\/events\/evt1\/attempts$/, { data: [] }],
   [/^\/v1\/events\/evt1$/, { ...event, deliveries: [delivery] }],
   [/^\/v1\/events\/evt2\/attempts$/, { data: [] }],
@@ -121,6 +160,8 @@ const changes = () =>
 let refusal: string[] | undefined;
 /** While a test sets this, the API takes this many milliseconds to answer. */
 let delay = 0;
+/** While a test sets these, the API answers GETs of these paths with them. */
+let instead: [RegExp, number, unknown][] = [];
 const api = createServer((req, res) => {
   calls.push(`${req.method} ${req.url}`);
   setTimeout(() => answer(req, res), delay);
@@ -134,6 +175,12 @@ function answer(req: IncomingMessage, res: ServerResponse) {
   }
   if (req.method === 'DELETE') {
     res.writeHead(204).end();
+    return;
+  }
+  const other = instead.find(([path]) => path.test(req.url ?? ''));
+  if (other && req.method === 'GET') {
+    res.writeHead(other[1], { 'content-type': 'application/json' });
+    res.end(JSON.stringify(other[2]));
     return;
   }
   const found = answers.find(([path]) => path.test(req.url ?? ''));
@@ -299,8 +346,7 @@ async function assertShowsNothing(url: string, cookie?: string) {
   const rsc = await fetch(url, { headers: { RSC: '1', ...session } });
   for (const answer of [page, { response: rsc, body: await rsc.text() }]) {
     assert.doesNotMatch(answer.body, DATA, url);
-    // "/" leads to /events first.
-    if (!url.endsWith('/')) assert.ok(leadsToLogin(answer), `${url} → /login`);
+    assert.ok(leadsToLogin(answer), `${url} → /login`);
   }
 }
 
@@ -333,7 +379,7 @@ describe('the dashboard with a password', () => {
     // The login page sends someone who is logged in there too.
     assert.ok(leadsTo(await get(`${base}/login`, { cookie }), '/'));
 
-    for (const path of PAGES.slice(1)) {
+    for (const path of PAGES) {
       const { response: page, body } = await get(base + path, { cookie });
       assert.equal(page.status, 200, path);
       assert.match(body, DATA, path);
@@ -349,7 +395,7 @@ describe('the dashboard with a password', () => {
     // and the page after it in a hidden block that only a script reveals.
     delay = 100;
     try {
-      for (const path of [...PAGES.slice(1), FORM_PAGE]) {
+      for (const path of [...PAGES, FORM_PAGE]) {
         const { body } = await get(base + path, { cookie });
         const main = body.slice(body.indexOf('<main'), body.indexOf('</main>'));
         assert.match(main, /<h1/, path);
@@ -395,6 +441,67 @@ describe('the dashboard with a password', () => {
     assert.doesNotMatch(loggedOut.body, /<nav\b/);
     const loggedIn = await get(`${base}/events`, { cookie });
     assert.match(loggedIn.body, /<nav aria-label="Main">/);
+    assert.match(loggedIn.body, /<a href="\/">Overview<\/a>/);
+    assert.match(loggedIn.body, /<a class="brand" href="\/">/);
+  });
+
+  // The page an interviewer sees first: the answer in words, what needs a
+  // person with a link to where it can be done, then the numbers.
+  it('answers first, in words, on the overview', async () => {
+    const { body } = await get(`${base}/`, { cookie });
+    assert.match(body, /<h1[^>]*>1 endpoint needs your attention\.<\/h1>/);
+    assert.match(body, /href="\/endpoints\/ep1\?status=FAILED"/);
+    const ranges = /<nav [^>]*aria-label="Time range">(.*?)<\/nav>/.exec(body);
+    assert.match(ranges![1], /<a aria-current="page"[^>]*>24 hours<\/a>/);
+    assert.deepEqual(calls, ['GET /v1/stats?hours=24']);
+
+    calls.length = 0;
+    await get(`${base}/?hours=1`, { cookie });
+    assert.deepEqual(calls, ['GET /v1/stats?hours=1']);
+  });
+
+  it('says that counting took too long, and offers a shorter range', async () => {
+    instead = [[/^\/v1\/stats/, 503, { message: 'Counting took too long' }]];
+    try {
+      const { body } = await get(`${base}/?hours=168`, { cookie });
+      assert.match(body, /<h1[^>]*>Counting took too long\.<\/h1>/);
+      assert.match(body, /<a[^>]*href="\/"[^>]*>Show the last 24 hours<\/a>/);
+      assert.doesNotMatch(body, /<dt>/); // no numbers, old or zero
+    } finally {
+      instead = [];
+    }
+  });
+
+  it('gives an application without endpoints a first step, not zeros', async () => {
+    instead = [
+      [/^\/v1\/stats/, 200, quiet],
+      [/^\/v1\/endpoints\?/, 200, { data: [], nextCursor: null }],
+    ];
+    try {
+      const { body } = await get(`${base}/`, { cookie });
+      assert.match(
+        body,
+        /href="\/endpoints\/new"[^>]*>Create your first endpoint</,
+      );
+      assert.doesNotMatch(body, /<dt>/);
+    } finally {
+      instead = [];
+    }
+  });
+
+  it('says that nothing was sent, without a page of zeros', async () => {
+    instead = [[/^\/v1\/stats/, 200, quiet]];
+    try {
+      const { body } = await get(`${base}/`, { cookie });
+      assert.match(
+        body,
+        /<h1[^>]*>Nothing was sent in the last 24 hours\.<\/h1>/,
+      );
+      assert.doesNotMatch(body, /<dt>|<svg/);
+      assert.doesNotMatch(body, /Create your first endpoint/);
+    } finally {
+      instead = [];
+    }
   });
 
   // The browser asks for it before anyone has logged in.

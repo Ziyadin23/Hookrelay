@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { overviewAnswer, parseRange, RANGES } from './overview.ts';
-import type { Stats, StatsCounts } from './types.ts';
+import {
+  bucketLength,
+  latencyWords,
+  overviewAnswer,
+  parseRange,
+  placeToAct,
+  rangeHref,
+  RANGES,
+  whyFailing,
+} from './overview.ts';
+import type { FailingEndpoint, Stats, StatsCounts } from './types.ts';
 
 const [hour, day, week] = RANGES;
 
@@ -209,5 +218,77 @@ describe('parseRange', () => {
     for (const value of [undefined, '', '5', '024', 'abc', ['1', '168']]) {
       assert.equal(parseRange(value).hours, 24, String(value));
     }
+  });
+});
+
+const failing: FailingEndpoint = {
+  id: 'ep1',
+  type: 'HTTP',
+  url: 'https://shop.example/hooks',
+  telegramChatId: null,
+  description: null,
+  enabled: true,
+  disabledReason: null,
+  disabledAt: null,
+  deadLetters: 0,
+  retrying: 0,
+  lastError: null,
+  lastFailedAt: null,
+};
+const today = new Date('2026-12-26T14:32:00Z');
+
+describe('whyFailing', () => {
+  it('says why it is off and since when, before anything else', () => {
+    const off: FailingEndpoint = {
+      ...failing,
+      enabled: false,
+      disabledReason: 'Auto-disabled after 20 consecutive failed deliveries',
+      disabledAt: '2026-12-25T22:05:00.000Z',
+      deadLetters: 1,
+      retrying: 3,
+    };
+    assert.deepEqual(whyFailing(off, today), [
+      'Auto-disabled after 20 consecutive failed deliveries, since 25 Dec, 22:05 UTC',
+      '1 dead letter',
+      '3 being retried',
+    ]);
+  });
+
+  it('counts the dead letters and the retries', () => {
+    assert.deepEqual(
+      whyFailing({ ...failing, deadLetters: 1200, retrying: 1 }, today),
+      ['1,200 dead letters', '1 being retried'],
+    );
+  });
+});
+
+// Dead letters are dealt with on the failed deliveries' tab; anything else on
+// the endpoint's own page (where it is switched back on).
+describe('placeToAct', () => {
+  it('leads to the failed deliveries when there are dead letters', () => {
+    assert.equal(
+      placeToAct({ ...failing, deadLetters: 2 }),
+      '/endpoints/ep1?status=FAILED',
+    );
+    assert.equal(placeToAct({ ...failing, retrying: 2 }), '/endpoints/ep1');
+  });
+});
+
+describe('the words around the numbers', () => {
+  it('says how long delivery took without statistics words', () => {
+    assert.equal(
+      latencyWords({ p50: 120, p95: 2400 }),
+      'Half were delivered within 120 ms, and 95 in 100 within 2.4 s.',
+    );
+  });
+
+  it('says how long one bar of the chart is', () => {
+    assert.equal(bucketLength(5), '5 minutes');
+    assert.equal(bucketLength(60), '1 hour');
+    assert.equal(bucketLength(360), '6 hours');
+  });
+
+  it('links each range, 24 hours being the plain address', () => {
+    assert.deepEqual(RANGES.map(rangeHref), ['/?hours=1', '/', '/?hours=168']);
   });
 });

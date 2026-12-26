@@ -20,12 +20,13 @@ export default async function RootLayout({
     <html lang="en">
       <body>
         <header className="topbar">
-          <PageLink href="/events" className="brand">
+          <PageLink href="/" className="brand">
             Hookrelay
           </PageLink>
           {/* Logged out, these would only lead back to the login page. */}
           {status !== 'out' && (
             <nav aria-label="Main">
+              <PageLink href="/">Overview</PageLink>
               <PageLink href="/events">Events</PageLink>
               <PageLink href="/endpoints">Endpoints</PageLink>
             </nav>
