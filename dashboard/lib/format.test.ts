@@ -54,9 +54,14 @@ describe('count and plural', () => {
   });
 
   it('picks the singular for exactly one', () => {
+    assert.equal(plural(1, 'endpoint'), '1 endpoint');
+    assert.equal(plural(0, 'endpoint'), '0 endpoints');
+    assert.equal(plural(12_000, 'endpoint'), '12,000 endpoints');
+  });
+
+  it('takes the plural where an "s" is not enough', () => {
     assert.equal(plural(1, 'delivery', 'deliveries'), '1 delivery');
-    assert.equal(plural(0, 'delivery', 'deliveries'), '0 deliveries');
-    assert.equal(plural(12_000, 'endpoint', 'endpoints'), '12,000 endpoints');
+    assert.equal(plural(2, 'delivery', 'deliveries'), '2 deliveries');
   });
 });
 

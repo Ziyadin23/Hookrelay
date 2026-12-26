@@ -10,6 +10,7 @@
  * what a replay would start from.
  */
 
+import { plural } from './format.ts';
 import type { DeliveryStatus } from './types.ts';
 
 interface DeliveryRow {
@@ -114,9 +115,6 @@ export function replayErrorMessage(status: number, message: string): string {
   if (status === 409 || status === 429 || status === 503) return message;
   return `The API answered ${status}: ${message}`;
 }
-
-export const plural = (n: number, word: string) =>
-  `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** The message for "Replay failed deliveries": what was queued, what was skipped. */
 export function replayFailedMessage(queued: number, skipped: number): string {

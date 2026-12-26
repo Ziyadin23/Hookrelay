@@ -136,7 +136,7 @@ export function whyFailing(endpoint: FailingEndpoint, now: Date): string[] {
     why.push(`${disabledReason ?? 'Disabled'}${since}`);
   }
   if (deadLetters > 0) {
-    why.push(plural(deadLetters, 'dead letter', 'dead letters'));
+    why.push(plural(deadLetters, 'dead letter'));
   }
   if (retrying > 0) why.push(`${count(retrying)} being retried`);
   return why;
@@ -157,6 +157,6 @@ export function latencyWords({ p50, p95 }: { p50: number; p95: number }) {
 /** 5 -> "5 minutes", 360 -> "6 hours". */
 export function bucketLength(minutes: number): string {
   return minutes < 60
-    ? plural(minutes, 'minute', 'minutes')
-    : plural(minutes / 60, 'hour', 'hours');
+    ? plural(minutes, 'minute')
+    : plural(minutes / 60, 'hour');
 }

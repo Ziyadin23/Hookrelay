@@ -57,9 +57,9 @@ export function count(n: number): string {
   return n.toLocaleString('en-US');
 }
 
-/** "1 delivery", "12,000 deliveries". */
-export function plural(n: number, one: string, many: string): string {
-  return `${count(n)} ${n === 1 ? one : many}`;
+/** "1 endpoint", "12,000 endpoints"; give the plural where an "s" isn't it. */
+export function plural(n: number, word: string, many = `${word}s`): string {
+  return `${count(n)} ${n === 1 ? word : many}`;
 }
 
 /**
