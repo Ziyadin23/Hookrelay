@@ -879,6 +879,14 @@ Changes made during Phase 7:
     when one has waited for its first attempt. At most 3 are computed at once per
     API process (a bulkhead): without that, a handful of them took every
     database connection and ingestion answered `500`.
+52. **The dashboard opens on that overview** (#132): `/` answers in words first,
+    then gives the numbers and a chart. The chart is SVG drawn on the server, not
+    a chart library: it needs no JavaScript, and its geometry is a pure function
+    with tests. Its fills are colours of their own, checked for colour blindness,
+    because the darker colours used for status text can't be told apart when
+    filled. A refresh that gets no numbers keeps the ones on screen, with their
+    time, and says why. On phones "Overview" leaves the top bar: the name leads
+    there.
 
 ## 9. Known limitations (to go in the README)
 

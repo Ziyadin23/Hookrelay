@@ -502,17 +502,18 @@ cd dashboard && cp .env.example .env.local   # API URL, an application's key, a 
 npm install && npm run dev                   # http://localhost:3001
 ```
 
-It shows events with delivery status (filter by exact event type), attempt
-history per event, and endpoints with their dead-letter queue. You can create,
-edit and delete endpoints there, show and rotate their signing secrets, enable
-and disable them, send them a test event, retry a waiting delivery now, and
-replay: failed deliveries, or everything an endpoint missed. The API key stays on
-the dashboard's server. It works with either way of running the backend:
-`HOOKRELAY_API_URL` is `http://localhost:3000` for `npm run start:dev` and for the
-containers alike, and the key is the `apiKey` of an application (step 1 of the
-walkthrough above, not the admin key). It has a Docker image too, which
-`docker compose --profile app` and the [demo](#try-it) use. It follows the
-system's light or dark setting.
+It opens on an overview: whether everything is being delivered, what needs you,
+and a chart of deliveries over time. It also shows events with delivery status
+(filter by exact event type), attempt history per event, and endpoints with
+their dead-letter queue. You can create, edit and delete endpoints there, show
+and rotate their signing secrets, enable and disable them, send them a test
+event, retry a waiting delivery now, and replay: failed deliveries, or
+everything an endpoint missed. The API key stays on the dashboard's server. It
+works with either way of running the backend: `HOOKRELAY_API_URL` is
+`http://localhost:3000` for `npm run start:dev` and for the containers alike,
+and the key is the `apiKey` of an application (step 1 of the walkthrough above,
+not the admin key). It has a Docker image too, which `docker compose --profile
+app` and the [demo](#try-it) use. It follows the system's light or dark setting.
 
 It asks for a password first (`DASHBOARD_PASSWORD`, at least 12 characters): one
 for everyone, since the dashboard acts as one application. Without one it only
