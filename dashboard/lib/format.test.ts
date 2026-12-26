@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  count,
   destination,
   duration,
   humanize,
+  plural,
   relativeTime,
+  shareDelivered,
   summarize,
   tone,
+  utcClock,
   utcTime,
 } from './format.ts';
 
@@ -31,6 +35,62 @@ describe('duration', () => {
   it('uses ms below a second and seconds above', () => {
     assert.equal(duration(87), '87 ms');
     assert.equal(duration(1530), '1.5 s');
+  });
+
+  // A delivery that was retried for hours.
+  it('uses minutes and hours for long times', () => {
+    assert.equal(duration(59_000), '59.0 s');
+    assert.equal(duration(60_000), '1.0 min');
+    assert.equal(duration(252_000), '4.2 min');
+    assert.equal(duration(3_600_000), '1.0 h');
+    assert.equal(duration(12 * 3_600_000 + 1_800_000), '12.5 h');
+  });
+});
+
+describe('count and plural', () => {
+  it('separates thousands', () => {
+    assert.equal(count(0), '0');
+    assert.equal(count(1_234_567), '1,234,567');
+  });
+
+  it('picks the singular for exactly one', () => {
+    assert.equal(plural(1, 'delivery', 'deliveries'), '1 delivery');
+    assert.equal(plural(0, 'delivery', 'deliveries'), '0 deliveries');
+    assert.equal(plural(12_000, 'endpoint', 'endpoints'), '12,000 endpoints');
+  });
+});
+
+describe('shareDelivered', () => {
+  it('is the share of the finished deliveries that succeeded', () => {
+    assert.equal(shareDelivered(10, 0), '100%');
+    assert.equal(shareDelivered(1, 1), '50%');
+    assert.equal(shareDelivered(999, 1), '99.9%');
+    assert.equal(shareDelivered(2, 1), '66.6%');
+    assert.equal(shareDelivered(0, 5), '0%');
+  });
+
+  it('has no value while nothing has finished', () => {
+    assert.equal(shareDelivered(0, 0), null);
+  });
+
+  // Rounding must not hide a failure, or a success.
+  it('never rounds to 100% or to 0%', () => {
+    assert.equal(shareDelivered(999_999, 1), '99.9%');
+    assert.equal(shareDelivered(1, 999_999), 'under 0.1%');
+  });
+});
+
+describe('utcClock', () => {
+  const at = new Date('2026-12-26T14:30:00Z');
+
+  it('is the time of day for today, in UTC', () => {
+    assert.equal(utcClock('2026-12-26T14:02:59Z', at), '14:02 UTC');
+    assert.equal(utcClock('2026-12-26T00:00:00Z', at), '00:00 UTC');
+  });
+
+  it('says the day for any other day', () => {
+    assert.equal(utcClock('2026-12-25T23:59:00Z', at), '25 Dec, 23:59 UTC');
+    assert.equal(utcClock('2026-11-03T08:05:00Z', at), '3 Nov, 08:05 UTC');
   });
 });
 
