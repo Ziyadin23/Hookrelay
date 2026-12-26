@@ -1,13 +1,14 @@
 import type { Metadata } from 'next';
+import type { ReactNode } from 'react';
+import { ApiProblem } from '@/components/ApiProblem';
 import { DeliveryChart } from '@/components/DeliveryChart';
 import { FailingEndpoints } from '@/components/FailingEndpoints';
+import { KeepLastGood } from '@/components/KeepLastGood';
 import { PageLink } from '@/components/PageLink';
 import { RefreshEveryMinute } from '@/components/RefreshEveryMinute';
-import { withApiProblem } from '@/components/withApiProblem';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { count, shareDelivered, utcClock } from '@/lib/format';
 import type { SearchParams } from '@/lib/list-params';
-import { orTooSlow } from '@/lib/load';
 import {
   latencyWords,
   overviewAnswer,
@@ -23,16 +24,32 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Overview · Hookrelay' };
 
 /** Is everything being delivered? If not, what needs me? */
-export default withApiProblem(async function OverviewPage({
+export default async function OverviewPage({
   searchParams,
 }: {
   searchParams: Promise<SearchParams>;
 }) {
   const range = parseRange((await searchParams).hours);
-  const stats = await orTooSlow(api.getStats(range.hours));
-  // No numbers then: neither old ones nor zeros.
-  if (!stats) return <CountingTooSlow range={range} />;
+  let content: ReactNode;
+  let problem: string | undefined;
+  try {
+    content = await overview(range);
+  } catch (error) {
+    // Only the API's refusals are shown here: redirect() passes.
+    if (!(error instanceof ApiError)) throw error;
+    problem = error.message;
+    content = <NoNumbers range={range} error={error} />;
+  }
+  return (
+    // Another range is another page: numbers aren't kept across ranges.
+    <KeepLastGood key={range.hours} problem={problem}>
+      {content}
+    </KeepLastGood>
+  );
+}
 
+async function overview(range: Range) {
+  const stats = await api.getStats(range.hours);
   const { succeeded, failed, pending } = stats.totals;
   const nothingSent = succeeded + failed + pending === 0;
   const nothingWrong =
@@ -58,11 +75,7 @@ export default withApiProblem(async function OverviewPage({
               {hint && <span className="muted"> {hint}</span>}
             </p>
           ))}
-          <RefreshEveryMinute>
-            As of {utcClock(stats.to, now)}.
-            {/* Hidden without JavaScript, when nothing would update. */}
-            <span className="needs-script"> Updates every minute.</span>
-          </RefreshEveryMinute>
+          <RefreshEveryMinute asOf={utcClock(stats.to, now)} />
         </div>
         <RangeLinks current={range} />
       </div>
@@ -87,7 +100,7 @@ export default withApiProblem(async function OverviewPage({
       )}
     </>
   );
-});
+}
 
 async function hasEndpoints(): Promise<boolean> {
   return (await api.listEndpoints()).data.length > 0;
@@ -163,15 +176,26 @@ function FirstStep() {
   );
 }
 
-function CountingTooSlow({ range }: { range: Range }) {
-  const shorter = RANGES[RANGES.indexOf(range) - 1];
+/** What there is to show when the API sent no numbers. It tries again. */
+function NoNumbers({ range, error }: { range: Range; error: ApiError }) {
+  // 503: the API counts, only not now. Anything else is as on every page.
+  if (error.status !== 503) {
+    return (
+      <>
+        <ApiProblem status={error.status} message={error.message} />
+        <RefreshEveryMinute />
+      </>
+    );
+  }
+  // Only a count that took too long gets quicker with fewer hours; the API
+  // then says "ask for fewer hours". The other reason is being too busy.
+  const shorter = error.message.includes('fewer hours')
+    ? RANGES[RANGES.indexOf(range) - 1]
+    : undefined;
   return (
     <section className="panel error-panel">
-      <h1>Counting took too long.</h1>
-      <p>
-        The API gave up counting the deliveries of the {range.span}, so there
-        are no numbers to show.
-      </p>
+      <h1>No numbers right now.</h1>
+      <p>{error.message}</p>
       {shorter && (
         <p>
           <PageLink href={rangeHref(shorter)} className="button button-primary">
@@ -179,9 +203,7 @@ function CountingTooSlow({ range }: { range: Range }) {
           </PageLink>
         </p>
       )}
-      <RefreshEveryMinute>
-        <span className="needs-script">This page asks again every minute.</span>
-      </RefreshEveryMinute>
+      <RefreshEveryMinute />
     </section>
   );
 }

@@ -460,16 +460,37 @@ describe('the dashboard with a password', () => {
     assert.deepEqual(calls, ['GET /v1/stats?hours=1']);
   });
 
-  it('says that counting took too long, and offers a shorter range', async () => {
-    instead = [[/^\/v1\/stats/, 503, { message: 'Counting took too long' }]];
+  // Both of the API's reasons for a 503, in its own words. A shorter range
+  // only helps with the first.
+  it('shows why there are no numbers, and offers what helps', async () => {
+    const tooLong =
+      'Counting the deliveries took too long; ask for fewer hours (a smaller ?hours=)';
+    const tooMany =
+      'Too many statistics are being computed; try again in a moment';
     try {
-      const { body } = await get(`${base}/?hours=168`, { cookie });
-      assert.match(body, /<h1[^>]*>Counting took too long\.<\/h1>/);
-      assert.match(body, /<a[^>]*href="\/"[^>]*>Show the last 24 hours<\/a>/);
-      assert.doesNotMatch(body, /<dt>/); // no numbers, old or zero
+      instead = [[/^\/v1\/stats/, 503, { message: tooLong }]];
+      const slow = (await get(`${base}/?hours=168`, { cookie })).body;
+      assert.match(slow, /<h1[^>]*>No numbers right now\.<\/h1>/);
+      assert.ok(slow.includes(tooLong));
+      assert.match(slow, /<a[^>]*href="\/"[^>]*>Show the last 24 hours/);
+      assert.doesNotMatch(slow, /<dt>/); // no numbers, old or zero
+
+      instead = [[/^\/v1\/stats/, 503, { message: tooMany }]];
+      const busy = (await get(`${base}/?hours=168`, { cookie })).body;
+      assert.ok(busy.includes(tooMany));
+      assert.doesNotMatch(busy, /Show the last/);
     } finally {
       instead = [];
     }
+  });
+
+  // Without JavaScript nothing refreshes, so the page must not say it does.
+  it('claims to update itself only where a script runs', async () => {
+    const { body } = await get(`${base}/`, { cookie });
+    const main = body.slice(body.indexOf('<main'), body.indexOf('</main>'));
+    assert.match(main, /As of \d\d:\d\d UTC/);
+    assert.doesNotMatch(main, /every minute/);
+    assert.match(main, /<noscript>[^<]*Reload the page/);
   });
 
   it('gives an application without endpoints a first step, not zeros', async () => {

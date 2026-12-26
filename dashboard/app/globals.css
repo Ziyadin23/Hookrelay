@@ -312,8 +312,6 @@ a:has(> .link-waiting) { animation: link-waiting 0s 0.2s forwards; }
 .answer-warn::before { border-color: var(--warn); }
 .answer-bad::before { border-color: var(--bad); }
 .answer-more { margin: 4px 0; font-size: 16px; }
-/* Said only where a script runs, because only there is it true. */
-@media (scripting: none) { .needs-script { display: none; } }
 
 .failing { margin: 0; padding: 0; list-style: none; }
 .failing li + li { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
