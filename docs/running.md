@@ -110,12 +110,13 @@ cd dashboard && cp .env.example .env.local   # API URL, an application's key, a 
 npm install && npm run dev                   # http://localhost:3001
 ```
 
-It shows events with delivery status (filter by exact event type), attempt
-history per event, and endpoints with their dead-letter queue. You can create,
-edit and delete endpoints there, show and rotate their signing secrets, enable and
-disable them, send them a test event, retry a waiting delivery now, and replay:
-failed deliveries, or everything an endpoint missed. It follows the system's light
-or dark setting.
+It opens on an overview: whether everything is being delivered, what needs you,
+and a chart of deliveries over time. It also shows events with delivery status
+(filter by exact event type), attempt history per event, and endpoints with their
+dead-letter queue. You can create, edit and delete endpoints there, show and
+rotate their signing secrets, enable and disable them, send them a test event,
+retry a waiting delivery now, and replay: failed deliveries, or everything an
+endpoint missed. It follows the system's light or dark setting.
 
 The API key stays on the dashboard's server. The key is the `apiKey` of an
 application ([step 1 of the walkthrough](api.md#a-first-event)), not the admin

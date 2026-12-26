@@ -24,12 +24,14 @@ docker compose -f docker-compose.demo.yml up --build     # or: podman compose ..
 Then open <http://localhost:3001>. A `demo` service plays your app and three
 receivers, and sends an event every few seconds. In the first two minutes:
 
-1. **Events:** open an `order.shipped` event. Its attempt history shows a flaky
+1. **The overview**, the first page, says whether everything is being delivered
+   and what needs you. A receiver that is down soon shows up there: its
+   deliveries fail for good (dead letters), and its endpoint is disabled.
+2. **Events:** open an `order.shipped` event. Its attempt history shows a flaky
    receiver answering 503 twice, then 200.
-2. **Endpoints:** the deliveries to a receiver that is down fail for good (dead
-   letters), and then its endpoint is disabled.
-3. After two minutes that receiver works again. Open its endpoint, press
-   **Enable**, then **Replay missed events**: it gets what it missed.
+3. After two minutes the receiver that was down works again. Follow it from the
+   overview to its page, press **Enable**, then **Replay missed events**: it gets
+   what it missed.
 
 The API is on <http://localhost:3000>, with its docs at `/docs`. The demo has
 data and demo-only keys of its own, apart from your development setup, and only
