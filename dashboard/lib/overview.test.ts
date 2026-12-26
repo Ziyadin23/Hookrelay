@@ -158,7 +158,7 @@ describe('when deliveries are never tried', () => {
     assert.deepEqual(answer.statements, [
       {
         text: '12 deliveries are waiting for their first attempt, the oldest since 14:02 UTC.',
-        hint: 'If that doesn’t change, check that the worker is running, or whether a rate limit is too low.',
+        hint: 'If that doesn’t change, check that the worker is running and what its log says. A rate limit that is too low does it too.',
       },
     ]);
   });

@@ -88,7 +88,9 @@ function waitingStatement(stats: Stats): Statement | null {
   }
   return {
     text,
-    hint: 'If that doesn’t change, check that the worker is running, or whether a rate limit is too low.',
+    // Also held back without an attempt: a secret the worker can't decrypt
+    // (the wrong SECRETS_ENCRYPTION_KEY), which only its log says.
+    hint: 'If that doesn’t change, check that the worker is running and what its log says. A rate limit that is too low does it too.',
   };
 }
 
