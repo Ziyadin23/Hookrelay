@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { shouldPoll } from '@/lib/auto-refresh';
 import type { DeliverySummary } from '@/lib/types';
 
@@ -18,6 +18,9 @@ export function AutoRefresh({
   everyMs?: number;
 }) {
   const router = useRouter();
+  // Only claimed once the script runs: without JavaScript nothing refreshes.
+  const [live, setLive] = useState(false);
+  useEffect(() => setLive(true), []);
   useEffect(() => {
     const tick = () => {
       const hidden = document.visibilityState === 'hidden';
@@ -36,7 +39,8 @@ export function AutoRefresh({
   }, [router, deliveries, everyMs]);
   return (
     <p className="hint" role="status">
-      Deliveries in progress, refreshing automatically.
+      Deliveries in progress{live && ', refreshing automatically'}.
+      <noscript> Reload the page to see how they go.</noscript>
     </p>
   );
 }
