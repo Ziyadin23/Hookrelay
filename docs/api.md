@@ -1,0 +1,189 @@
+# Using the API
+
+For developers who send events to Hookrelay and manage their endpoints through
+its API.
+
+The routes under `/v1` take `Authorization: Bearer <key>`: an application's API
+key, or the admin key for `/v1/applications`. Full reference, with what every
+route answers: **http://localhost:3000/docs** (OpenAPI). The same document is in
+[openapi.json](openapi.json), to read without running anything or to generate a
+client from.
+
+## A first event
+
+This needs a running API and worker
+([Run it yourself](../README.md#run-it-yourself)). To see a delivery succeed,
+register your own receiver in step 2: the
+[demo receiver](receiving-webhooks.md#a-demo-receiver) listens on
+`http://localhost:4000` (a local address is allowed while
+`ALLOW_PRIVATE_URLS=true`, as in `.env.example`).
+
+```bash
+export ADMIN_API_KEY=...   # the ADMIN_API_KEY you put in .env
+
+# 1. Create an application (admin key). Save the apiKey: it's shown only once.
+curl -s -X POST localhost:3000/v1/applications \
+  -H "Authorization: Bearer $ADMIN_API_KEY" -H 'content-type: application/json' \
+  -d '{"name":"Acme Shop"}'
+
+export KEY=hr_...   # from the response
+
+# 2. Register an endpoint. The response includes its signing secret (whsec_...).
+curl -s -X POST localhost:3000/v1/endpoints \
+  -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
+  -d '{"url":"https://example.com/webhooks","eventTypes":["order.paid"],"rateLimitPerSecond":20}'
+
+# 3. Does it work? Send a test event to this endpoint only, whatever types it
+#    subscribes to: 202 with the event and its one delivery (see Test events below).
+curl -s -X POST localhost:3000/v1/endpoints/<endpointId>/test -H "Authorization: Bearer $KEY"
+
+# 4. Send an event: 202 Accepted. Repeating the Idempotency-Key within 24h
+#    returns the original event (200 + Idempotent-Replayed: true), not a duplicate;
+#    the same key with a different body is refused with 422. Over the ingestion
+#    limit it answers 429 with a Retry-After header (see Limits below).
+curl -s -X POST localhost:3000/v1/events \
+  -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
+  -H 'Idempotency-Key: order-1001-paid' \
+  -d '{"eventType":"order.paid","payload":{"orderId":1001,"amount":4999}}'
+
+# 5. Where did it go? Status per endpoint, and every HTTP attempt.
+curl -s localhost:3000/v1/events/<eventId> -H "Authorization: Bearer $KEY"
+curl -s localhost:3000/v1/events/<eventId>/attempts -H "Authorization: Bearer $KEY"
+
+# 6. Dead letters for an endpoint, and replaying them. A replay is a new delivery,
+#    so the failed one stays in this list, then with "hasNewerDelivery": true.
+curl -s "localhost:3000/v1/endpoints/<endpointId>/deliveries?status=FAILED" -H "Authorization: Bearer $KEY"
+curl -s -X POST localhost:3000/v1/events/<eventId>/replay -H "Authorization: Bearer $KEY"
+curl -s -X POST localhost:3000/v1/events/<eventId>/endpoints/<endpointId>/replay -H "Authorization: Bearer $KEY"
+```
+
+After an outage, you can also replay everything an endpoint missed:
+[Replaying what an endpoint missed](delivery.md#replaying-what-an-endpoint-missed).
+
+## Routes
+
+| Resource | Routes |
+|---|---|
+| Applications (admin key) | `POST/GET /v1/applications`, `GET/PATCH/DELETE /v1/applications/:id`, `POST …/:id/rotate-key` |
+| Endpoints | `POST/GET /v1/endpoints`, `GET/PATCH/DELETE /v1/endpoints/:id`, `GET …/:id/secret`, `POST …/:id/secret/rotate`, `GET …/:id/deliveries`, `POST …/:id/test`, `POST …/:id/replay` |
+| Events | `POST/GET /v1/events`, `GET /v1/events/:id`, `GET …/:id/attempts`, `POST …/:id/replay`, `POST …/:id/endpoints/:endpointId/replay`, `POST …/:id/endpoints/:endpointId/retry` |
+| Health (no key) | `GET /health` (liveness), `GET /health/ready` (503 if Postgres is down; Redis down = 200 `degraded`) |
+
+**Lists** of applications, endpoints, events and an endpoint's deliveries are
+cursor-paginated, newest first: `?limit=50&cursor=<nextCursor>` (`limit` is 1 to
+100, default 20). Pass the `nextCursor` of one response back as `cursor`,
+unchanged. It is opaque, so don't build or read it; a malformed one answers 400.
+It marks a position, not a row, so it keeps working if that row has been deleted
+([ADR 0007](adr/0007-cursor-pagination.md)). The attempts of an event come in one
+answer, oldest first.
+
+**404.** Another application's resources answer 404, and so does an ID in the
+path that can't be one of ours (anything but 1 to 64 letters, digits, `_` and
+`-`).
+
+## Sending events
+
+`payload` is any JSON object, and the request body may be up to 256 KB (over that,
+`413`). It is stored, signed and delivered with every key and value you sent, so
+keys like `constructor` or `toString` are kept. Only the order of the keys can
+change, and a number with more precision than a JavaScript double holds is
+rounded ([Known limitations](limitations.md)). Input that can't be stored is
+refused with a `400` that says where, instead of being cleaned up: nesting deeper
+than 64 levels, a NUL character (U+0000) or an unpaired surrogate in any string or
+key, a key named `__proto__`, and a number out of range (such as `1e999`). They
+are 4xx and not 5xx because a producer retries a 5xx, and would send the same
+event for ever.
+
+## Test events
+
+`POST /v1/endpoints/:id/test` stores an event of type `hookrelay.test` with the
+payload `{"message":"This is a test event from Hookrelay."}` and one delivery, to
+that endpoint only. It is then an ordinary delivery: the same signature, retries,
+rate and concurrency limits and attempt log, so what you see is what a real event
+would do. That includes auto-disable: a test that ends as a dead letter counts
+towards it, and a successful one resets the count. Every event the API returns has
+`isTest`, which is `true` only for these: the type name alone says nothing, since
+you may send `hookrelay.test` events yourself. A disabled endpoint answers `409`.
+
+## Endpoint URLs
+
+With `ALLOW_PRIVATE_URLS=false` (the default), a URL whose host resolves to a
+private or reserved address is refused, when the endpoint is saved and again on
+every connection ([ADR 0009](adr/0009-ssrf-dns-pinning.md)).
+
+A URL that the sending HTTP client could never use is refused with a `400` when
+the endpoint is saved, under either `ALLOW_PRIVATE_URLS` setting: one that cannot
+be parsed (an IPv6 zone id such as `[fe80::1%25eth0]`, `foo.0x1`, an invisible
+character in the host) and one on a port that fetch refuses (25, 587, 2049, 5060,
+6000 and the rest of the
+[Fetch standard's list](https://fetch.spec.whatwg.org/#port-blocking)). An
+endpoint stored before this check fails with one permanent attempt, not the whole
+retry schedule.
+
+A refused private address is reported as "URL resolves to a private or reserved
+address" without the address itself, in the 400 and in the stored attempt
+(`error`, `lastError`): the tenant picks the host name and the operator's DNS
+answers it, so the address would leak the operator's internal names. It is in the
+server log (`blockedAddress`).
+
+### How host names are resolved
+
+With the guard on, Hookrelay asks the name servers of `/etc/resolv.conf` itself
+(c-ares), about the name as written: it doesn't read `/etc/hosts`, mDNS or the
+search list. A lookup gives up after 5 s, and a failed one is retried like any
+network error, with its reason in the attempt
+(`ETIMEOUT: Could not resolve host "..."`). The usual `dns.lookup` isn't used: it
+runs on Node's thread pool, two lookups at a time, so two names whose server never
+answers would hold up every other one
+([ADR 0012](adr/0012-resolve-host-names-with-c-ares.md)).
+
+## Rotating a signing secret
+
+`POST /v1/endpoints/:id/secret/rotate` returns the new `secret` and
+`previousSecretValidUntil`. Until then (24 hours) every delivery carries two
+signatures, one per secret, so a receiver can switch with no downtime. Only
+**one** old secret is kept: rotating again inside the 24 hours ends the earlier
+overlap at once (the first old secret stops signing) and starts a new 24 hours for
+the secret you just replaced. That is on purpose: if a secret leaks, rotate twice
+and the leaked one is gone immediately; refusing the second rotation would leave
+it valid for a day. Receivers still on the oldest secret after a second rotation
+will answer 401, so wait for the first overlap to end unless you need it gone. Two
+rotations at the same moment are safe: they run one after the other, and every
+secret returned is stored.
+
+## Limits
+
+**Endpoint limit.** An application may have `MAX_ENDPOINTS_PER_APPLICATION`
+endpoints (default 1,000), because every event is fanned out to all of them in one
+transaction: at 1,000 an event takes about 0.4 s, and at 25,000 it fails.
+Creating one more answers `409` ("An application can have at most N endpoints;
+delete one first"). It is a conflict with the application's current state, not a
+bad request, and deleting an endpoint makes room. Only creating is refused: an
+application already over the limit (say, after the limit was lowered) keeps its
+endpoints and keeps receiving events.
+
+**Ingestion rate limit.** An application may send `INGEST_RATE_LIMIT_PER_SECOND`
+events a second (default 100, also the burst size; `0` turns the limit off). Over
+it, `POST /v1/events` answers `429` with a `Retry-After` header, in whole seconds.
+Every request counts, an `Idempotency-Key` repeat included, and so does a test
+event (`POST /v1/endpoints/:id/test`). Reading and replaying are not limited. If
+Redis is down or slow, events are let through instead of refused
+([ADR 0010](adr/0010-ingest-rate-limit-fail-open.md)).
+
+How fast deliveries go out to one endpoint is a different limit: see
+[How delivery works](delivery.md#one-slow-receiver-cant-hold-up-the-others).
+
+## Telegram destination
+
+Create a bot with [@BotFather](https://t.me/BotFather), add it to the chat, and
+find the chat ID (e.g. via `https://api.telegram.org/bot<token>/getUpdates`):
+
+```bash
+curl -s -X POST localhost:3000/v1/endpoints \
+  -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
+  -d '{"type":"TELEGRAM","telegram":{"botToken":"123456789:AAH...","chatId":"-1001234567890"},"eventTypes":["order.refunded"]}'
+```
+
+Each event arrives as a readable message. Retries, dead-letter and replay work as
+for HTTP. Telegram endpoints default to 1 message/s (Telegram's per-chat limit),
+and the bot token is stored encrypted and never returned by the API.
