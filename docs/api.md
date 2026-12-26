@@ -12,11 +12,11 @@ client from.
 ## A first event
 
 This needs a running API and worker
-([Run it yourself](../README.md#run-it-yourself)). To see a delivery succeed,
-register your own receiver in step 2: the
-[demo receiver](receiving-webhooks.md#a-demo-receiver) listens on
-`http://localhost:4000` (a local address is allowed while
-`ALLOW_PRIVATE_URLS=true`, as in `.env.example`).
+([Run it yourself](../README.md#run-it-yourself)). To see a delivery succeed, use
+`http://localhost:4000` as the URL in step 2 and start the
+[demo receiver](receiving-webhooks.md#a-demo-receiver) with the `secret` that
+step answers with (a local address is allowed while `ALLOW_PRIVATE_URLS=true`,
+as in `.env.example`).
 
 ```bash
 export ADMIN_API_KEY=...   # the ADMIN_API_KEY you put in .env

@@ -59,7 +59,7 @@ triggers.
 | Your server answers | Hookrelay |
 |---|---|
 | 2xx | marks the delivery as succeeded |
-| 408, 429 or 5xx, or not at all (a timeout of 10 s by default, a connection or DNS error) | tries again later, and waits longer if you send `Retry-After` |
+| 408, 429 or 5xx, or not at all (a timeout of 10 s by default, a connection or DNS error) | tries again later, up to 7 attempts by default, and waits longer if you send `Retry-After` |
 | 410 Gone | stops: it disables the endpoint at once |
 | any other 4xx, or a redirect (3xx) | does not try again: the delivery fails (dead letter) |
 
