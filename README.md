@@ -8,6 +8,11 @@ send Hookrelay each event once: it stores it, answers right away, sends it,
 signed, to every subscribed endpoint (an HTTP URL or a Telegram chat), retries
 what fails, and keeps what didn't get through, so you can send it again.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
+  <img src="docs/images/overview-light.png" alt="The dashboard's overview: 1 endpoint needs your attention. It was disabled after 5 failed deliveries in a row and has 6 dead letters. In the last 24 hours: 144 deliveries made, 6 failed, none waiting.">
+</picture>
+
 **Stack:** Node.js 22.19+ · TypeScript (strict) · NestJS 12 · PostgreSQL 17 +
 Prisma 7 · Redis 7 + BullMQ · Jest + Supertest · Docker · GitHub Actions ·
 Next.js 16
@@ -22,16 +27,23 @@ docker compose -f docker-compose.demo.yml up --build     # or: podman compose ..
 ```
 
 Then open <http://localhost:3001>. A `demo` service plays your app and three
-receivers, and sends an event every few seconds. In the first two minutes:
+receivers: one healthy, one flaky, and one that is down for the first two
+minutes. It sends an event every few seconds. About three minutes after it has
+started:
 
-1. **The overview**, the first page, says whether everything is being delivered
-   and what needs you. A receiver that is down soon shows up there: its
-   deliveries fail for good (dead letters), and its endpoint is disabled.
-2. **Events:** open an `order.shipped` event. Its attempt history shows a flaky
-   receiver answering 503 twice, then 200.
-3. After two minutes the receiver that was down works again. Follow it from the
-   overview to its page, press **Enable**, then **Replay missed events**: it gets
-   what it missed.
+1. The first page, the **overview**, says *1 endpoint needs your attention* (the
+   picture at the top). Hookrelay has disabled the endpoint that was down, and
+   keeps its failed deliveries as dead letters.
+2. Under **Events**, open an `order.shipped` event or two. The flaky receiver
+   refuses every second event twice: such an event shows 503, 503, then 200.
+
+   <img src="docs/images/event-retries.png" alt="An event's two deliveries and their attempt history: the healthy receiver answered 200 at once; the flaky one answered 503, 503, then 200.">
+
+3. Click the disabled endpoint on the overview. Press **Enable**, then open
+   **Replay missed events** and press the button. The receiver gets what it
+   missed, and the overview now says *Everything from the last 24 hours was
+   delivered*. (For a few seconds at a time it can say instead that a delivery
+   to the flaky receiver will be tried again.)
 
 The API is on <http://localhost:3000>, with its docs at `/docs`. The demo has
 data and demo-only keys of its own, apart from your development setup, and only

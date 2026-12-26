@@ -134,3 +134,5 @@ skipped. The [dashboard](../dashboard/README.md) does the same from an endpoint'
 page ("Replay missed events"). `POST /v1/events/:id/replay` does less: it replays
 the `FAILED` deliveries of one event, so it sends nothing for an event that
 arrived while the endpoint was disabled, which has no delivery at all.
+
+<img src="images/endpoint-disabled.png" alt="A disabled endpoint's page in the dashboard: disabled after 5 failed deliveries in a row, with an Enable button, the Replay missed events panel and the list of dead letters.">

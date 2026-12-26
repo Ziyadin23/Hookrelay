@@ -136,6 +136,11 @@ can reach it (or keep it to this machine: `npm start -- -H 127.0.0.1`). What the
 login protects against, and what a proxy has to pass on:
 [`dashboard/README.md`](../dashboard/README.md).
 
+To redo the pictures in `docs/images/`: take them from the
+[demo](../README.md#try-it) about five minutes after it starts, in a browser
+1100 px wide at 2× scale (the overview in light and in dark), then shrink each
+with `magick in.png -strip -dither None -colors 256 PNG8:out.png`.
+
 ## Encryption at rest
 
 Endpoint signing secrets and Telegram bot tokens are encrypted (AES-256-GCM) with
