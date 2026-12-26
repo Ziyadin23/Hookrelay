@@ -419,6 +419,12 @@ Delivered and pending ones are left alone, and test events are never replayed.
 answers 409, so enable it first. The deliveries go out at the pace the
 endpoint's rate and concurrency limits allow.
 
+A script that enables an endpoint and replays at once should wait a few seconds
+in between, or run the replay a second time. An event that is being accepted in
+that very moment can be missed by both: ingestion still saw the endpoint
+disabled, and the replay can't see the event yet, so it says it has finished. A
+second run sends only what is still missing.
+
 One call looks at 500 events at most, of any type, so `replayed` can be 0 with
 more still to come. While `nextCursor` isn't null, call again with it as
 `cursor` and the same `since`:
