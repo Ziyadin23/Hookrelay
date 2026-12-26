@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import { PageLink } from '@/components/PageLink';
 import { RelativeTime } from '@/components/Time';
 import { count, destination } from '@/lib/format';
 import { placeToAct, whyFailing } from '@/lib/overview';
@@ -21,9 +21,9 @@ export function FailingEndpoints({
       <ul className="failing">
         {endpoints.map((endpoint) => (
           <li key={endpoint.id}>
-            <Link href={placeToAct(endpoint)} className="strong">
+            <PageLink href={placeToAct(endpoint)} className="strong">
               {destination(endpoint)}
-            </Link>
+            </PageLink>
             {endpoint.description && (
               <span className="muted"> {endpoint.description}</span>
             )}
@@ -44,7 +44,7 @@ export function FailingEndpoints({
       {total > endpoints.length && (
         <p className="muted failing-more">
           {`And ${count(total - endpoints.length)} more. `}
-          <Link href="/endpoints">All endpoints</Link>
+          <PageLink href="/endpoints">All endpoints</PageLink>
         </p>
       )}
     </section>

@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { DeliveryChart } from '@/components/DeliveryChart';
 import { FailingEndpoints } from '@/components/FailingEndpoints';
+import { PageLink } from '@/components/PageLink';
 import { RefreshEveryMinute } from '@/components/RefreshEveryMinute';
 import { withApiProblem } from '@/components/withApiProblem';
 import { api } from '@/lib/api';
@@ -97,13 +97,13 @@ function RangeLinks({ current }: { current: Range }) {
   return (
     <nav className="tabs" aria-label="Time range">
       {RANGES.map((range) => (
-        <Link
+        <PageLink
           key={range.hours}
           aria-current={range === current ? 'page' : undefined}
           href={rangeHref(range)}
         >
           {range.label}
-        </Link>
+        </PageLink>
       ))}
     </nav>
   );
@@ -155,9 +155,9 @@ function FirstStep() {
         a Telegram chat.
       </p>
       <p>
-        <Link href="/endpoints/new" className="button button-primary">
+        <PageLink href="/endpoints/new" className="button button-primary">
           Create your first endpoint
-        </Link>
+        </PageLink>
       </p>
     </section>
   );
@@ -174,9 +174,9 @@ function CountingTooSlow({ range }: { range: Range }) {
       </p>
       {shorter && (
         <p>
-          <Link href={rangeHref(shorter)} className="button button-primary">
+          <PageLink href={rangeHref(shorter)} className="button button-primary">
             {`Show the ${shorter.span}`}
-          </Link>
+          </PageLink>
         </p>
       )}
       <RefreshEveryMinute>
