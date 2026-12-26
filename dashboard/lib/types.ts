@@ -72,3 +72,49 @@ export interface EndpointDelivery extends Omit<DeliverySummary, 'endpointId'> {
   /** This event was delivered to this endpoint again since (on any page). */
   hasNewerDelivery: boolean;
 }
+
+/** `GET /v1/stats`: deliveries created in the last `?hours=`, and what needs attention. */
+export interface StatsCounts {
+  succeeded: number;
+  failed: number;
+  /** Waiting for the first attempt or for a retry. */
+  pending: number;
+  /** The part of `pending` that has failed at least once. */
+  retrying: number;
+}
+
+export interface StatsBucket extends StatsCounts {
+  start: string;
+}
+
+export interface FailingEndpoint {
+  id: string;
+  type: Endpoint['type'];
+  url: string | null;
+  telegramChatId: string | null;
+  description: string | null;
+  enabled: boolean;
+  disabledReason: string | null;
+  disabledAt: string | null;
+  /** Failed deliveries that nothing delivered or retried since. */
+  deadLetters: number;
+  retrying: number;
+  lastError: string | null;
+  lastFailedAt: string | null;
+}
+
+export interface Stats {
+  from: string;
+  to: string;
+  totals: StatsCounts;
+  latencyMs: { p50: number; p95: number } | null;
+  /** The oldest delivery that was never tried, however old; null if none. */
+  waitingSince: string | null;
+  bucketMinutes: number;
+  /** Oldest first, the empty ones included. */
+  buckets: StatsBucket[];
+  /** At most 10, the ones that need a person first. */
+  failingEndpoints: FailingEndpoint[];
+  failingEndpointCount: number;
+  needsAttentionCount: number;
+}
