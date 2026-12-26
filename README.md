@@ -35,8 +35,9 @@ Then open <http://localhost:3001>. A `demo` service creates an application with
 three receivers and sends an event every few seconds, so within a couple of
 minutes you see deliveries succeed, a flaky receiver being retried, and a receiver
 that is down have its deliveries dead-lettered and its endpoint disabled. After
-two minutes it works again: enable it on the Endpoints page and replay one of its
-dead letters. The API is on <http://localhost:3000>, with its docs at `/docs`.
+two minutes it works again: follow it from the overview to its page, enable it
+there and replay one of its dead letters. The API is on
+<http://localhost:3000>, with its docs at `/docs`.
 
 The demo has data and demo-only keys of its own, apart from your development
 setup, and only your machine can reach it. `docker compose -f
