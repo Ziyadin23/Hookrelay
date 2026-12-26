@@ -9,18 +9,26 @@ import { SubmitButton } from './SubmitButton';
 /**
  * An HTTP endpoint's signing secret. It is not in the page until it is asked
  * for. Rotating takes two steps: open the box, then press the button.
+ *
+ * People come to this page to look at deliveries, so the whole thing is folded
+ * away once there are some. An answer (the secret, or why not) is never folded
+ * away, also without JavaScript, where it arrives with a whole new page.
  */
 export function SigningSecret({
   action,
+  nothingSentYet,
 }: {
   action: (previous: SecretState, form: FormData) => Promise<SecretState>;
+  nothingSentYet: boolean;
 }) {
   const [state, formAction] = useActionState(action, null);
   const rotatedUntil =
     state && 'secret' in state ? state.oldSecretValidUntil : undefined;
   return (
-    <section className="panel" aria-labelledby="signing-secret">
-      <h2 id="signing-secret">Signing secret</h2>
+    <details className="panel" open={nothingSentYet || state !== null}>
+      <summary>
+        <h2>Signing secret</h2>
+      </summary>
       <p className="muted">
         Every request is signed with it, so that your receiver can tell that it
         is from Hookrelay.
@@ -78,7 +86,7 @@ export function SigningSecret({
           <a href={VERIFY_DOCS_URL}>More about verifying webhooks</a>
         </p>
       </details>
-    </section>
+    </details>
   );
 }
 

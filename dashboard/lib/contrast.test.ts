@@ -194,11 +194,11 @@ describe('every colour in use has a checked pair', () => {
     }
   });
 
-  // --border is decoration: it must not be what shows where to type.
-  it('as the outline of a text box, never a decorative one', () => {
+  // --border is decoration: it must not be what shows where to type or choose.
+  it('as the outline of a text box or a select, never a decorative one', () => {
     const outlines = declarations.filter(
       ({ selector, property }) =>
-        /\b(input|textarea)\b/.test(selector) && isLine(property),
+        /\b(input|textarea|select)\b/.test(selector) && isLine(property),
     );
     assert.ok(outlines.length > 0);
     for (const { selector, value } of outlines) {

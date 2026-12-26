@@ -1,6 +1,10 @@
 import { IsObject, IsOptional, Matches } from 'class-validator';
 import { PaginationQueryDto } from '../../common/pagination.js';
-import { EVENT_TYPE_PATTERN, IsStorableJson } from '../../common/validation.js';
+import {
+  EVENT_TYPE_PATTERN,
+  EVENT_TYPE_RULE,
+  IsStorableJson,
+} from '../../common/validation.js';
 
 export class CreateEventDto {
   /**
@@ -8,9 +12,7 @@ export class CreateEventDto {
    *
    * @example order.paid
    */
-  @Matches(EVENT_TYPE_PATTERN, {
-    message: 'eventType must match ^[a-zA-Z0-9_.-]{1,100}$',
-  })
+  @Matches(EVENT_TYPE_PATTERN, { message: `eventType ${EVENT_TYPE_RULE}` })
   eventType: string;
 
   /**
@@ -27,6 +29,6 @@ export class CreateEventDto {
 
 export class ListEventsQueryDto extends PaginationQueryDto {
   @IsOptional()
-  @Matches(EVENT_TYPE_PATTERN)
+  @Matches(EVENT_TYPE_PATTERN, { message: `eventType ${EVENT_TYPE_RULE}` })
   eventType?: string;
 }

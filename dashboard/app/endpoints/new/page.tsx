@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import { PageLink } from '@/components/PageLink';
 import { createEndpoint } from '@/app/actions';
 import { EndpointForm } from '@/components/EndpointForm';
 import { EMPTY_FIELDS } from '@/lib/endpoint-form';
@@ -16,7 +16,7 @@ export default async function NewEndpointPage() {
   return (
     <>
       <p className="crumbs">
-        <Link href="/endpoints">Endpoints</Link> / New
+        <PageLink href="/endpoints">Endpoints</PageLink> / New
       </p>
       <div className="page-header">
         <h1>New endpoint</h1>

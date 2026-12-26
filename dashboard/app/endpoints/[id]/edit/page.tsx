@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import { PageLink } from '@/components/PageLink';
 import { deleteEndpoint, updateEndpoint } from '@/app/actions';
 import { DeleteEndpoint } from '@/components/DeleteEndpoint';
 import { EndpointForm } from '@/components/EndpointForm';
@@ -24,10 +24,10 @@ export default withApiProblem(async function EditEndpointPage({
   return (
     <>
       <p className="crumbs">
-        <Link href="/endpoints">Endpoints</Link> /{' '}
-        <Link href={`/endpoints/${id}`} className="mono">
+        <PageLink href="/endpoints">Endpoints</PageLink> /{' '}
+        <PageLink href={`/endpoints/${id}`} className="mono">
           {endpoint.id}
-        </Link>{' '}
+        </PageLink>{' '}
         / Edit
       </p>
       <div className="page-header">

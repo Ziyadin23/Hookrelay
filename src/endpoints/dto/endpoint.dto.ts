@@ -19,6 +19,7 @@ import {
 import { PaginationQueryDto } from '../../common/pagination.js';
 import {
   EVENT_TYPE_PATTERN,
+  EVENT_TYPE_RULE,
   IsStorableText,
   OptionalNotNull,
 } from '../../common/validation.js';
@@ -89,7 +90,7 @@ export class CreateEndpointDto {
   @ArrayMaxSize(100)
   @Matches(EVENT_TYPE_PATTERN, {
     each: true,
-    message: 'each event type must match ^[a-zA-Z0-9_.-]{1,100}$',
+    message: `each event type ${EVENT_TYPE_RULE}`,
   })
   eventTypes?: string[];
 
@@ -128,7 +129,7 @@ export class UpdateEndpointDto {
   @ArrayMaxSize(100)
   @Matches(EVENT_TYPE_PATTERN, {
     each: true,
-    message: 'each event type must match ^[a-zA-Z0-9_.-]{1,100}$',
+    message: `each event type ${EVENT_TYPE_RULE}`,
   })
   eventTypes?: string[];
 

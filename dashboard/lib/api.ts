@@ -5,6 +5,7 @@ import { requireSession } from './session.ts';
 import type {
   Attempt,
   DeliveryStatus,
+  DeliverySummary,
   Endpoint,
   EndpointDelivery,
   EventDetail,
@@ -192,6 +193,16 @@ export const api = {
     }),
   deleteEndpoint: async (id: string) =>
     request<void>(`/v1/endpoints/${segment(id)}`, { method: 'DELETE' }),
+  // One batch of 500 events; go on with `nextCursor` (lib/replay-missed.ts).
+  replayMissed: async (id: string, body: { since: string; cursor?: string }) =>
+    request<{ replayed: number; nextCursor: string | null }>(
+      `/v1/endpoints/${segment(id)}/replay`,
+      { method: 'POST', body },
+    ),
+  sendTestEvent: async (id: string) =>
+    request<EventDetail>(`/v1/endpoints/${segment(id)}/test`, {
+      method: 'POST',
+    }),
   getEndpointSecret: async (id: string) =>
     request<{ secret: string }>(`/v1/endpoints/${segment(id)}/secret`),
   rotateEndpointSecret: async (id: string) =>
@@ -216,6 +227,11 @@ export const api = {
   replayToEndpoint: async (id: string, endpointId: string) =>
     request<unknown>(
       `/v1/events/${segment(id)}/endpoints/${segment(endpointId)}/replay`,
+      { method: 'POST' },
+    ),
+  retryNow: async (id: string, endpointId: string) =>
+    request<DeliverySummary>(
+      `/v1/events/${segment(id)}/endpoints/${segment(endpointId)}/retry`,
       { method: 'POST' },
     ),
 };

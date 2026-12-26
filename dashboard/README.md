@@ -1,8 +1,8 @@
 # Hookrelay dashboard
 
 A small Next.js app for one Hookrelay application: endpoints (create, edit,
-delete, signing secret, enable/disable, dead-letter view), recent events, attempt
-history per event, and replay.
+delete, signing secret, enable/disable, test event, dead-letter view), recent
+events, attempt history per event, retry and replay.
 
 ```bash
 cp .env.example .env.local   # API URL, an application's API key, a password
@@ -105,7 +105,9 @@ lists.
   cursor" with a link back to the first page. The event filter is an exact match
   on the event type, not a search.
 - **An event page refreshes by itself** every few seconds while a delivery is due
-  within a minute, and never in a hidden tab.
+  within a minute, and never in a hidden tab. Without JavaScript it asks you to
+  reload it.
+- **A page that is slow to come** dims the link you clicked, after 0.2 s.
 - **Times** are shown relative ("5m ago") and, where exact, in UTC, because the
   pages are rendered on the server and its time zone is not yours.
 
@@ -126,11 +128,18 @@ deliveries, disable the endpoint.
 - **The signing secret** (HTTP endpoints) is not in the page until you press
   "Show secret". "Rotate secret…" makes a new one, and for 24 hours every request
   is signed with both. "Copy" is there over HTTPS or on `localhost`; elsewhere,
-  select the secret and copy it.
-- **Without JavaScript** the forms and buttons still work. Only "Copy" and the
-  event page's refresh need it.
+  select the secret and copy it. The box is folded away once the endpoint has
+  deliveries.
+- **Send test event** sends the endpoint a `hookrelay.test` event and opens that
+  event's page, where the delivery can be watched. Test events are tagged "test".
+- **Without JavaScript** the forms and buttons still work. Only "Copy", the
+  refresh of the event page and the dimmed link need it.
 
-## Replay
+## Retry and replay
+
+**Retry now** takes the place of "Replay" while the latest delivery to an
+endpoint is waiting for its next attempt. It brings that attempt forward and
+adds none.
 
 A replay creates a new delivery, so the dashboard offers it only where the API
 will accept it (`lib/replay.ts`, from the latest delivery of each endpoint):
@@ -143,11 +152,18 @@ will accept it (`lib/replay.ts`, from the latest delivery of each endpoint):
 - **Replay failed deliveries** replays the endpoints whose latest delivery
   failed and are enabled; it is disabled when there are none, and says why. The
   API skips disabled endpoints, and the result says how many.
+- **Replay missed events** (on an endpoint's page) sends it what it never got
+  since an hour, a day, a week or 30 days ago: events with no delivery to it,
+  or whose last one failed. Test events are left out. The API looks at 500 events
+  per call, so the dashboard calls it again for about 15 seconds, then says how
+  many it has queued and offers "Continue" (`lib/replay-missed.ts`). Pressing it
+  again later is safe: what was delivered or is still on its way is skipped.
 
 A disabled button shows its reason as text next to it. The buttons that call the
-API (replay, enable and disable) show the result in the same place ("Replay
-queued", "2 endpoints skipped: disabled", or why the API refused) instead of
-opening the error page.
+API (test event, retry, replay, enable and disable) show the result in the same
+place ("Replay queued", "2 endpoints skipped: disabled", or why the API refused)
+instead of opening the error page. When the API refuses, the page is also drawn
+again: it may have been out of date.
 
 A replay adds a delivery and keeps the old one, so the history stays visible:
 

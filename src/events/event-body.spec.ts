@@ -19,7 +19,8 @@ describe('EventBodyPipe', () => {
     return message;
   }
 
-  const EVENT_TYPE_MESSAGE = 'eventType must match ^[a-zA-Z0-9_.-]{1,100}$';
+  const EVENT_TYPE_MESSAGE =
+    'eventType must be 1 to 100 letters (a-z, A-Z), digits, dots, underscores or hyphens';
   const PAYLOAD_MESSAGE = 'payload must be an object';
 
   describe('a valid body', () => {

@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import { PageLink } from '@/components/PageLink';
 import { useActionState, useEffect, useRef } from 'react';
 import {
   FIELD_NAMES,
@@ -226,7 +226,7 @@ export function EndpointForm({
         <SubmitButton variant="primary">
           {type ? 'Save changes' : 'Create endpoint'}
         </SubmitButton>
-        <Link href={cancelHref}>Cancel</Link>
+        <PageLink href={cancelHref}>Cancel</PageLink>
       </div>
     </form>
   );

@@ -1,8 +1,9 @@
 'use client';
 
 import { useFormStatus } from 'react-dom';
+import { pendingButton } from '@/lib/pending-button';
 
-/** A form button that disables itself while its server action runs. */
+/** A form button that can’t be pressed again while its server action runs. */
 export function SubmitButton({
   children,
   variant = 'secondary',
@@ -19,8 +20,8 @@ export function SubmitButton({
     <button
       type="submit"
       className={`button button-${variant}`}
-      disabled={disabled || pending}
       title={title}
+      {...pendingButton({ pending, disabled })}
     >
       {pending ? 'Working…' : children}
     </button>

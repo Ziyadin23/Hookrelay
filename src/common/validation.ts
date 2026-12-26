@@ -96,3 +96,6 @@ export function IsZonedDateTime(
 
 /** Event types like `order.paid`, `user.created`, `invoice_v2.failed`. */
 export const EVENT_TYPE_PATTERN = /^[a-zA-Z0-9_.-]{1,100}$/;
+/** The same rule in words, for the message: people read it, not the pattern. */
+export const EVENT_TYPE_RULE =
+  'must be 1 to 100 letters (a-z, A-Z), digits, dots, underscores or hyphens';

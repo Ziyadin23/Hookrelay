@@ -146,6 +146,7 @@ tbody tr + tr td { border-top: 1px solid var(--border); }
   border: 1px solid var(--border);
   border-radius: 4px;
   font-size: 11px;
+  font-weight: 400; /* in a heading too */
   color: var(--muted);
 }
 
@@ -160,11 +161,13 @@ tbody tr + tr td { border-top: 1px solid var(--border); }
   white-space: nowrap;
 }
 .button:disabled { opacity: 0.45; cursor: not-allowed; }
+/* Its action is running: looks the same, and keeps the focus. */
+.button[aria-disabled='true'] { opacity: 0.45; cursor: progress; }
 .button-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .button-danger { color: var(--bad); }
 
-/* Every text box looks the same, in both themes. */
-input:not([type='radio']), textarea {
+/* Every text box and select looks the same, in both themes. */
+input:not([type='radio']), textarea, select {
   font: inherit;
   border: 1px solid var(--border-input);
   border-radius: 6px;
@@ -193,6 +196,8 @@ pre { margin: 0; padding: 12px; background: var(--bg); border-radius: 6px; overf
 .error-text { color: var(--bad); }
 .truncate { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .break { word-break: break-all; }
+/* Breaks only a word too long for its column; a table still shrinks to fit. */
+.description { overflow-wrap: anywhere; }
 .empty { color: var(--muted); padding: 24px 0; }
 .hint { color: var(--warn); font-size: 13px; margin: 0 0 12px; }
 .pager { margin-top: 12px; }
@@ -273,4 +278,12 @@ a.button, a.button:hover { display: inline-block; text-decoration: none; }
 /* The whole secret (38 characters) shows on a 375px screen. */
 .secret input { flex: 1 1 22rem; width: auto; min-width: 0; padding-inline: 6px; font: 12px var(--mono); }
 .panel summary { cursor: pointer; }
+.panel summary h2 { display: inline; margin: 0; } /* on the marker's line */
+.panel[open] > summary { margin-bottom: 12px; }
 .panel details { margin-top: 12px; }
+.action-form select { padding: 5px 8px; }
+
+/* A link whose page is still not here after a moment (PageLink): dimmed, with
+   the progress cursor. Nothing moves or changes size. */
+a:has(> .link-waiting) { animation: link-waiting 0s 0.2s forwards; }
+@keyframes link-waiting { to { cursor: progress; opacity: 0.5; } }

@@ -12,6 +12,11 @@ import {
   type Fields,
 } from '@/lib/endpoint-form';
 import { readLoginConfig } from '@/lib/login-config';
+import {
+  replayInBatches,
+  replayMissedMessage,
+  sinceFor,
+} from '@/lib/replay-missed';
 import { createLoginThrottle } from '@/lib/login-throttle';
 import {
   replayErrorMessage,
@@ -42,12 +47,21 @@ function requireIds(...ids: string[]): void {
   if (!ids.every(isResourceId)) notFound();
 }
 
-/** Runs `work`; an answer of the API that says no becomes a message to show. */
-async function report(work: () => Promise<string>): Promise<ActionState> {
+/**
+ * Runs `work`; an answer of the API that says no becomes a message to show.
+ * Such an answer often means that the page is out of date (the endpoint was
+ * disabled, or the delivery finished, since it was loaded), so a page named in
+ * `stale` is drawn again, with the buttons that fit what is true now.
+ */
+async function report(
+  work: () => Promise<string>,
+  stale?: string,
+): Promise<ActionState> {
   try {
     return { ok: true, message: await work() };
   } catch (error) {
     if (error instanceof ApiError) {
+      if (stale) revalidatePath(stale);
       return {
         ok: false,
         message: replayErrorMessage(error.status, error.message),
@@ -73,19 +87,28 @@ export async function replayFailed(
   });
 }
 
-export async function replayToEndpoint(
+/**
+ * The button on a delivery's row: "Retry now" (brings the waiting attempt
+ * forward) or "Replay" (a new delivery). One action for both, because a row
+ * changes from one to the other, and without JavaScript React hands an answer
+ * back only to the action that was asked.
+ */
+export async function redeliver(
   eventId: string,
   endpointId: string,
+  how: 'retry' | 'replay',
   _previous: ActionState,
   _form: FormData,
 ): Promise<ActionState> {
   requireIds(eventId, endpointId);
   return report(async () => {
-    await api.replayToEndpoint(eventId, endpointId);
+    if (how === 'retry') await api.retryNow(eventId, endpointId);
+    else await api.replayToEndpoint(eventId, endpointId);
     revalidatePath(`/events/${eventId}`);
     revalidatePath(`/endpoints/${endpointId}`);
-    return 'Replay queued';
-  });
+    // In the past tense: the attempt may have been made by now.
+    return how === 'retry' ? 'Next attempt brought forward' : 'Replay queued';
+  }, `/events/${eventId}`);
 }
 
 export async function setEndpointEnabled(
@@ -205,6 +228,62 @@ export async function signingSecret(
     }
     throw error;
   }
+}
+
+/** The "Replay missed events" form after a press. */
+export type ReplayMissedState = {
+  ok: boolean;
+  message: string;
+  /** What was chosen, so that it stays chosen. */
+  range?: string;
+  /** Set while events are left to look at: what "Continue" sends back. */
+  more?: { since: string; cursor: string; replayed: number };
+} | null;
+
+export async function replayMissed(
+  endpointId: string,
+  previous: ReplayMissedState,
+  form: FormData,
+): Promise<ReplayMissedState> {
+  requireIds(endpointId);
+  const field = (name: string) => {
+    const value = form.get(name);
+    return typeof value === 'string' && value ? value : undefined;
+  };
+  const range = field('range') ?? previous?.range;
+  // Worked out once, when a pass starts: "Continue" sends the same one back.
+  const since = field('since') ?? sinceFor(range, Date.now()) ?? '';
+  const pass = await replayInBatches(
+    (cursor) => api.replayMissed(endpointId, { since, cursor }),
+    field('cursor'),
+  );
+  const { error, cursor } = pass;
+  if (error !== undefined && !(error instanceof ApiError)) throw error;
+  // Also after a refusal: see report().
+  if (pass.replayed > 0 || error) revalidatePath(`/endpoints/${endpointId}`);
+  // The count of the whole pass, not only of this press.
+  const replayed = Number(field('replayed') ?? 0) + pass.replayed;
+  const problem = error && replayErrorMessage(error.status, error.message);
+  return {
+    ok: !problem,
+    message: replayMissedMessage(replayed, cursor !== null, problem),
+    range,
+    more: cursor === null ? undefined : { since, cursor, replayed },
+  };
+}
+
+/** Sends a test event and goes to its page, where the delivery can be watched. */
+export async function sendTestEvent(
+  endpointId: string,
+  _previous: ActionState,
+  _form: FormData,
+): Promise<ActionState> {
+  requireIds(endpointId);
+  return report(async () => {
+    const event = await api.sendTestEvent(endpointId);
+    revalidatePath(`/endpoints/${endpointId}`);
+    redirect(`/events/${event.id}`);
+  }, `/endpoints/${endpointId}`);
 }
 
 // ---- the login (no API call, so no session is needed) ------------------------

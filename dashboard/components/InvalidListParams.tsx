@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import { PageLink } from '@/components/PageLink';
 
 /**
  * Shown in place of a list when the API refused its filter or cursor (a
@@ -8,7 +8,7 @@ export function InvalidListParams({ firstPage }: { firstPage: string }) {
   return (
     <p className="empty">
       <span className="error-text">Invalid filter or cursor.</span>{' '}
-      <Link href={firstPage}>Back to the first page</Link>
+      <PageLink href={firstPage}>Back to the first page</PageLink>
     </p>
   );
 }

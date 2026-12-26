@@ -56,6 +56,27 @@ export function replayEligibility(row: {
 }
 
 /**
+ * Is a retry of this delivery waiting, so that "Retry now" has something to
+ * bring forward? The API's rule for POST …/retry: the latest delivery of the
+ * endpoint, PENDING, with its next attempt still ahead.
+ */
+export function isWaitingForRetry(
+  row: {
+    status: DeliveryStatus;
+    isLatest: boolean;
+    nextAttemptAt: string | null;
+  },
+  now: number,
+): boolean {
+  return (
+    row.isLatest &&
+    row.status === 'PENDING' &&
+    row.nextAttemptAt !== null &&
+    Date.parse(row.nextAttemptAt) > now
+  );
+}
+
+/**
  * Should this row be tagged "replayed"? A failed delivery with a newer one to
  * the same endpoint is history: the event has been sent there again.
  */
@@ -85,15 +106,17 @@ export function failedReplaySummary(
   return { replayable, skipped };
 }
 
-/** The message for a failed replay or enable/disable, from the API's answer. */
+/** The message for an action the API said no to, from its answer. */
 export function replayErrorMessage(status: number, message: string): string {
   if (status === 0) return message; // no answer: the client's own wording says why
   if (status === 404) return 'Not found: it was deleted in the meantime.';
-  if (status === 409) return message; // the API says what is in the way
+  // The API says what is in the way (409), or to try again (429, 503).
+  if (status === 409 || status === 429 || status === 503) return message;
   return `The API answered ${status}: ${message}`;
 }
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+export const plural = (n: number, word: string) =>
+  `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** The message for "Replay failed deliveries": what was queued, what was skipped. */
 export function replayFailedMessage(queued: number, skipped: number): string {

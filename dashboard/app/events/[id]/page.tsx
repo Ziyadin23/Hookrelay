@@ -1,5 +1,5 @@
-import Link from 'next/link';
-import { replayFailed, replayToEndpoint } from '@/app/actions';
+import { PageLink } from '@/components/PageLink';
+import { redeliver, replayFailed } from '@/app/actions';
 import { ActionForm } from '@/components/ActionForm';
 import { AutoRefresh } from '@/components/AutoRefresh';
 import { Badge } from '@/components/Badge';
@@ -13,6 +13,7 @@ import { orNotFound, orNull } from '@/lib/load';
 import {
   failedReplaySummary,
   isReplayedFailure,
+  isWaitingForRetry,
   latestByEndpoint,
   replayEligibility,
 } from '@/lib/replay';
@@ -40,16 +41,28 @@ export default withApiProblem(async function EventPage({
   const latest = latestByEndpoint(event.deliveries);
   const failed = failedReplaySummary(latest, endpointsById);
   const anyPending = event.deliveries.some((d) => d.status === 'PENDING');
+  const isLatestDelivery = (d: { id: string; endpointId: string }) =>
+    latest.get(d.endpointId)?.id === d.id;
+  // Deliveries waiting for their next attempt: "Retry now" brings it forward.
+  const now = Date.now();
+  const waiting = new Set(
+    event.deliveries.filter((d) =>
+      isWaitingForRetry({ ...d, isLatest: isLatestDelivery(d) }, now),
+    ),
+  );
 
   return (
     <>
       <p className="crumbs">
-        <Link href="/events">Events</Link> /{' '}
+        <PageLink href="/events">Events</PageLink> /{' '}
         <span className="mono">{event.id}</span>
       </p>
       <div className="page-header">
         <div>
-          <h1>{event.eventType}</h1>
+          <h1>
+            {event.eventType}
+            {event.isTest && <span className="tag">test</span>}
+          </h1>
           <p className="muted">
             Received <RelativeTime iso={event.createdAt} /> ·{' '}
             {utcTime(event.createdAt)}
@@ -77,9 +90,17 @@ export default withApiProblem(async function EventPage({
 
       <section className="panel">
         <h2>Deliveries</h2>
+        {waiting.size > 0 && (
+          <p className="muted small">
+            “Retry now” makes the waiting attempt happen now. It doesn’t add an
+            attempt.
+          </p>
+        )}
         {event.deliveries.length === 0 ? (
           <p className="empty">
-            No endpoint was subscribed to this event type.
+            {event.isTest
+              ? 'No deliveries: the endpoint this test was sent to has been deleted.'
+              : 'No deliveries: when this event arrived, no enabled endpoint was subscribed to its type, or the endpoints it went to have been deleted since. “Replay missed events” on a subscribed endpoint’s page sends it there.'}
           </p>
         ) : (
           <TableScroll label="Deliveries">
@@ -109,11 +130,11 @@ export default withApiProblem(async function EventPage({
                   return (
                     <tr key={delivery.id}>
                       <td>
-                        <Link href={`/endpoints/${delivery.endpointId}`}>
+                        <PageLink href={`/endpoints/${delivery.endpointId}`}>
                           {endpoint
                             ? destination(endpoint)
                             : delivery.endpointId}
-                        </Link>
+                        </PageLink>
                         {delivery.isReplay && (
                           <span className="tag">replay</span>
                         )}
@@ -135,17 +156,37 @@ export default withApiProblem(async function EventPage({
                       </td>
                       <td className="error-text">{delivery.lastError ?? ''}</td>
                       <td>
-                        <ActionForm
-                          action={replayToEndpoint.bind(
-                            null,
-                            event.id,
-                            delivery.endpointId,
-                          )}
-                          disabled={!replay.ok}
-                          reason={replay.ok ? undefined : replay.reason}
-                        >
-                          Replay
-                        </ActionForm>
+                        {waiting.has(delivery) ? (
+                          <ActionForm
+                            action={redeliver.bind(
+                              null,
+                              event.id,
+                              delivery.endpointId,
+                              'retry',
+                            )}
+                            disabled={!endpoint?.enabled}
+                            reason={
+                              endpoint
+                                ? 'Endpoint is disabled'
+                                : 'Endpoint was deleted'
+                            }
+                          >
+                            Retry now
+                          </ActionForm>
+                        ) : (
+                          <ActionForm
+                            action={redeliver.bind(
+                              null,
+                              event.id,
+                              delivery.endpointId,
+                              'replay',
+                            )}
+                            disabled={!replay.ok}
+                            reason={replay.ok ? undefined : replay.reason}
+                          >
+                            Replay
+                          </ActionForm>
+                        )}
                       </td>
                     </tr>
                   );

@@ -1,6 +1,8 @@
-import Link from 'next/link';
+import { PageLink } from '@/components/PageLink';
 import {
-  replayToEndpoint,
+  redeliver,
+  replayMissed,
+  sendTestEvent,
   setEndpointEnabled,
   signingSecret,
 } from '@/app/actions';
@@ -8,6 +10,7 @@ import { ActionForm } from '@/components/ActionForm';
 import { Badge } from '@/components/Badge';
 import { InvalidListParams } from '@/components/InvalidListParams';
 import { Notice } from '@/components/Notice';
+import { ReplayMissed } from '@/components/ReplayMissed';
 import { TableScroll } from '@/components/TableScroll';
 import { SigningSecret } from '@/components/SigningSecret';
 import { RelativeTime } from '@/components/Time';
@@ -46,11 +49,13 @@ export default withApiProblem(async function EndpointPage({
       orNotFound(api.listEndpointDeliveries(id, { status, cursor })),
     ),
   ]);
+  // The first page of the whole list is empty: nothing was sent here yet.
+  const nothingSentYet = !status && !cursor && deliveries?.data.length === 0;
 
   return (
     <>
       <p className="crumbs">
-        <Link href="/endpoints">Endpoints</Link> /{' '}
+        <PageLink href="/endpoints">Endpoints</PageLink> /{' '}
         <span className="mono">{endpoint.id}</span>
       </p>
       {query.created !== undefined && <Notice>Endpoint created.</Notice>}
@@ -75,12 +80,19 @@ export default withApiProblem(async function EndpointPage({
           </p>
         </div>
         <div className="header-actions">
-          <Link
+          <ActionForm
+            action={sendTestEvent.bind(null, endpoint.id)}
+            disabled={!endpoint.enabled}
+            reason="Endpoint is disabled"
+          >
+            Send test event
+          </ActionForm>
+          <PageLink
             href={`/endpoints/${endpoint.id}/edit`}
             className="button button-secondary"
           >
             Edit
-          </Link>
+          </PageLink>
           <ActionForm
             action={setEndpointEnabled.bind(
               null,
@@ -96,12 +108,19 @@ export default withApiProblem(async function EndpointPage({
 
       {/* Requests to Telegram aren't signed. */}
       {endpoint.type === 'HTTP' && (
-        <SigningSecret action={signingSecret.bind(null, endpoint.id)} />
+        <SigningSecret
+          action={signingSecret.bind(null, endpoint.id)}
+          nothingSentYet={nothingSentYet}
+        />
       )}
+      <ReplayMissed
+        action={replayMissed.bind(null, endpoint.id)}
+        enabled={endpoint.enabled}
+      />
 
       <nav className="tabs" aria-label="Filter deliveries by status">
         {FILTERS.map((filter) => (
-          <Link
+          <PageLink
             key={filter.label}
             href={
               filter.status
@@ -111,18 +130,16 @@ export default withApiProblem(async function EndpointPage({
             aria-current={filter.status === status ? 'page' : undefined}
           >
             {filter.label}
-          </Link>
+          </PageLink>
         ))}
       </nav>
 
       {deliveries === null ? (
         <InvalidListParams firstPage={`/endpoints/${id}`} />
+      ) : nothingSentYet ? (
+        <NextSteps endpoint={endpoint} />
       ) : deliveries.data.length === 0 ? (
-        status || cursor ? (
-          <p className="empty">Nothing here.</p>
-        ) : (
-          <NextSteps endpoint={endpoint} />
-        )
+        <p className="empty">Nothing here.</p>
       ) : (
         <TableScroll label="Deliveries">
           <table>
@@ -154,12 +171,12 @@ export default withApiProblem(async function EndpointPage({
                 return (
                   <tr key={delivery.id}>
                     <td>
-                      <Link
+                      <PageLink
                         href={`/events/${delivery.eventId}`}
                         className="strong"
                       >
                         {delivery.eventType}
-                      </Link>
+                      </PageLink>
                       {delivery.isReplay && <span className="tag">replay</span>}
                       <div className="mono muted small">{delivery.eventId}</div>
                     </td>
@@ -178,10 +195,11 @@ export default withApiProblem(async function EndpointPage({
                     <td>
                       {delivery.status === 'FAILED' && (
                         <ActionForm
-                          action={replayToEndpoint.bind(
+                          action={redeliver.bind(
                             null,
                             delivery.eventId,
                             endpoint.id,
+                            'replay',
                           )}
                           disabled={!replay.ok}
                           reason={replay.ok ? undefined : replay.reason}
@@ -200,7 +218,7 @@ export default withApiProblem(async function EndpointPage({
 
       {deliveries?.nextCursor && (
         <p className="pager">
-          <Link
+          <PageLink
             href={nextPageHref(
               `/endpoints/${id}`,
               { status },
@@ -208,7 +226,7 @@ export default withApiProblem(async function EndpointPage({
             )}
           >
             Older →
-          </Link>
+          </PageLink>
         </p>
       )}
     </>
@@ -221,7 +239,8 @@ function NextSteps({ endpoint }: { endpoint: Endpoint }) {
   const [type] = endpoint.eventTypes;
   const send = (
     <>
-      Send an event{type && ` it is subscribed to, such as ${type},`} with{' '}
+      Press “Send test event” above, or send an event
+      {type && ` it is subscribed to, such as ${type},`} with{' '}
       <code>POST /v1/events</code>.
     </>
   );

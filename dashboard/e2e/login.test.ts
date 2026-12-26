@@ -66,9 +66,20 @@ const event = {
   createdAt: now,
 };
 const counts = { PENDING: 0, SUCCEEDED: 0, FAILED: 1 };
+// Failed once, and waiting an hour for its next attempt.
+const waiting = {
+  ...delivery,
+  status: 'PENDING',
+  attemptCount: 1,
+  nextAttemptAt: new Date(Date.now() + 3_600_000).toISOString(),
+  completedAt: null,
+};
 const answers: [RegExp, unknown][] = [
   [/^\/v1\/events\/evt1\/attempts$/, { data: [] }],
   [/^\/v1\/events\/evt1$/, { ...event, deliveries: [delivery] }],
+  [/^\/v1\/events\/evt2\/attempts$/, { data: [] }],
+  [/^\/v1\/events\/evt2$/, { ...event, id: 'evt2', deliveries: [waiting] }],
+  [/^\/v1\/events\/evt2\/endpoints\/ep1\/retry$/, waiting],
   [
     /^\/v1\/events\?/,
     { data: [{ ...event, deliveryCounts: counts }], nextCursor: null },
@@ -88,6 +99,11 @@ const answers: [RegExp, unknown][] = [
     },
   ],
   [/^\/v1\/endpoints\/ep1$/, endpoint],
+  [/^\/v1\/endpoints\/ep1\/test$/, { ...event, deliveries: [] }],
+  [/^\/v1\/endpoints\/ep1\/replay$/, { replayed: 0, nextCursor: null }],
+  // An endpoint that nothing was sent to yet.
+  [/^\/v1\/endpoints\/ep2$/, { ...endpoint, id: 'ep2' }],
+  [/^\/v1\/endpoints\/ep2\/deliveries\?/, { data: [], nextCursor: null }],
   [/^\/v1\/endpoints\?/, { data: [endpoint], nextCursor: null }],
   [/^\/v1\/endpoints$/, { ...endpoint, secret: SIGNING_SECRET }],
   [/^\/v1\/endpoints\/ep1\/secret$/, { secret: SIGNING_SECRET }],
@@ -343,6 +359,28 @@ describe('the dashboard with a password', () => {
     }
   });
 
+  it('folds the signing secret away once there are deliveries, but never an answer', async () => {
+    const isOpen = (page: string) => {
+      const tag = page.match(
+        /<details class="panel"[^>]*>(?=<summary><h2>Signing secret)/,
+      );
+      assert.ok(tag, 'the box with the signing secret');
+      return tag[0].includes(' open');
+    };
+    const used = (await get(`${base}/endpoints/ep1`, { cookie })).body;
+    const unused = (await get(`${base}/endpoints/ep2`, { cookie })).body;
+    assert.equal(isOpen(used), false);
+    assert.equal(isOpen(unused), true);
+    // Without JavaScript the answer to "Show secret" is a whole new page.
+    const answer = await post(
+      `${base}/endpoints/ep1`,
+      formWith(used, 'Show secret'),
+      { cookie },
+    );
+    assert.match(answer.body, /SECRET-PAYLOAD-KEY/);
+    assert.equal(isOpen(answer.body), true);
+  });
+
   // The container's health check has no session.
   it('answers /health to anyone, without asking the API', async () => {
     const { response, body } = await get(`${base}/health`);
@@ -408,6 +446,10 @@ describe('the dashboard with a password', () => {
     const detail = await page('/endpoints/ep1');
     const edit = await page('/endpoints/ep1/edit');
     const create = await page(FORM_PAGE);
+    const later = await page('/events/evt2');
+    // Retry now is for a delivery that is waiting, Replay for the rest.
+    assert.ok(!event.includes('>Retry now</button>'));
+    assert.ok(!later.includes('>Replay</button>'));
     const forms: [string, [string, string][]][] = [
       ['/events/evt1', formWith(event, 'Replay failed deliveries')],
       ['/events/evt1', formWith(event, 'Replay')],
@@ -430,6 +472,12 @@ describe('the dashboard with a password', () => {
       ['/endpoints/ep1/edit', formWith(edit, 'Delete this endpoint')],
       ['/endpoints/ep1', formWith(detail, 'Show secret')],
       ['/endpoints/ep1', formWith(detail, 'Rotate secret')],
+      ['/endpoints/ep1', formWith(detail, 'Send test event')],
+      ['/events/evt2', formWith(later, 'Retry now')],
+      [
+        '/endpoints/ep1',
+        [...formWith(detail, 'Replay missed events'), ['range', 'hour']],
+      ],
     ];
     calls.length = 0;
 
@@ -460,6 +508,9 @@ describe('the dashboard with a password', () => {
       ...twice('DELETE /v1/endpoints/ep1'),
       ...twice('GET /v1/endpoints/ep1/secret'),
       ...twice('POST /v1/endpoints/ep1/secret/rotate'),
+      ...twice('POST /v1/endpoints/ep1/test'),
+      ...twice('POST /v1/events/evt2/endpoints/ep1/retry'),
+      ...twice('POST /v1/endpoints/ep1/replay'),
     ]);
   });
 

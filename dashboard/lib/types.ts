@@ -28,6 +28,8 @@ export interface EventSummary {
   id: string;
   eventType: string;
   payload: unknown;
+  /** Made by “Send test event”, for one endpoint. */
+  isTest: boolean;
   createdAt: string;
 }
 
