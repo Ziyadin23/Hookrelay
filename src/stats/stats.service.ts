@@ -23,6 +23,15 @@ import {
  */
 export const STATS_STATEMENT_TIMEOUT_MS = 'STATS_STATEMENT_TIMEOUT_MS';
 
+/**
+ * How many statistics one API process computes at the same time; one more is
+ * refused. A bulkhead (the walls that keep one flooded compartment from sinking
+ * a ship): each computation holds one of the process's 10 database connections
+ * for as long as it takes, so without a limit ten of them at once leave none
+ * for ingestion, which then answers 500.
+ */
+export const STATS_AT_ONCE = 3;
+
 /** How many failing endpoints are listed; the two counts cover all of them. */
 const LIST_LIMIT = 10;
 
@@ -44,6 +53,9 @@ interface FailingEndpoint {
 
 @Injectable()
 export class StatsService {
+  /** Computations running now, in this process. */
+  private running = 0;
+
   constructor(
     private readonly prisma: PrismaService,
     @Inject(STATS_STATEMENT_TIMEOUT_MS)
@@ -56,6 +68,13 @@ export class StatsService {
    */
   async overview(applicationId: string, hours: number, now = new Date()) {
     const window = statsWindow(now, hours);
+    // Refused at once, not queued: a queue would only grow under the same load.
+    if (this.running >= STATS_AT_ONCE) {
+      throw new ServiceUnavailableException(
+        'Too many statistics are being computed; try again in a moment',
+      );
+    }
+    this.running += 1;
     try {
       return await this.prisma.$transaction(
         async (tx) => {
@@ -113,6 +132,8 @@ export class StatsService {
         );
       }
       throw error;
+    } finally {
+      this.running -= 1;
     }
   }
 

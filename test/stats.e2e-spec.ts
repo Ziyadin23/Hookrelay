@@ -1,12 +1,13 @@
 import { ConfigService } from '@nestjs/config';
 import { TestingModule } from '@nestjs/testing';
 import {
+  STATS_AT_ONCE,
   STATS_STATEMENT_TIMEOUT_MS,
   StatsService,
 } from '../src/stats/stats.service.js';
 import { configWith } from './helpers/config-override.js';
 import { MockReceiver } from './helpers/mock-receiver.js';
-import { holdTransaction } from './helpers/pg-locks.js';
+import { holdTransaction, waitForBlockedQuery } from './helpers/pg-locks.js';
 import {
   appAuth,
   createApplication,
@@ -848,8 +849,15 @@ describe('Statistics: GET /v1/stats', () => {
         tx.$executeRawUnsafe('LOCK TABLE deliveries IN ACCESS EXCLUSIVE MODE'),
       );
       try {
-        const res = await limited.http().get('/v1/stats').set(auth).expect(503);
-        expect(res.body.message).toContain('ask for fewer hours');
+        // One more than may run at once: each of them gives its place back.
+        for (let i = 0; i <= STATS_AT_ONCE; i++) {
+          const res = await limited
+            .http()
+            .get('/v1/stats')
+            .set(auth)
+            .expect(503);
+          expect(res.body.message).toContain('ask for fewer hours');
+        }
 
         // Not just abandoned by the API: none of its statements is left waiting
         // in the database. (Prisma's own queries write "public"."deliveries".)
@@ -868,6 +876,57 @@ describe('Statistics: GET /v1/stats', () => {
         // `done` rejects, which would leave the second app open for ever.
         lock.commit();
         await limited.app.close();
+        await lock.done;
+      }
+    });
+  });
+
+  describe('how many run at once', () => {
+    it('refuses one more at once, while events are still accepted', async () => {
+      const other = await createApplication(ctx, 'Other');
+      // Long enough that the ones that run are still waiting at the end.
+      const patient = await createTestApp((builder) =>
+        builder.overrideProvider(STATS_STATEMENT_TIMEOUT_MS).useValue(10_000),
+      );
+      // Only the statistics read delivery_attempts here, so this makes them
+      // wait and does not stand in the way of events.
+      const lock = await holdTransaction(ctx.prisma, (tx) =>
+        tx.$executeRawUnsafe(
+          'LOCK TABLE delivery_attempts IN ACCESS EXCLUSIVE MODE',
+        ),
+      );
+      const get = () =>
+        patient
+          .http()
+          .get('/v1/stats')
+          .set(auth)
+          .then((res) => res);
+      try {
+        const running = Array.from({ length: STATS_AT_ONCE }, get);
+        await waitForBlockedQuery(ctx.prisma, STATS_AT_ONCE);
+
+        // Answered while the others still wait: it did not queue behind them.
+        const refused = await get();
+        expect(refused.status).toBe(503);
+        expect(refused.body.message).toBe(
+          'Too many statistics are being computed; try again in a moment',
+        );
+        await patient
+          .http()
+          .post('/v1/events')
+          .set(appAuth(other.apiKey))
+          .send({ eventType: 'order.paid', payload: {} })
+          .expect(202);
+
+        lock.commit();
+        const answers = await Promise.all(running);
+        expect(answers.map((res) => res.status)).toEqual(
+          running.map(() => 200),
+        );
+        expect((await get()).status).toBe(200);
+      } finally {
+        lock.commit();
+        await patient.app.close();
         await lock.done;
       }
     });
