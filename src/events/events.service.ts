@@ -36,8 +36,10 @@ const EVENT_APPLICATION_FKEY = 'events_application_id_fkey';
 /**
  * What `POST /v1/endpoints/:id/test` sends. The type name only describes it:
  * anyone may send an event of this type, so `isTest` is what marks a test.
+ * The statistics find test events by this type (an indexed column) before they
+ * check `isTest`, so after a rename the older test events would be counted.
  */
-const TEST_EVENT_TYPE = 'hookrelay.test';
+export const TEST_EVENT_TYPE = 'hookrelay.test';
 const TEST_EVENT_PAYLOAD = { message: 'This is a test event from Hookrelay.' };
 
 const eventSelect = {

@@ -209,6 +209,7 @@ curl -s -X POST localhost:3000/v1/events/<eventId>/endpoints/<endpointId>/replay
 | Applications (admin key) | `POST/GET /v1/applications`, `GET/PATCH/DELETE /v1/applications/:id`, `POST …/:id/rotate-key` |
 | Endpoints | `POST/GET /v1/endpoints`, `GET/PATCH/DELETE /v1/endpoints/:id`, `GET …/:id/secret`, `POST …/:id/secret/rotate`, `GET …/:id/deliveries`, `POST …/:id/test`, `POST …/:id/replay` |
 | Events | `POST/GET /v1/events`, `GET /v1/events/:id`, `GET …/:id/attempts`, `POST …/:id/replay`, `POST …/:id/endpoints/:endpointId/replay`, `POST …/:id/endpoints/:endpointId/retry` |
+| Statistics | `GET /v1/stats?hours=24` |
 | Health | `GET /health` (liveness), `GET /health/ready` (503 if Postgres is down; Redis down = 200 `degraded`) |
 
 **Lists** are cursor-paginated, newest first: `?limit=50&cursor=<nextCursor>`
@@ -227,6 +228,37 @@ counts towards it, and a successful one resets the count. Every event the API
 returns has `isTest`, which is `true` only for these: the type name alone says
 nothing, since you may send `hookrelay.test` events yourself. A disabled
 endpoint answers `409`.
+
+**Statistics.** `GET /v1/stats?hours=24` (1 to 168 hours, default 24) answers "is
+everything being delivered, and if not, what needs me?" about the deliveries
+**created** in that time:
+
+- `totals` of `succeeded`, `failed` and `pending`, and the same per time bucket in
+  `buckets` (5 minutes to 6 hours long, by the hours asked for), the empty ones
+  included. `retrying` is the part of `pending` that has failed at least once:
+  during an outage it grows hours before anything counts as `failed`.
+- `latencyMs`: the p50 and p95 of the time from creation to success, retries
+  included (`null` when nothing succeeded).
+- `waitingSince`: when the oldest delivery without any attempt was created,
+  however long ago. If that is long ago, the worker is probably not running, or a
+  rate limit is too low.
+- `failingEndpoints`: endpoints with dead letters that nobody has dealt with, with
+  deliveries being retried, or that Hookrelay disabled (one you switched off
+  yourself is not listed). Those that need a person come first: dead letters or
+  disabled. A replay replaces a dead letter, so it no longer counts against the
+  endpoint (unless the replay fails too), while `totals.failed` still counts what
+  happened.
+
+The list holds at most 10; `failingEndpointCount` says how many there are, and
+`needsAttentionCount` how many of those need a person. Test sends are not counted.
+It is all computed from the deliveries when you ask, which keeps a database
+connection busy for a moment. So the answer can be `503`, for two reasons:
+
+- Postgres cancels any query of it that runs longer than 2 s: ask for fewer
+  hours.
+- One API process computes at most 3 at the same time, so that statistics can't
+  use up its connections and stop events from being accepted: try again in a
+  moment.
 
 **404.** Another application's resources answer 404, and so does an ID in the
 path that can't be one of ours (anything but 1 to 64 letters, digits, `_` and
