@@ -395,6 +395,12 @@ receiver, an event for a healthy one took 3,955 ms before and about 40 ms after
 never answers can't either, with the SSRF guard on: looking a name up takes no
 thread ([ADR 0012](docs/adr/0012-resolve-host-names-with-c-ares.md)).
 
+Nor can a backlog. A job that finds its endpoint full goes one priority level
+down, and a bulk replay starts one down, so work that hasn't been turned away is
+taken first ([ADR 0015](docs/adr/0015-a-backlog-goes-last.md)). With 20,000
+replayed events waiting for one application's receiver, another application's
+event took about 10 s before and under 100 ms after.
+
 Events, with their deliveries and attempts, are deleted after
 `EVENT_RETENTION_DAYS` (default 30) by an hourly job; events with a delivery
 still in progress are kept.
@@ -679,7 +685,8 @@ Short ADRs in [`docs/adr/`](docs/adr/):
 [connecting to the checked address (DNS pinning)](docs/adr/0009-ssrf-dns-pinning.md) ·
 [the ingestion limit fails open](docs/adr/0010-ingest-rate-limit-fail-open.md) ·
 [resolving host names without threads](docs/adr/0012-resolve-host-names-with-c-ares.md) ·
-[one password and a stateless cookie for the dashboard](docs/adr/0014-dashboard-login.md).
+[one password and a stateless cookie for the dashboard](docs/adr/0014-dashboard-login.md) ·
+[a backlog goes last](docs/adr/0015-a-backlog-goes-last.md).
 The full plan and every deviation from it: [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Known limitations
@@ -698,7 +705,7 @@ The full plan and every deviation from it: [`docs/PLAN.md`](docs/PLAN.md).
   number divided by the receiver's response time: a receiver that takes 500 ms
   gets about 10 deliveries a second at the default of 5. The setting is global
   (there is no per-endpoint override), and jobs waiting for a free slot check
-  again by polling, in no particular order.
+  again by polling; those turned away most often are taken last.
 - **A rate limit that changes while deliveries wait.** A delivery that cannot go
   yet reserves a slot in the endpoint's limit and sleeps until it, so a backlog
   costs nothing while it waits. New deliveries use the new limit at once. A
