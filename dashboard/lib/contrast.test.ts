@@ -42,6 +42,14 @@ const NOT_TEXT: [colour: string, background: string][] = [
   ['accent', 'bg'], // the focus ring of a wide table
   ['accent', 'surface'],
   ['bad', 'surface'], // the outline of a refused field
+  ['good', 'bg'], // the dot beside the overview's answer
+  ['warn', 'bg'],
+  ['bad', 'bg'],
+  ['muted', 'bg'],
+  ['chart-delivered', 'surface'], // the parts of a bar, in a panel
+  ['chart-waiting', 'surface'],
+  ['chart-failed', 'surface'],
+  ['surface', 'chart-failed'], // the stripes across a failed part
 ];
 // Lines that nothing depends on seeing: the edges of cards, table rows, and
 // buttons (their words already say that they are buttons).

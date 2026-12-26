@@ -25,9 +25,56 @@ export function utcTime(iso: string): string {
   return `${new Date(iso).toISOString().slice(0, 19).replace('T', ' ')} UTC`;
 }
 
-/** 87 -> "87 ms", 1530 -> "1.5 s". */
+/** 87 -> "87 ms", 1530 -> "1.5 s", 252000 -> "4.2 min", 12.5 h of retries too. */
 export function duration(ms: number): string {
-  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+  if (ms < 1000) return `${ms} ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
+  if (ms < 3_600_000) return `${(ms / 60_000).toFixed(1)} min`;
+  return `${(ms / 3_600_000).toFixed(1)} h`;
+}
+
+/** "26 Dec", the day in UTC. */
+export function utcDay(at: Date): string {
+  const month = at.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' });
+  return `${at.getUTCDate()} ${month}`;
+}
+
+/**
+ * "14:02 UTC" for today, "25 Dec, 23:59 UTC" for another day. `now` says which
+ * day is today.
+ */
+export function utcClock(iso: string, now: Date): string {
+  const at = new Date(iso);
+  const time = `${at.toISOString().slice(11, 16)} UTC`;
+  return utcDay(at) === utcDay(now) ? time : `${utcDay(at)}, ${time}`;
+}
+
+/**
+ * 1234567 -> "1,234,567". In one fixed language: the server's own says nothing
+ * about the reader's.
+ */
+export function count(n: number): string {
+  return n.toLocaleString('en-US');
+}
+
+/** "1 endpoint", "12,000 endpoints"; give the plural where an "s" isn't it. */
+export function plural(n: number, word: string, many = `${word}s`): string {
+  return `${count(n)} ${n === 1 ? word : many}`;
+}
+
+/**
+ * How many of the finished deliveries succeeded, as "99.9%"; null while none has
+ * finished. Rounded down, so that one failure in a million is never "100%".
+ */
+export function shareDelivered(
+  succeeded: number,
+  failed: number,
+): string | null {
+  const finished = succeeded + failed;
+  if (finished === 0) return null;
+  const tenths = Math.floor((succeeded * 1000) / finished); // of a percent
+  if (tenths === 0 && succeeded > 0) return 'under 0.1%';
+  return `${tenths / 10}%`;
 }
 
 /** CSS modifier for a status or outcome badge. */

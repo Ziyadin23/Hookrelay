@@ -4,7 +4,7 @@
  * the dashboard calls again from `nextCursor` until there is none, or until it
  * has gone on so long that the page should answer.
  */
-import { plural } from './replay.ts';
+import { plural } from './format.ts';
 
 const HOUR = 60 * 60 * 1000;
 

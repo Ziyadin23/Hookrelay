@@ -15,6 +15,11 @@
   --warn-bg: #fdf1d6;
   --bad: #b42318;
   --bad-bg: #fde8e6;
+  /* The parts of the overview's bars. The text colours above are too dark to be
+     told apart when filled, above all by someone who is colour-blind. */
+  --chart-delivered: #149e8a;
+  --chart-waiting: #c27c0e;
+  --chart-failed: #b42318;
   --radius: 8px;
   --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   color-scheme: light; /* the browser draws inputs and scrollbars to match */
@@ -38,6 +43,9 @@
     --warn-bg: #31270d;
     --bad: #ff958a;
     --bad-bg: #3a1c1a;
+    --chart-delivered: #2a9d8f;
+    --chart-waiting: #c98a1b;
+    --chart-failed: #dc3c3d;
     color-scheme: dark;
   }
 }
@@ -287,3 +295,65 @@ a.button, a.button:hover { display: inline-block; text-decoration: none; }
    the progress cursor. Nothing moves or changes size. */
 a:has(> .link-waiting) { animation: link-waiting 0s 0.2s forwards; }
 @keyframes link-waiting { to { cursor: progress; opacity: 0.5; } }
+
+/* ---- The overview (#132) ---------------------------------------------------- */
+
+/* On a phone three links and "Log out" don't fit on one line. "Overview" goes:
+   the name in the corner leads there too. */
+@media (max-width: 480px) {
+  .topbar .overview-link { display: none; }
+}
+
+/* The answer. The dot's colour only repeats what the words say. It hangs in the
+   margin, so that the heading lines up with what is under it. */
+.answer { position: relative; font-size: 24px; line-height: 1.3; }
+.answer::before {
+  content: '';
+  position: absolute;
+  top: calc(0.65em - 5px); /* beside the first line */
+  left: -18px;
+  border: 5px solid var(--muted);
+  border-radius: 50%;
+}
+.answer-good::before { border-color: var(--good); }
+.answer-warn::before { border-color: var(--warn); }
+.answer-bad::before { border-color: var(--bad); }
+.answer-more { margin: 4px 0; font-size: 16px; }
+
+.failing { margin: 0; padding: 0; list-style: none; }
+.failing li + li { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.failing-more { margin: 12px 0 0; }
+
+.numbers { display: flex; flex-wrap: wrap; gap: 16px 48px; margin: 0; }
+.numbers dt { color: var(--muted); font-size: 13px; }
+.numbers dd { margin: 0; font-size: 28px; font-weight: 600; line-height: 1.3; }
+.numbers dd span { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 8px; padding: 0; list-style: none; font-size: 13px; }
+.legend li { display: flex; align-items: center; gap: 6px; }
+/* The scale on the left, the times underneath: text, so it never shrinks. */
+.chart {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 8px;
+  padding: 8px 16px 0 0; /* room for the labels at the edges */
+  color: var(--muted);
+  font-size: 11px;
+}
+.chart-scale { position: relative; }
+.chart-scale span { position: absolute; right: 0; transform: translateY(-50%); }
+.chart-plot { display: block; overflow: visible; }
+.chart-grid { stroke: var(--border); }
+.bar-succeeded { fill: var(--chart-delivered); }
+.bar-pending { fill: var(--chart-waiting); }
+.stripes-base { fill: var(--chart-failed); }
+.stripes-line { fill: var(--surface); }
+.chart-times { position: relative; grid-column: 2; height: 24px; }
+.chart-times span { position: absolute; top: 6px; transform: translateX(-50%); white-space: nowrap; }
+@media (max-width: 560px) {
+  .chart-times.crowded span:nth-child(even) { display: none; }
+}
+/* Four short columns fit a phone; the other tables need their 560px. */
+.table-scroll .chart-table { min-width: 0; }
+.chart-table th:not(:first-child), .chart-table td:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+

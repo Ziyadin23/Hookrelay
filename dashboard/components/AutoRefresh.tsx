@@ -1,9 +1,9 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useCallback } from 'react';
 import { shouldPoll } from '@/lib/auto-refresh';
 import type { DeliverySummary } from '@/lib/types';
+import { useRefresh } from './useRefresh';
 
 /**
  * Re-renders the page from the server every few seconds while a delivery is
@@ -17,26 +17,11 @@ export function AutoRefresh({
   deliveries: Pick<DeliverySummary, 'status' | 'nextAttemptAt'>[];
   everyMs?: number;
 }) {
-  const router = useRouter();
-  // Only claimed once the script runs: without JavaScript nothing refreshes.
-  const [live, setLive] = useState(false);
-  useEffect(() => setLive(true), []);
-  useEffect(() => {
-    const tick = () => {
-      const hidden = document.visibilityState === 'hidden';
-      if (shouldPoll(deliveries, hidden, Date.now())) router.refresh();
-    };
-    // Catch up once when the user comes back to the tab.
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') router.refresh();
-    };
-    const timer = setInterval(tick, everyMs);
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [router, deliveries, everyMs]);
+  const isDue = useCallback(
+    (tabHidden: boolean) => shouldPoll(deliveries, tabHidden, Date.now()),
+    [deliveries],
+  );
+  const live = useRefresh(everyMs, isDue);
   return (
     <p className="hint" role="status">
       Deliveries in progress{live && ', refreshing automatically'}.

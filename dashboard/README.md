@@ -1,8 +1,8 @@
 # Hookrelay dashboard
 
-A small Next.js app for one Hookrelay application: endpoints (create, edit,
-delete, signing secret, enable/disable, test event, dead-letter view), recent
-events, attempt history per event, retry and replay.
+A small Next.js app for one Hookrelay application: an overview of what is wrong,
+endpoints (create, edit, delete, signing secret, enable/disable, test event,
+dead-letter view), recent events, attempt history per event, retry and replay.
 
 ```bash
 cp .env.example .env.local   # API URL, an application's API key, a password
@@ -81,6 +81,21 @@ file out of the image, so give settings to the container. `GET /health` answers
   **`HOOKRELAY_API_KEY_FILE`** names a file that holds it (the convention for
   Docker secrets; `HOOKRELAY_API_KEY` wins if both are set). It is read on every
   call, so it may appear after the dashboard has started.
+
+## The overview
+
+`/` says in a sentence whether everything is being delivered, the worst problem
+first: endpoints that need you (dead letters, or switched off by Hookrelay),
+deliveries not tried for over two minutes, and failures that will be retried.
+Under it are the failing endpoints, each linking to where you can act, then the
+numbers and a chart of deliveries over time, for the last hour, 24 hours or 7
+days (`?hours=`). The chart is SVG drawn on the server (`lib/chart.ts`), and the
+same numbers are in a table. An application without endpoints is shown how to
+create its first one.
+
+It asks for new numbers every minute while the tab is visible. When an answer
+has none (the API is busy, counting took too long, or it can't be reached), it
+keeps the ones on screen and says why; the next good answer replaces them.
 
 ## Light and dark
 

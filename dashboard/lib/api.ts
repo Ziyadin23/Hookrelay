@@ -11,6 +11,7 @@ import type {
   EventDetail,
   EventListItem,
   Page,
+  Stats,
 } from './types';
 
 export class ApiError extends Error {
@@ -165,6 +166,8 @@ function query(params: Record<string, string | undefined>): string {
 // The calls that take an id are `async` so a bad id is a rejected promise, like
 // any other failed call, and `orNotFound(api.getEvent(id))` still catches it.
 export const api = {
+  getStats: (hours: number) => request<Stats>(`/v1/stats?hours=${hours}`),
+
   listEndpoints: (params: { cursor?: string } = {}) =>
     request<Page<Endpoint>>(
       `/v1/endpoints${query({ limit: '100', ...params })}`,
