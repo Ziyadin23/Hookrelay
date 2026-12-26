@@ -47,12 +47,21 @@ function requireIds(...ids: string[]): void {
   if (!ids.every(isResourceId)) notFound();
 }
 
-/** Runs `work`; an answer of the API that says no becomes a message to show. */
-async function report(work: () => Promise<string>): Promise<ActionState> {
+/**
+ * Runs `work`; an answer of the API that says no becomes a message to show.
+ * Such an answer often means that the page is out of date (the endpoint was
+ * disabled, or the delivery finished, since it was loaded), so a page named in
+ * `stale` is drawn again, with the buttons that fit what is true now.
+ */
+async function report(
+  work: () => Promise<string>,
+  stale?: string,
+): Promise<ActionState> {
   try {
     return { ok: true, message: await work() };
   } catch (error) {
     if (error instanceof ApiError) {
+      if (stale) revalidatePath(stale);
       return {
         ok: false,
         message: replayErrorMessage(error.status, error.message),
@@ -99,7 +108,7 @@ export async function redeliver(
     revalidatePath(`/endpoints/${endpointId}`);
     // In the past tense: the attempt may have been made by now.
     return how === 'retry' ? 'Next attempt brought forward' : 'Replay queued';
-  });
+  }, `/events/${eventId}`);
 }
 
 export async function setEndpointEnabled(
@@ -250,7 +259,8 @@ export async function replayMissed(
   );
   const { error, cursor } = pass;
   if (error !== undefined && !(error instanceof ApiError)) throw error;
-  if (pass.replayed > 0) revalidatePath(`/endpoints/${endpointId}`);
+  // Also after a refusal: see report().
+  if (pass.replayed > 0 || error) revalidatePath(`/endpoints/${endpointId}`);
   // The count of the whole pass, not only of this press.
   const replayed = Number(field('replayed') ?? 0) + pass.replayed;
   const problem = error && replayErrorMessage(error.status, error.message);
@@ -273,7 +283,7 @@ export async function sendTestEvent(
     const event = await api.sendTestEvent(endpointId);
     revalidatePath(`/endpoints/${endpointId}`);
     redirect(`/events/${event.id}`);
-  });
+  }, `/endpoints/${endpointId}`);
 }
 
 // ---- the login (no API call, so no session is needed) ------------------------
