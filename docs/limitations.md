@@ -25,11 +25,23 @@ For anyone who is deciding whether to use Hookrelay: what it does not do.
   deliveries already waiting stay asleep until their reserved slots, so that
   backlog drains at the old pace. Disabling the endpoint is the same: its waiting
   deliveries are dead-lettered as their slots come, not at once.
+- **A big replay delays new events for a rate-limited endpoint.** The replayed
+  deliveries that wait for the limit hold its next slots, so new events and test
+  events for the same endpoint come after the whole replayed backlog: at 1 per
+  second, 3,600 replayed events take an hour. Other endpoints are not affected.
 - **`Retry-After` holds back one delivery, not the endpoint.** Only the delivery
   that was told to wait waits: others to the same endpoint still go out when they
   are due, are told the same, and use up an attempt doing it. A
   `rateLimitPerSecond` slows the whole endpoint, but only down to 1 a second,
   which is still more than Telegram allows a bot in a group (about 20 a minute).
+- **Retry now can't help with a secret that can't be decrypted.** `retry` on a
+  delivery that is waiting for its next attempt answers 202, but nothing goes out
+  until the right key is back or the secret or bot token is replaced
+  ([Backing up the key](running.md#backing-up-the-key)).
+- **Statistics can answer 503 because of others.** The limit of 3 computations at
+  once is per API process, not per application, so one application's requests can
+  make another's answer 503. With millions of deliveries, the first requests after
+  a database restart can answer 503 too: nothing is cached yet.
 - **The dashboard's login is one shared password:** no user accounts and no audit
   trail. A stolen session cookie works until it expires (12 h) or the password
   changes, and someone flooding it with wrong passwords can keep you from logging

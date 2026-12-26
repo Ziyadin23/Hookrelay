@@ -6,7 +6,7 @@ An open-source **webhook delivery service**. Your app has to tell other systems
 that something happened, and those systems are sometimes slow, down or gone. You
 send Hookrelay each event once: it stores it, answers right away, sends it,
 signed, to every subscribed endpoint (an HTTP URL or a Telegram chat), retries
-what fails, and keeps what never got through, so you can send it again.
+what fails, and keeps what didn't get through, so you can send it again.
 
 **Stack:** Node.js 22.19+ · TypeScript (strict) · NestJS 12 · PostgreSQL 17 +
 Prisma 7 · Redis 7 + BullMQ · Jest + Supertest · Docker · GitHub Actions ·
@@ -43,11 +43,11 @@ removes it. If port 3000 or 3001 is taken, set `DEMO_API_PORT` or
 
 - Delivers **at least once**, also after a crash of the API, the worker or Redis ([guarantees](docs/delivery.md#guarantees))
 - **Signs** every HTTP request in the Standard Webhooks format ([receiving webhooks](docs/receiving-webhooks.md))
-- **Retries** with random delays, and stops at once on errors a retry can't fix ([retries](docs/delivery.md#retries-and-failures))
+- **Retries** with random delays, and permanent errors stop at once ([retries](docs/delivery.md#retries-and-failures))
 - Keeps dead letters, disables an endpoint that keeps failing, and **replays** ([replaying](docs/delivery.md#replaying-what-an-endpoint-missed))
 - **Limits** rate and concurrency per endpoint, and ingestion per application ([limits](docs/api.md#limits))
 - **Blocks** requests to private addresses (SSRF) and encrypts stored secrets ([endpoint URLs](docs/api.md#endpoint-urls), [encryption](docs/running.md#encryption-at-rest))
-- Sends to **HTTP URLs and Telegram chats**, and rotates signing secrets with no downtime ([API](docs/api.md))
+- Sends to **HTTP URLs and Telegram chats**, and rotates signing secrets with a 24-hour overlap ([API](docs/api.md))
 - Has a **dashboard**, OpenAPI docs, statistics, JSON logs with request IDs and Docker images ([running it](docs/running.md))
 
 ## How it works
@@ -80,9 +80,10 @@ flowchart LR
 The key idea: **Postgres holds every delivery's state; a Redis job is only a
 reminder** to look at delivery X. So a lost job is found by the reconciler, a
 duplicate job sees in Postgres that its attempt was already recorded, and a
-crash at any point loses nothing ([ADR 0001](docs/adr/0001-postgres-source-of-truth.md)).
-The API and the worker are two processes built from one codebase, so a slow
-receiver can never slow down ingestion, and each scales on its own.
+crash at any point loses no accepted event
+([ADR 0001](docs/adr/0001-postgres-source-of-truth.md)). The API and the worker
+are two processes built from one codebase, so a slow receiver doesn't hold up
+ingestion, and each scales on its own.
 
 <details>
 <summary>What happens if something crashes?</summary>
@@ -162,10 +163,10 @@ You need Node 22.19 or newer and Docker (or Podman).
 
 ```bash
 git clone https://github.com/Ziyadin23/Hookrelay.git && cd Hookrelay   # if you haven't yet
-cp .env.example .env              # then set ADMIN_API_KEY and SECRETS_ENCRYPTION_KEY in it
-# each line prints a key to paste into .env
+# each of these two lines prints a key
 node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"  # ADMIN_API_KEY
 node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"     # SECRETS_ENCRYPTION_KEY
+cp .env.example .env              # then paste the two keys into .env
 docker compose up -d              # Postgres + Redis
 npm install                       # also generates the Prisma client
 npx prisma migrate deploy

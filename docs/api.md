@@ -85,7 +85,7 @@ path that can't be one of ours (anything but 1 to 64 letters, digits, `_` and
 ## Sending events
 
 `payload` is any JSON object, and the request body may be up to 256 KB (over that,
-`413`). It is stored, signed and delivered with every key and value you sent, so
+`413`). It is stored, signed and delivered with the keys and values you sent, so
 keys like `constructor` or `toString` are kept. Only the order of the keys can
 change, and a number with more precision than a JavaScript double holds is
 rounded ([Known limitations](limitations.md)). Input that can't be stored is
@@ -93,7 +93,7 @@ refused with a `400` that says where, instead of being cleaned up: nesting deepe
 than 64 levels, a NUL character (U+0000) or an unpaired surrogate in any string or
 key, a key named `__proto__`, and a number out of range (such as `1e999`). They
 are 4xx and not 5xx because a producer retries a 5xx, and would send the same
-event for ever.
+event again and again.
 
 ## Test events
 
@@ -135,7 +135,7 @@ connection busy for a moment. So the answer can be `503`, for two reasons:
 
 - Postgres cancels any query of it that runs longer than 2 s: ask for fewer
   hours.
-- One API process computes at most 3 at the same time, so that statistics can't
+- One API process computes at most 3 at the same time, so that statistics don't
   use up its connections and stop events from being accepted: try again in a
   moment.
 

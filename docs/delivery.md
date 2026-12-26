@@ -2,7 +2,7 @@
 
 For developers who send events through Hookrelay and want to know what it
 promises: what gets sent, when it tries again, when it gives up, and how to send
-again what never got through.
+again what didn't get through.
 
 ## Guarantees
 
@@ -36,10 +36,11 @@ and that delay, so retries after an outage don't all hit the receiver at once
 A retryable answer may say when to come back, in a `Retry-After` header (whole
 seconds or an HTTP date) or, from Telegram, as `retry_after` in the body of its
 429. The next attempt then waits that long, 24 hours at most, **plus** the usual
-random delay: it is never early, and deliveries that were told the same thing
-don't come back in the same instant. The schedule still decides how many attempts
-there are, and a value we can't read is ignored. It holds back that one delivery,
-not the endpoint (see [Known limitations](limitations.md)).
+random delay: so it doesn't come before the time asked for (unless you use Retry
+now), and deliveries that were told the same thing don't come back in the same
+instant. The schedule still decides how many attempts there are, and a value we
+can't read is ignored. It holds back that one delivery, not the endpoint (see
+[Known limitations](limitations.md)).
 
 ## Retry now
 
@@ -102,10 +103,16 @@ It goes through the application's events since then, oldest first. Each one the
 endpoint is subscribed to gets a new delivery if the latest delivery to this
 endpoint `FAILED`, or if there is none: the event arrived while the endpoint was
 disabled, or before it existed (so this also backfills a new endpoint).
-Delivered and pending ones are left alone, and test events are never replayed.
-`since` needs a zone (`Z` or an offset like `+05:00`), and a disabled endpoint
-answers 409, so enable it first. The deliveries go out at the pace the
-endpoint's rate and concurrency limits allow.
+Delivered and pending ones are left alone, and test events are left out. `since`
+needs a zone (`Z` or an offset like `+05:00`), and a disabled endpoint answers
+409, so enable it first. The deliveries go out at the pace the endpoint's rate
+and concurrency limits allow.
+
+A script that enables an endpoint and replays at once should wait a few seconds
+in between, or run the replay a second time. An event that is being accepted in
+that very moment can be missed by both: ingestion still saw the endpoint
+disabled, and the replay can't see the event yet, so it says it has finished. A
+second run sends only what is still missing.
 
 One call looks at 500 events at most, of any type, so `replayed` can be 0 with
 more still to come. While `nextCursor` isn't null, call again with it as
