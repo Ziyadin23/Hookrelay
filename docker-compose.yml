@@ -120,7 +120,7 @@ services:
       HOOKRELAY_API_KEY: ${HOOKRELAY_API_KEY:-}
       DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
       DASHBOARD_LOGIN: ${DASHBOARD_LOGIN:-}
-    # This machine only: it speaks plain HTTP (README, Dashboard).
+    # This machine only: it speaks plain HTTP (docs/running.md, The dashboard).
     ports:
       - '127.0.0.1:3001:3001'
     restart: unless-stopped

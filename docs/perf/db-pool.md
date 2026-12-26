@@ -12,7 +12,7 @@ requests. What the pool does decide is how fast the worker delivers: a worker ru
 jobs on 10 connections delivered about **300-340 events/s**; with 50 connections, about
 **490-526/s**. So the worker's pool now follows `WORKER_CONCURRENCY` by default, the size is
 configurable (`DATABASE_POOL_SIZE`), and the Postgres connection budget is documented
-(README, "Database connections"). The 1,603 failures stay unexplained, see the end.
+([running.md](../running.md#database-connections)). The 1,603 failures stay unexplained, see the end.
 
 ## Setup
 
@@ -80,7 +80,7 @@ How to read it:
   `WORKER_CONCURRENCY=10` nothing changes.
 - `src/prisma/pool-size.ts` is the rule (unit-tested); `test/db-pool.e2e-spec.ts` asks Postgres
   how many different backends 15 concurrent queries really used.
-- README, "Database connections": the `max_connections` budget.
+- [running.md, "Database connections"](../running.md#database-connections): the `max_connections` budget.
 
 ## Reproduce
 

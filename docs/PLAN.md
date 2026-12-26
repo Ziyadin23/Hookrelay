@@ -894,7 +894,9 @@ Changes made during Phase 7:
     replay 2, and one level down (10 at most) each time a job finds its endpoint
     full ([ADR 0015](adr/0015-a-backlog-goes-last.md)).
 
-## 9. Known limitations (to go in the README)
+## 9. Known limitations
+
+The list for users is in [limitations.md](limitations.md).
 
 - Secrets are encrypted with a key from the environment, not a KMS. That protects a
   copy of the database, not a compromised API or worker process, and not against

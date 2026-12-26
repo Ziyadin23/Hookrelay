@@ -1,8 +1,8 @@
 /** What the dashboard shows next to an endpoint's signing secret. */
 
 /**
- * The root README's example, copied: lib/verify-webhooks.test.ts fails if the
- * two drift apart.
+ * The example of docs/receiving-webhooks.md, copied: lib/verify-webhooks.test.ts
+ * fails if the two drift apart.
  */
 export const VERIFY_SNIPPET = `import { createHmac, timingSafeEqual } from 'node:crypto';
 
@@ -19,4 +19,4 @@ function verify(secret: string, headers: Record<string, string>, rawBody: string
 }`;
 
 export const VERIFY_DOCS_URL =
-  'https://github.com/Ziyadin23/Hookrelay#verifying-webhooks-for-receivers';
+  'https://github.com/Ziyadin23/Hookrelay/blob/main/docs/receiving-webhooks.md#verifying-a-webhook';

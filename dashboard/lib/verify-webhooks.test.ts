@@ -7,30 +7,29 @@ import { after, before, describe, it } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { VERIFY_DOCS_URL, VERIFY_SNIPPET } from './verify-webhooks.ts';
 
-// The dashboard shows a copy of the root README's example. It can't read the
-// file when it runs (its own image wouldn't have it), so this keeps them alike.
-const readme = readFileSync(
-  new URL('../../README.md', import.meta.url),
-  'utf8',
-);
-const HEADING = '## Verifying webhooks (for receivers)';
+// The dashboard shows a copy of the example in docs/receiving-webhooks.md. It
+// can't read the file when it runs (its own image wouldn't have it), so this
+// keeps them alike.
+const PAGE = 'docs/receiving-webhooks.md';
+const page = readFileSync(new URL(`../../${PAGE}`, import.meta.url), 'utf8');
+const HEADING = '## Verifying a webhook';
 
 describe('the webhook verification example', () => {
-  const section = readme.slice(readme.indexOf(`\n${HEADING}\n`));
+  const section = page.slice(page.indexOf(`\n${HEADING}\n`));
 
-  it('is the one in the root README', () => {
+  it('is the one in the docs', () => {
     const [, snippet] = section.match(/```ts\n([\s\S]*?)\n```/) ?? [];
     assert.equal(VERIFY_SNIPPET, snippet);
   });
 
-  it('links to that section of the README', () => {
+  it('links to that section of the docs', () => {
     // GitHub's anchor for a heading: lower case, no punctuation, dashes.
     const anchor = HEADING.replace('## ', '')
       .toLowerCase()
       .replace(/[^a-z0-9 -]/g, '')
       .replaceAll(' ', '-');
-    assert.ok(VERIFY_DOCS_URL.endsWith(`#${anchor}`), anchor);
-    assert.ok(readme.includes(`\n${HEADING}\n`));
+    assert.ok(VERIFY_DOCS_URL.endsWith(`/${PAGE}#${anchor}`), anchor);
+    assert.ok(page.includes(`\n${HEADING}\n`));
   });
 });
 
