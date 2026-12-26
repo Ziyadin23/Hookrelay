@@ -82,6 +82,14 @@ a 2s timeout and 12 events for a hung receiver, an event for a healthy one took
 answers can't either, with the SSRF guard on: looking a name up takes no thread
 ([ADR 0012](adr/0012-resolve-host-names-with-c-ares.md)).
 
+Nor can a backlog. A job that finds its endpoint full goes one priority level
+down, and a bulk replay starts one down, so new work is taken before a backlog
+([ADR 0015](adr/0015-a-backlog-goes-last.md)). With 20,000 replayed events
+waiting for one application's receiver, another application's event took about
+10 s before and under 100 ms after. A level only puts a job behind others. Under
+overload that lasts, jobs at the lowest level can wait; nothing is lost, because
+the delivery stays `PENDING` in Postgres.
+
 ## Old events are deleted
 
 Events, with their deliveries and attempts, are deleted after

@@ -134,14 +134,15 @@ each wait is random, between 0 and the scheduled delay; the price is that the
 average wait is half the schedule ([ADR 0004](docs/adr/0004-full-jitter.md)).
 
 **What stops one slow receiver from holding up all the others?**
-At most 5 requests (by default) to one endpoint are in flight at once, counted
-across all workers, in slots in Redis that expire by themselves if a worker dies.
-In a test with a receiver that never answers, an event for another receiver took
-3,955 ms before this and about 40 ms after
-([ADR 0008](docs/adr/0008-endpoint-concurrency-leases.md)).
-
-> **TODO (#149):** add the second half of this answer, that a backlog goes behind
-> everyone else's new work (ADR 0015), once #149 is merged.
+Two things. At most 5 requests (by default) to one endpoint are in flight at
+once, across all workers. In a test with a receiver that never answers, an event
+for another receiver took 3,955 ms before this and about 40 ms after
+([ADR 0008](docs/adr/0008-endpoint-concurrency-leases.md)). And a backlog goes
+last: a job that finds its endpoint full, or comes from a bulk replay, is put
+behind new work. With 20,000 replayed events waiting, another application's event
+took about 10 s before this and under 100 ms after. This only changes the order,
+so under overload that lasts, the lowest level can wait
+([ADR 0015](docs/adr/0015-a-backlog-goes-last.md)).
 
 **How do you keep an endpoint URL away from your internal network?**
 Checking a host name and then connecting is not enough: its DNS server can give a

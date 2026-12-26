@@ -16,7 +16,9 @@ For anyone who is deciding whether to use Hookrelay: what it does not do.
   number divided by the receiver's response time: a receiver that takes 500 ms
   gets about 10 deliveries a second at the default of 5. The setting is global
   (there is no per-endpoint override), and jobs waiting for a free slot check
-  again by polling, in no particular order.
+  again by polling; those turned away most often are taken last. Under overload
+  that lasts, jobs at the lowest priority level can wait while newer work keeps
+  the workers busy ([ADR 0015](adr/0015-a-backlog-goes-last.md)).
 - **A rate limit that changes while deliveries wait.** A delivery that cannot go
   yet reserves a slot in the endpoint's limit and sleeps until it, so a backlog
   costs nothing while it waits. New deliveries use the new limit at once. A
