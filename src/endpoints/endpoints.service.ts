@@ -267,7 +267,7 @@ export class EndpointsService {
    * and the later write overwrote the earlier one.)
    *
    * A rotation inside an earlier overlap ends that overlap: only one old
-   * secret is kept, valid for 24h from the latest rotation. See the README.
+   * secret is kept, valid for 24h from the latest rotation. See docs/api.md.
    *
    * Encryption (ADR 0011) keeps it one statement: `previous_secret = secret`
    * copies the stored (encrypted) value, which still decrypts there because it

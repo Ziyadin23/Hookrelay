@@ -132,7 +132,7 @@ export class EnvironmentVariables {
    * default) is automatic: 10 for the API (pg's default), and for the worker
    * WORKER_CONCURRENCY (at least 10), since each running job needs a connection
    * to read and to record. Postgres has to hold them all: see "Database
-   * connections" in the README for the max_connections budget.
+   * connections" in docs/running.md for the max_connections budget.
    */
   @Type(() => Number)
   @IsInt()

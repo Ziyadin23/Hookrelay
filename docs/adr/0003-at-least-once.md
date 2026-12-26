@@ -23,8 +23,10 @@ header, which is the event ID and stays the same on every retry and replay.
   minutes, before it sends again ([ADR 0005](0005-one-job-per-attempt.md)).
 
 ## Consequences
-- Receivers must be idempotent. The README and `scripts/demo-receiver.ts` show
-  how (store processed IDs, ideally in the same transaction as the work).
+- Receivers must be idempotent.
+  [Receiving webhooks](../receiving-webhooks.md#deduplicating) and
+  `scripts/demo-receiver.ts` show how (store processed IDs, ideally in the same
+  transaction as the work).
 - Choosing "might lose" instead (at-most-once) would be simpler but unacceptable
   for webhooks like `invoice.paid`.
 

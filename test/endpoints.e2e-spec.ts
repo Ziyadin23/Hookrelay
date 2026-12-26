@@ -328,7 +328,7 @@ describe('Endpoints', () => {
 
     // A rotation inside the overlap of an earlier one ends that earlier overlap:
     // only one old secret is kept. This is on purpose (a leaked secret has to be
-    // killable at once), and the README says so.
+    // killable at once), and docs/api.md says so.
     it('lets a second rotation end the first overlap, keeping only the latest old secret', async () => {
       const ep = await createEndpoint();
       const first = await rotate(ep.id).expect(200);
