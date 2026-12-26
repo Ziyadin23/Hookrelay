@@ -847,7 +847,13 @@ Changes made during Phase 7:
     disabled them and replayed. The forms have no rules of their own (the API's
     400 and 409 answers are what the person reads), and an edit sends only what
     was changed. The loading screen (`app/loading.tsx`) is gone: with it, a
-    browser without JavaScript saw only "Loading…" on every page with data.
+    browser without JavaScript saw only "Loading…" on every page with data. A
+    clicked link dims instead while its page is on the way
+    (`components/PageLink.tsx`). The dashboard can also send a test event, retry
+    a waiting delivery now and replay what an endpoint missed. That replay asks
+    the API batch by batch for about 15 seconds in one request, then offers
+    "Continue": no progress stream or background job, so it works without
+    JavaScript and the dashboard stores nothing.
 49. **`/docs` says what every route answers** (#134); the plan only asked for
     OpenAPI. Each response has a class that is the controller method's return
     type, so the compiler fails when a field is missing or has another type. It

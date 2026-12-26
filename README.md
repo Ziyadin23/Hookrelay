@@ -402,9 +402,10 @@ done
 ```
 
 Running it again later is safe: what was delivered, or is still on its way, is
-skipped. `POST /v1/events/:id/replay` does less: it replays the `FAILED`
-deliveries of one event, so it sends nothing for an event that arrived while the
-endpoint was disabled, which has no delivery at all.
+skipped. The [dashboard](#dashboard) does the same from an endpoint's page
+("Replay missed events"). `POST /v1/events/:id/replay` does less: it replays the
+`FAILED` deliveries of one event, so it sends nothing for an event that arrived
+while the endpoint was disabled, which has no delivery at all.
 
 ## Verifying webhooks (for receivers)
 
@@ -472,12 +473,14 @@ npm install && npm run dev                   # http://localhost:3001
 It shows events with delivery status (filter by exact event type), attempt
 history per event, and endpoints with their dead-letter queue. You can create,
 edit and delete endpoints there, show and rotate their signing secrets, enable
-and disable them, and replay. The API key stays on the dashboard's server. It
-works with either way of running the backend: `HOOKRELAY_API_URL` is
-`http://localhost:3000` for `npm run start:dev` and for the containers alike, and
-the key is the `apiKey` of an application (step 1 of the walkthrough above, not
-the admin key). It has a Docker image too, which `docker compose --profile app`
-and the [demo](#try-it) use. It follows the system's light or dark setting.
+and disable them, send them a test event, retry a waiting delivery now, and
+replay: failed deliveries, or everything an endpoint missed. The API key stays on
+the dashboard's server. It works with either way of running the backend:
+`HOOKRELAY_API_URL` is `http://localhost:3000` for `npm run start:dev` and for the
+containers alike, and the key is the `apiKey` of an application (step 1 of the
+walkthrough above, not the admin key). It has a Docker image too, which
+`docker compose --profile app` and the [demo](#try-it) use. It follows the
+system's light or dark setting.
 
 It asks for a password first (`DASHBOARD_PASSWORD`, at least 12 characters): one
 for everyone, since the dashboard acts as one application. Without one it only
