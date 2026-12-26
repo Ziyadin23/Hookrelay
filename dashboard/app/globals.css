@@ -161,6 +161,8 @@ tbody tr + tr td { border-top: 1px solid var(--border); }
   white-space: nowrap;
 }
 .button:disabled { opacity: 0.45; cursor: not-allowed; }
+/* Its action is running: looks the same, and keeps the focus. */
+.button[aria-disabled='true'] { opacity: 0.45; cursor: progress; }
 .button-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .button-danger { color: var(--bad); }
 
