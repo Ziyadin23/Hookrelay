@@ -65,7 +65,7 @@ removes it. If port 3000 or 3001 is taken, set `DEMO_API_PORT` or
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TB
     Producer[Your app] -->|"POST /v1/events"| API
 
     subgraph Hookrelay
@@ -80,7 +80,7 @@ flowchart LR
     API -->|"1 · one transaction:<br/>event + a delivery per subscribed endpoint"| PG
     API -->|"2 · after commit:<br/>enqueue attempt 1"| R
     R --> W
-    W -->|"3 · is it still due?<br/>4 · record attempt + next state"| PG
+    PG <-->|"3 · is it still due?<br/>4 · record attempt + next state"| W
     W -->|"5 · after commit:<br/>enqueue next attempt (with jitter)"| R
     Rec -->|"re-enqueue overdue PENDING deliveries"| R
     Rec --> PG
