@@ -349,7 +349,7 @@
     },
     "/v1/applications/{id}/rotate-key": {
       "post": {
-        "description": "The old key stops working at once.",
+        "description": "Without a body the old key stops working at once. With\n`keepOldKeyHours`, both keys work for that long, and `previousKeyExpiresAt`\nsays until when. Only one old key is kept: rotating again ends an earlier\noverlap.",
         "operationId": "ApplicationsController_rotateKey",
         "parameters": [
           {
@@ -361,6 +361,16 @@
             }
           }
         ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateKeyDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "",
@@ -368,6 +378,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApplicationWithKeyResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -384,6 +404,16 @@
           },
           "404": {
             "description": "No application with this ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not sent as JSON",
             "content": {
               "application/json": {
                 "schema": {
@@ -1842,6 +1872,12 @@
             "type": "string",
             "description": "The first characters of the API key, to tell keys apart."
           },
+          "previousKeyExpiresAt": {
+            "format": "date-time",
+            "type": "string",
+            "nullable": true,
+            "description": "Until when the replaced key works too; null if only the current one does."
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -1856,6 +1892,7 @@
           "id",
           "name",
           "apiKeyPrefix",
+          "previousKeyExpiresAt",
           "createdAt",
           "updatedAt"
         ]
@@ -1873,6 +1910,12 @@
             "type": "string",
             "description": "The first characters of the API key, to tell keys apart."
           },
+          "previousKeyExpiresAt": {
+            "format": "date-time",
+            "type": "string",
+            "nullable": true,
+            "description": "Until when the replaced key works too; null if only the current one does."
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -1886,6 +1929,7 @@
           "id",
           "name",
           "apiKeyPrefix",
+          "previousKeyExpiresAt",
           "createdAt",
           "updatedAt"
         ]
@@ -1917,6 +1961,17 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 100
+          }
+        }
+      },
+      "RotateKeyDto": {
+        "type": "object",
+        "properties": {
+          "keepOldKeyHours": {
+            "type": "number",
+            "description": "For how long the replaced key keeps working, at most a week. Without it, or\nwith 0, it stops at once: that is what you want after a leak.",
+            "minimum": 0,
+            "maximum": 168
           }
         }
       },

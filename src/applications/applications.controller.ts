@@ -8,9 +8,12 @@ import {
   Patch,
   Post,
   Query,
+  Req,
+  UnsupportedMediaTypeException,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiBody, ApiTags } from '@nestjs/swagger';
+import type { Request } from 'express';
 import { AdminGuard } from '../auth/admin.guard.js';
 import { ApiErrors } from '../common/api-errors.js';
 import { PaginationQueryDto } from '../common/pagination.js';
@@ -18,6 +21,7 @@ import { ResourceIdPipe } from '../common/resource-id.pipe.js';
 import { ApplicationsService } from './applications.service.js';
 import {
   CreateApplicationDto,
+  RotateKeyDto,
   UpdateApplicationDto,
 } from './dto/application.dto.js';
 import {
@@ -32,6 +36,22 @@ const applicationIdPipe = new ResourceIdPipe('Application');
 const NOT_FOUND = 'No application with this ID';
 const COLLIDED =
   'The delete collided with a delivery being recorded and nothing was deleted: try again after Retry-After';
+
+/**
+ * A body that is not JSON is not read at all. On rotate-key that would do the
+ * opposite of what was asked: `keepOldKeyHours` is lost, so the old key stops
+ * at once.
+ */
+function refuseUnreadBody({ body, headers }: Request): void {
+  const sent =
+    Number(headers['content-length']) > 0 ||
+    headers['transfer-encoding'] !== undefined;
+  if (sent && body === undefined) {
+    throw new UnsupportedMediaTypeException(
+      'Send the body as JSON, with content-type: application/json',
+    );
+  }
+}
 
 /** Tenant management. Admin-only: an app's own key can't create the app. */
 @ApiTags('applications')
@@ -84,15 +104,26 @@ export class ApplicationsController {
   /**
    * Replace the API key.
    *
-   * @remarks The old key stops working at once.
+   * @remarks Without a body the old key stops working at once. With
+   * `keepOldKeyHours`, both keys work for that long, and `previousKeyExpiresAt`
+   * says until when. Only one old key is kept: rotating again ends an earlier
+   * overlap.
    */
   @Post(':id/rotate-key')
   @HttpCode(200)
-  @ApiErrors({ 404: NOT_FOUND })
+  @ApiBody({ type: RotateKeyDto, required: false })
+  @ApiErrors({
+    400: 'The body is not valid',
+    404: NOT_FOUND,
+    415: 'The body is not sent as JSON',
+  })
   rotateKey(
     @Param('id', applicationIdPipe) id: string,
+    @Body() dto: RotateKeyDto,
+    @Req() request: Request,
   ): Promise<ApplicationWithKeyResponse> {
-    return this.applications.rotateKey(id);
+    refuseUnreadBody(request);
+    return this.applications.rotateKey(id, dto.keepOldKeyHours ?? 0);
   }
 
   /**

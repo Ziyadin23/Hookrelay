@@ -4,6 +4,8 @@ export class ApplicationResponse {
   name: string;
   /** The first characters of the API key, to tell keys apart. */
   apiKeyPrefix: string;
+  /** Until when the replaced key works too; null if only the current one does. */
+  previousKeyExpiresAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }

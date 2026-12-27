@@ -11,7 +11,10 @@ import {
   INVALID_API_KEY_MESSAGE,
   looksLikeApiKey,
 } from './api-key.js';
-import type { AuthenticatedRequest } from './authenticated-request.js';
+import type {
+  AuthenticatedApplication,
+  AuthenticatedRequest,
+} from './authenticated-request.js';
 
 /**
  * Authenticates an application by its API key and attaches it to the request.
@@ -28,15 +31,36 @@ export class ApiKeyGuard implements CanActivate {
       throw new UnauthorizedException('Missing or malformed API key');
     }
 
-    const application = await this.prisma.application.findUnique({
-      where: { apiKeyHash: hashApiKey(token) },
-      select: { id: true, name: true },
-    });
+    // The current key first, then a replaced one. A rotation only ever moves a
+    // key that way, so one that happens in between can't make both lookups miss.
+    const hash = hashApiKey(token);
+    const application =
+      (await this.prisma.application.findUnique({
+        where: { apiKeyHash: hash },
+        select: { id: true, name: true },
+      })) ?? (await this.findByPreviousKey(hash));
     if (!application) {
       throw new UnauthorizedException(INVALID_API_KEY_MESSAGE);
     }
 
     request.application = application;
     return true;
+  }
+
+  /**
+   * The application whose replaced key this is, while the overlap of its
+   * rotation lasts. Only asked when no current key matches, so a normal request
+   * still takes one query. A wrong key takes two index lookups.
+   */
+  private findByPreviousKey(
+    hash: string,
+  ): Promise<AuthenticatedApplication | null> {
+    return this.prisma.application.findUnique({
+      where: {
+        previousApiKeyHash: hash,
+        previousKeyExpiresAt: { gt: new Date() },
+      },
+      select: { id: true, name: true },
+    });
   }
 }
