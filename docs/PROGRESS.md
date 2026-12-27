@@ -436,8 +436,8 @@
 **All seven phases are done, and so are the hardening rounds and their
 follow-ups.**
 
-Open: a load test of Phase 7, before and after. Its script is on the branch
-`docs/phase-7-load-test`; its pull request will add the result here.
+A load test before and after Phase 7 found no difference beyond its noise (about
+3 % more CPU per event): [LOAD_TEST.md](LOAD_TEST.md#before-and-after-phase-7).
 
 Decided against: #104, waking an endpoint's waiting backlog when its rate limit
 changes. Nothing is wrong without it, a raised limit is only slower to take effect,

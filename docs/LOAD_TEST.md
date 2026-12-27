@@ -119,3 +119,55 @@ throughput (the worker now sizes its pool from its concurrency), and no pool siz
   answers in 2 s holds a worker slot for 2 s.
 - Postgres on separate hardware, connection pooling (PgBouncer), or running for
   hours.
+
+## Before and after Phase 7
+
+Phase 7 added work that every event pays for: endpoint secrets are
+[encrypted at rest](adr/0011-encrypt-secrets-at-rest.md), so each delivery
+decrypts one, and delivery jobs have
+[priority levels](adr/0015-a-backlog-goes-last.md). To check that the hot path
+didn't get slower, the commit before Phase 7 (`cc2b705`) and `149af28` were
+measured in turns on 2026-12-27. The laptop was on battery with its clock capped
+at 3.2 GHz, so this compares the two versions; it sets no record, and these
+numbers don't belong next to the table above.
+
+Setup: the processes and settings under "Reproduce" (4 API, 2 workers; Node 26),
+Postgres and Redis as in `docker-compose.yml` but with `max_connections=200`,
+400 events/s for 30 s after a 10 s warm-up. CPU per event is the CPU time the
+Node processes (`/proc/<pid>/stat`) and the two containers (cgroup `cpu.stat`)
+used during a run, divided by the events.
+
+| Run, in order | API p95 | Accepted -> delivered p95 | CPU ms per event: API / workers / Redis / Postgres | Total |
+|---|---|---|---|---|
+| 1, before | 22 ms | 30 ms | 3.89 / 3.76 / 0.75 / 3.58 | 11.97 |
+| 2, after | 31 ms | 58 ms | 4.18 / 3.91 / 0.76 / 3.76 | 12.61 |
+| 3, after (disturbed) | 151 ms | 260 ms | 4.59 / 4.15 / 0.83 / 4.18 | 13.75 |
+| 4, before | 21 ms | 25 ms | 3.87 / 3.74 / 0.75 / 3.60 | 11.96 |
+| 5, after | 20 ms | 25 ms | 3.98 / 3.73 / 0.74 / 3.64 | 12.09 |
+| 6, before (disturbed) | 523 ms | 773 ms | 4.55 / 3.88 / 0.76 / 4.19 | 13.37 |
+
+No request failed and every accepted event was delivered.
+
+**The noise.** In runs 3 and 6, one of each version, something on the machine got
+in the way: latency jumped, k6 could not send every request, and each part used
+more CPU for the same work (during run 6 the CPU clock was seen falling to
+1.4 GHz). A disturbed run costs 11-12 % more than the others of its version, and
+even the two undisturbed runs of the new version differ by 4 %.
+
+**What the CPU numbers say.** An event costs about 12 ms of CPU in all, in
+roughly equal thirds for the API, the workers and Postgres; Redis is a small
+part. The new version used 3 % more, whether all six runs are averaged or only
+the four undisturbed ones. Two runs of one version can differ by more than that,
+so it can't be called a difference: a large steady cost would have shown, a few
+percent could hide here. Decrypting a secret takes 6-14 µs (timed on its own),
+about 0.1 % of an event, and Redis, which holds the priority levels, used
+0.75 ms both before and after. The API was higher in both undisturbed runs of
+the new version (by 3 % and 8 %) although it runs the same queries as before; a
+run on mains power would be the way to settle that.
+
+**What this does not show.** One laptop, one endpoint, and a receiver that
+answers at once, so retries, `Retry-After` and the lowering of a full endpoint's
+jobs never ran. Only this one rate, not the maximum throughput. And
+`ALLOW_PRIVATE_URLS=true` turns the guarded connection off, so
+[how host names are resolved](adr/0012-resolve-host-names-with-c-ares.md) since
+then isn't in these numbers; pull request #138 measured that on its own.
