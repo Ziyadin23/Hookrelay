@@ -248,8 +248,8 @@ back in the queue once it is a minute overdue. That also covers a new server,
 with an empty Redis.
 
 **How long it takes.** In the drill that CI runs on every change, a database of
-87 MB (100,000 old events, a 6 MB dump) was restored in 2 s, and the whole
-command took 4 s, with Postgres starting on an empty disk. A delivery that was
+87 MB (100,000 old events, a 6 MB dump) was restored in 4 s, and the whole
+command took 5 s, with Postgres starting on an empty disk. A delivery that was
 waiting went out about a minute later. A larger database takes longer.
 `docker/drill.sh` does the same on your machine, with a copy of the setup that
 never touches yours.
