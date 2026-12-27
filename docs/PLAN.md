@@ -67,40 +67,55 @@ explicit design because it's easier to reason about and to explain.
 │   ├── worker.module.ts         # Worker root module
 │   ├── config/                  # env schema + validation (fails fast on boot)
 │   ├── prisma/                  # PrismaService (connect/disconnect lifecycle)
+│   ├── redis/                   # the Redis connection
 │   ├── common/                  # pagination helpers, exception filter, decorators
+│   ├── logging/                 # structured logs with request IDs
 │   ├── crypto/                  # encrypting secrets and bot tokens at rest (ADR 0011)
 │   ├── auth/                    # ApiKeyGuard, AdminGuard, key generation/hashing
 │   ├── health/                  # /health (liveness), /health/ready (PG + Redis)
 │   ├── applications/            # controller, service, DTOs
 │   ├── endpoints/               # controller, service, DTOs
-│   ├── events/                  # ingestion, idempotency, replay
+│   ├── events/                  # ingestion, idempotency, replay, test events
+│   ├── stats/                   # GET /v1/stats
+│   ├── queue/                   # the BullMQ queues; enqueues the attempt jobs
 │   ├── delivery/
-│   │   ├── delivery.queue.ts        # producer: enqueue attempt jobs
-│   │   ├── delivery.processor.ts    # BullMQ worker: one job = one attempt
-│   │   ├── http-sender.ts           # fetch + timeout + response classification
-│   │   ├── retry-policy.ts          # schedule + full jitter (pure function)
-│   │   ├── retry-after.ts           # what a receiver asks us to wait (pure functions)
-│   │   └── reconciler.ts            # re-enqueues stuck PENDING deliveries
+│   │   ├── delivery.processor.ts        # BullMQ worker: one job = one attempt
+│   │   ├── delivery-attempt.service.ts  # one attempt: send it, record it
+│   │   ├── http-sender.ts               # fetch + timeout
+│   │   ├── classify.ts                  # success, retryable or permanent
+│   │   ├── retry-policy.ts              # schedule + full jitter (pure function)
+│   │   ├── retry-after.ts               # what a receiver asks us to wait (pure functions)
+│   │   ├── reconciler.ts                # re-enqueues stuck PENDING deliveries
+│   │   └── retention.ts                 # deletes old events
 │   ├── signing/                 # sign() + verifyWebhook() (pure, no Nest)
-│   └── rate-limit/              # Redis token bucket (Lua script)
+│   ├── security/                # SSRF guard and name lookups (ADR 0009, 0012)
+│   └── rate-limit/              # Redis token buckets and concurrency leases
 ├── prisma/
 │   ├── schema.prisma
 │   └── migrations/
 ├── test/                        # integration tests (real Postgres + Redis)
 │   ├── helpers/                 # app factory, DB reset, mock receiver
 │   └── *.e2e-spec.ts
+├── dashboard/                   # Next.js dashboard, its own package and Dockerfile
+├── scripts/                     # the demo, a demo receiver, worktree setup
+├── loadtest/                    # load test (docs/LOAD_TEST.md)
 ├── docs/
 │   ├── PLAN.md                  # this file
 │   ├── PROGRESS.md
+│   ├── *.md                     # API, delivery, running, limitations, ...
 │   └── adr/                     # short design records (Phase 6)
-├── docker-compose.yml           # Postgres + Redis for local dev
+├── .github/workflows/           # CI
+├── Dockerfile                   # one file, a target for each container
+├── docker-compose.yml           # Postgres + Redis; the `app` profile adds the rest
+├── docker-compose.demo.yml      # the demo, one command
 ├── .env.example
 ├── CLAUDE.md
 └── README.md
 ```
 
-Later phases add `Dockerfile.api`/`Dockerfile.worker` and `.github/workflows/`
-(Phase 4), `dashboard/` (Phase 5, its own Next.js package), and `loadtest/` (Phase 6).
+*Updated after Phase 7:* the tree shows the layout as it is now. Phase 0 proposed
+a smaller one; `.github/workflows/` came in Phase 4, `dashboard/` in Phase 5 and
+`loadtest/` in Phase 6.
 
 **Tests:** unit tests sit next to the code (`retry-policy.spec.ts`), which is the
 Nest default. Integration tests in `test/` run against real Postgres and Redis in a
@@ -111,6 +126,10 @@ jobs) only show up against the real thing.
 ---
 
 ## 3. Data model (Prisma)
+
+*This is the Phase 0 schema.* The current one is
+[`prisma/schema.prisma`](../prisma/schema.prisma): since then it got Telegram
+endpoints, secret rotation, test events, other indexes and more.
 
 ```prisma
 generator client {
@@ -264,8 +283,9 @@ model DeliveryAttempt {
 
 ## 4. API
 
-All routes are under `/v1` (so a breaking change can ship as `/v2` later), use
-JSON, and authenticate with `Authorization: Bearer <key>`.
+Apart from the health checks and `/docs`, which need no key, all routes are under
+`/v1` (so a breaking change can ship as `/v2` later), use JSON, and authenticate
+with `Authorization: Bearer <key>`.
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
@@ -636,8 +656,10 @@ run with an admin key that anyone can read in the repository. Startup now refuse
 key that starts with `change-me`.
 
 This is the Phase 0 list. Later phases added `ALLOW_PRIVATE_URLS`,
-`EVENT_RETENTION_DAYS`, `INGEST_RATE_LIMIT_PER_SECOND` and `ENDPOINT_MAX_CONCURRENCY`,
-and #123 `SECRETS_ENCRYPTION_KEY` and `SECRETS_ENCRYPTION_KEY_PREVIOUS`;
+`EVENT_RETENTION_DAYS`, `INGEST_RATE_LIMIT_PER_SECOND`, `ENDPOINT_MAX_CONCURRENCY`,
+`MAX_ENDPOINTS_PER_APPLICATION` and `DATABASE_POOL_SIZE`, #123
+`SECRETS_ENCRYPTION_KEY` and `SECRETS_ENCRYPTION_KEY_PREVIOUS`, and the dashboard
+`HOOKRELAY_API_KEY`, `DASHBOARD_PASSWORD` and `DASHBOARD_LOGIN`;
 `.env.example` is the current list. Startup refuses a missing or malformed encryption
 key, the placeholder included.
 
@@ -944,3 +966,6 @@ Additions beyond the spec, each small and useful in an interview or demo:
 
 Secret rotation adds two nullable columns to `Endpoint` (`previousSecret`,
 `previousSecretExpiresAt`) in Phase 3's migration.
+
+Phase 7 added more (test events, replaying missed events, "retry now", statistics,
+the dashboard's login and others): deviations 40 to 53 in §8 describe them.

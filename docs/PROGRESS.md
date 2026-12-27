@@ -377,20 +377,71 @@
     Redis db and fake-Telegram port (`.env.test`), so test runs in two worktrees
     don't wipe each other's data
 
-## Status
-**All six phases are done, and so are the hardening rounds and their follow-ups
-above.** Nothing is in progress.
+- **Phase 7 — Running it day to day** (2026-12-25 to 2026-12-26): what somebody who
+  runs the service needs after the first day. All merged; 1,408 tests in 76 suites
+  passing on `main` (CI, `482189e`), and the dashboard's 310 unit and 22 end-to-end
+  tests. The last number in each pair of brackets is the change in
+  [`PLAN.md`](PLAN.md) §8
+  - #126 (PR #136, 40): `POST /v1/endpoints/:id/test` sends a test event to one
+    endpoint. It is signed, retried and logged like any other delivery, but the
+    statistics and "replay missed events" leave it out
+  - #125 (PR #138, ADR 0012, 41): worse than the issue said. libuv runs only two
+    name lookups at a time, so two sends to a name server that never answers stalled
+    every other lookup. With the SSRF guard on, host names are now resolved with
+    c-ares, off that thread pool, and a lookup gives up after 5 s
+  - #130 (PR #139, ADR 0014, 42): the dashboard asks for a password and keeps the
+    session in a signed cookie. The check is in `lib/api.ts`, in front of every call
+    to the API, not in Next's middleware, which one request header could once skip
+    (CVE-2025-29927)
+  - #127 (PR #140, ADR 0013, 43): `POST /v1/endpoints/:id/replay` sends again what
+    an endpoint missed. That includes events sent while it was disabled: they had no
+    delivery at all, so replaying them one by one sent nothing
+  - #129 (PR #141, 44): a retry waits what the receiver asked for (`Retry-After`, at
+    most 24 h) plus our own random delay. `410 Gone` disables the endpoint, but only
+    while it still has the URL that answered
+  - #128 (PR #143, 45): "retry now" brings the waiting attempt forward and adds no
+    attempt. It changes Redis first and Postgres second: the other way round, a
+    Redis failure would leave a row that says "due now" and a job that still sleeps
+  - #131 (PR #142, 46): `docker compose -f docker-compose.demo.yml up --build` starts
+    everything with made-up traffic. CI starts it too and waits for a delivery, so a
+    broken demo fails the build
+  - #123 (PR #137, ADR 0011, 47): signing secrets and Telegram bot tokens are
+    encrypted at rest. A lost key loses them, and the old processes must be stopped
+    before the new ones start: an old worker signs with the encrypted text and does
+    not notice
+  - #133 (PR #144 and #150, 48): endpoints are managed from the dashboard (create,
+    edit, delete, signing secret, test event, retry now, replay missed). Trying the
+    forms without JavaScript showed that `loading.tsx` left every page with data
+    stuck at "Loading…". The file is gone
+  - #134 (PR #146, 49): `/docs` says what every route returns, and
+    `docs/openapi.json` is committed. The compiler notices a missing field but not an
+    extra one, so a test compares real answers with the document
+  - #132 (PR #147, #148 and #151, 50 to 52): a dark theme, `GET /v1/stats` and an
+    overview page. The statistics are computed when asked, at most 3 at once per API
+    process: with 20 requests at once and no limit, other applications' events
+    failed with 500
+  - #149 (PR #152, ADR 0015, 53), found by our own bug hunt: one application's
+    backlog made everybody's new events wait (8.8 to 12.7 s behind 20,000 replayed
+    events; 13 to 71 ms after the fix). Jobs now have priority levels. The hunt's
+    other finding, that a replay right after enabling an endpoint can miss an event,
+    is written down in ADR 0013
+  - #135 (PR #153): the README is the overview now, and the details are in pages in
+    `docs/`. Writing it turned up nine sentences of the old one that were not true
+  - #121 (PR #124), left open by the round before: no dashboard page scrolls
+    sideways on a phone
+  - PR #145: fixed a flaky DNS test (a timer can fire just under 1 ms early by
+    `performance.now()`), and CI no longer builds each image twice
 
-Open, filed and not started:
-- #121: at 375px wide, the dashboard's events and endpoint pages scroll sideways as a
-  whole (the filter form is too wide, and a hidden table header escapes its
-  scroll box)
+## Status
+**All seven phases are done, and so are the hardening rounds and their
+follow-ups.**
+
+Open: a load test of Phase 7, before and after. Its script is on the branch
+`docs/phase-7-load-test`; its pull request will add the result here.
 
 Decided against: #104, waking an endpoint's waiting backlog when its rate limit
 changes. Nothing is wrong without it, a raised limit is only slower to take effect,
 and that is documented. The issue keeps the event-driven design.
-
-Possible next steps, none started: encrypt secrets at rest, a dashboard login.
 
 ## Concepts to be able to explain
 
@@ -608,6 +659,67 @@ Possible next steps, none started: encrypt secrets at rest, a dashboard login.
    side, so splitting the longest one (the tests) makes the whole run shorter, and
    caching a shorter one (Docker) does not.
 
+**Phase 7**
+1. **Encrypt or hash (#123).** An API key is only ever compared, so we store its
+   hash and nobody can get the key back from it (ADR 0006). The worker needs the
+   signing secret itself to sign, so the secret is encrypted instead, with
+   AES-256-GCM and a key that is not in the database (`src/crypto/secret-box.ts`,
+   ADR 0011). That protects a copy of the database, not a process that has the key.
+2. **A multilevel feedback queue, and its price (#149).** A job whose endpoint is
+   full drops one priority level before it waits again, so work that keeps being
+   turned away ends up behind everybody's new work. Nobody has to know which
+   application is the noisy one, because its jobs show it themselves. The price is
+   that under lasting overload the lowest level can wait as long as newer work
+   keeps every worker busy (`src/delivery/delivery.processor.ts`, ADR 0015).
+3. **Measure a fix under the bad case (#149).** BullMQ keeps jobs without a
+   priority in a plain list and `changePriority` searches all of it, so the cost is
+   highest exactly when a backlog is long. The first version of the fix left new
+   work in that list, and with 100,000 jobs waiting another application's first
+   event took 232 s instead of 87 s, worse than no fix at all. Now every job gets
+   a level and the list stays empty; only a backlog from before the upgrade is
+   searched, once (`src/queue/queue.constants.ts`, ADR 0015).
+4. **A bulkhead (#132).** A statistics request holds one of the API process's
+   database connections (10 by default) while it runs. So at most 3 run at once,
+   and one more is refused with 503 instead of waiting in a queue, which leaves
+   connections for ingestion. The name comes from the walls that keep one flooded compartment from
+   sinking a ship (`src/stats/stats.service.ts`).
+5. **"Look, then act" is a race (#127, #128).** Two replay calls that both read
+   first could both see an event as missed and both send it again. So a call locks
+   the endpoint's row first and reads afterwards: in READ COMMITTED each statement
+   sees what was committed when it began, so the second call sees the first one's
+   deliveries (`src/events/replay-missed.service.ts`). "Retry now" has the same
+   kind of race in Redis and solves it by adding the job first (nothing happens if
+   it exists) and then waking it (`src/queue/delivery-queue.ts`).
+6. **A cursor, not "repeat until nothing is left" (#127).** A backlog can be any
+   size, so one call does a bounded piece of the work (500 events) and says where
+   to go on. "Call again until it says 0" might never end: a replay that fails
+   again at once is missed again, and the next call would pick it up. A cursor only
+   moves forward, so one pass looks at each event once (ADR 0013).
+7. **Retry-After is added to the jitter, not used instead of it (#129).** A busy
+   receiver may tell a hundred deliveries "come back in 60 seconds", and waiting
+   exactly that long would bring them all back in the same instant. So the next
+   scheduled try waits what was asked, at most 24 h, plus our own random delay,
+   which keeps them spread out (`src/delivery/retry-after.ts`, ADR 0004).
+8. **A stateless cookie, and what it can't do (#130).** The cookie is the whole
+   session: an expiry time and an HMAC over it, with a key made from the password,
+   so the server stores nothing. The price is that one session can't be taken back:
+   a copied cookie works for up to 12 h, or until the password changes, which ends
+   all sessions. Revoking single sessions would need a store on the server
+   (`dashboard/lib/session-token.ts`, ADR 0014).
+9. **What TypeScript doesn't catch (#134).** A method whose return type is a
+   response class doesn't compile when a field is missing, but compiles when there
+   is one too many, because extra fields are only refused in object literals. Too
+   many is the dangerous direction, for example a secret that slips into a `select`.
+   So `docs/openapi.json` is a contract: a test calls every route and compares
+   each answer with it (`test/openapi.e2e-spec.ts`,
+   `test/helpers/schema-differences.ts`).
+10. **"Not failed" is not "fine" (#132).** A timeout or a 5xx leaves a delivery
+    `PENDING` while it is retried for hours, so counting failures alone would say
+    all is well in the middle of an outage. So the statistics count what is being
+    retried (`retrying`) and say since when the oldest untried delivery has waited
+    (`waitingSince`), which is how a stopped worker shows. The overview page turns
+    both into a sentence (`src/stats/stats.service.ts`, `dashboard/lib/overview.ts`).
+
 ## Open questions
 - None blocking. See "Notes for review" below.
 
@@ -619,25 +731,38 @@ Possible next steps, none started: encrypt secrets at rest, a dashboard login.
   and Nest release them.
 - Found in round 4 and not fixed, from the review and not confirmed (none is
   reproduced; each would need measuring first):
-  - Name lookup (`dns.lookup`) runs on libuv's thread pool (4 threads). Many
-    deliveries to hosts whose DNS never answers could fill it and slow every
-    other lookup and file operation in the worker
   - BullMQ logged "Missing key for job ... moveToDelayed" errors once, under load
     while endpoints were being deleted. Not investigated further
   - Telegram allows a bot about 20 messages a minute to the same group, and the
     default rate for a TELEGRAM endpoint is 1 message a second (60 a minute): to a
     busy group Telegram will answer 429, which the delivery retries
+- A third suspicion of that review, that slow name lookups fill libuv's thread
+  pool, was confirmed and fixed in Phase 7 (#125). Its other half, that file
+  operations would be delayed too, did not hold
 - Known limits written down in round 4: a raised or removed rate limit reaches a
-  waiting backlog only as its reserved slots come (README, PLAN 5.6, ADR 0008;
+  waiting backlog only as its reserved slots come
+  ([limitations.md](limitations.md), PLAN 5.6, ADR 0008;
   #104, closed as not planned, would change it); the dashboard's endpoint page
   doesn't know a replay made after it was loaded (while that one is pending, the
-  API's 409 is shown as a message); the dashboard has no login (README);
+  API's 409 is shown as a message);
   the worker's health check shows a wedged worker but nothing restarts it (Docker never does, podman only with `--health-on-failure`), and
   it doesn't see a half-open Redis connection or a worker whose slots are all busy
   with slow attempts
 - The 1,603 failed `POST /v1/events` seen once during the #44 load test were not
   reproduced in 10 runs at any pool size (`perf/db-pool.md`). Probably a stall of
   the shared machine or database; not proven
+- Known from Phase 7 and left as it is:
+  - A `429` with `Retry-After` whose record Postgres refuses is sent again after
+    the usual pause for a refused record (2.5 to 5 s the first time), whatever the
+    receiver asked for
+  - `DELETE` of an endpoint that doesn't exist answers a 404 without the `error`
+    field
+  - Creating an endpoint while its application is being deleted may answer 500
+    (read in the code, not reproduced)
+- Not verified by anyone: a real Telegram chat, HTTPS in front of the dashboard, a
+  screen reader, browsers other than Chrome, and old and new workers side by side
+  during an upgrade (for the encryption change that must not happen at all, see
+  [running.md](running.md#upgrading-from-a-version-without-encryption))
 
 ## Environment notes
 - GitHub: https://github.com/Ziyadin23/Hookrelay (public).
