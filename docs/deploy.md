@@ -136,9 +136,7 @@ docker compose -f docker-compose.prod.yml up -d     # migrations first, then the
 docker image prune -f                               # deletes the old images
 ```
 
-The backup is there in case an update goes wrong: a migration can't be undone,
-but the database can be [restored](#restore). `pull` and `--pull` fetch newer
-base images, so that fixes in them arrive:
+`pull` and `--pull` fetch newer base images, so that fixes in them arrive:
 without it, nothing ever updates Caddy, which faces the internet.
 
 The order matters. The database migrations run before the new API and worker
@@ -147,6 +145,25 @@ on a database it doesn't understand
 ([an example](running.md#upgrading-from-a-version-without-encryption)). The API
 doesn't answer while it restarts, so whoever sends events has to try again.
 **Never add `-v` to `down`:** it deletes the database and the certificates.
+
+### If an update goes wrong
+
+A migration can't be undone, so go back to the old version **and** to the
+database from before it. Restoring alone is not enough: with the new code still
+there, `up -d` runs the same migration again.
+
+```bash
+git checkout 1a2b3c4   # the commit from before: git reflog shows it below "pull"
+docker compose -f docker-compose.prod.yml build
+docker compose -f docker-compose.prod.yml down
+docker/restore.sh backups/hookrelay-20270101-030000.dump   # made before the update
+docker compose -f docker-compose.prod.yml up -d
+```
+
+Use `down` here, not `stop` as for a plain [restore](#restore), so that `up -d`
+makes new containers from the old images. What was accepted after the dump is
+[lost](#what-you-lose-with-a-restore). The dump is kept for 7 days, so don't wait
+longer. Before the next update, run `git checkout main`.
 
 ## What to watch
 
