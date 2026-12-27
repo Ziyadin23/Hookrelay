@@ -13,11 +13,14 @@ import {
   UpdateApplicationDto,
 } from './dto/application.dto.js';
 
-/** The public shape of an application. The key hash never leaves the database layer. */
+const HOUR_MS = 60 * 60 * 1000;
+
+/** The public shape of an application. The key hashes never leave the database layer. */
 const applicationSelect = {
   id: true,
   name: true,
   apiKeyPrefix: true,
+  previousKeyExpiresAt: true,
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.ApplicationSelect;
@@ -28,6 +31,15 @@ export type ApplicationView = Prisma.ApplicationGetPayload<{
 
 /** Returned only by create and rotate-key: the one time the plaintext key is visible. */
 export type ApplicationWithKey = ApplicationView & { apiKey: string };
+
+/** An overlap that is over is not reported: the replaced key no longer works. */
+function toView(application: ApplicationView): ApplicationView {
+  const { previousKeyExpiresAt } = application;
+  if (previousKeyExpiresAt && previousKeyExpiresAt <= new Date()) {
+    return { ...application, previousKeyExpiresAt: null };
+  }
+  return application;
+}
 
 @Injectable()
 export class ApplicationsService {
@@ -47,7 +59,8 @@ export class ApplicationsService {
       select: applicationSelect,
       ...pageArgs(query, {}), // every application: this list is admin-only
     });
-    return toPage(rows, query.limit);
+    const page = toPage(rows, query.limit);
+    return { ...page, data: page.data.map(toView) };
   }
 
   async get(id: string): Promise<ApplicationView> {
@@ -56,7 +69,7 @@ export class ApplicationsService {
       select: applicationSelect,
     });
     if (!application) throw new NotFoundException('Application not found');
-    return application;
+    return toView(application);
   }
 
   async update(
@@ -64,23 +77,49 @@ export class ApplicationsService {
     dto: UpdateApplicationDto,
   ): Promise<ApplicationView> {
     await this.get(id);
-    return this.prisma.application.update({
+    const application = await this.prisma.application.update({
       where: { id },
       data: dto,
       select: applicationSelect,
     });
+    return toView(application);
   }
 
-  /** Replaces the key. The old key stops working immediately. */
-  async rotateKey(id: string): Promise<ApplicationWithKey> {
-    await this.get(id);
+  /**
+   * Replaces the key. With `keepOldKeyHours`, the replaced one keeps working for
+   * that long; without, every older key stops at once.
+   *
+   * One UPDATE does it all, as for signing secrets (see
+   * EndpointsService.rotateSecret): `previous_api_key_hash = api_key_hash` reads
+   * the key being replaced inside the statement, under the row lock. So two
+   * rotations at once run one after the other, and the second one replaces the
+   * key that the first one made, not the key both of them started from.
+   */
+  async rotateKey(
+    id: string,
+    keepOldKeyHours: number,
+  ): Promise<ApplicationWithKey> {
     const { key, hash, prefix } = generateApiKey();
-    const application = await this.prisma.application.update({
-      where: { id },
-      data: { apiKeyHash: hash, apiKeyPrefix: prefix },
-      select: applicationSelect,
-    });
-    return { ...application, apiKey: key };
+    const now = new Date();
+    const keep = keepOldKeyHours > 0;
+    const until = keep
+      ? new Date(now.getTime() + keepOldKeyHours * HOUR_MS)
+      : null;
+    const rows = await this.prisma.$queryRaw<ApplicationView[]>`
+      UPDATE applications
+      SET previous_api_key_hash = CASE WHEN ${keep} THEN api_key_hash END,
+          previous_key_expires_at = ${until},
+          api_key_hash = ${hash},
+          api_key_prefix = ${prefix},
+          updated_at = ${now}
+      WHERE id = ${id}
+      RETURNING id, name, api_key_prefix AS "apiKeyPrefix",
+                previous_key_expires_at AS "previousKeyExpiresAt",
+                created_at AS "createdAt", updated_at AS "updatedAt"`;
+    if (rows.length === 0) {
+      throw new NotFoundException('Application not found');
+    }
+    return { ...rows[0], apiKey: key };
   }
 
   /**

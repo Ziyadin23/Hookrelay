@@ -276,12 +276,15 @@ describe('what the routes answer', () => {
       auth: adminAuth,
       query: { limit: 1 }, // with a nextCursor
     });
+    await call('post', '/v1/applications/{id}/rotate-key', 200, asAdmin);
+    // And with an overlap, so that the fields about the old key have values.
     const rotated = await call(
       'post',
       '/v1/applications/{id}/rotate-key',
       200,
-      asAdmin,
+      { ...asAdmin, body: { keepOldKeyHours: 1 } },
     );
+    await call('get', '/v1/applications/{id}', 200, asAdmin);
     auth.Authorization = appAuth(rotated.apiKey).Authorization;
 
     // Endpoints of both kinds. `/broken` answers what this test says, and

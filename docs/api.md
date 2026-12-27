@@ -171,6 +171,32 @@ runs on Node's thread pool, two lookups at a time, so two names whose server nev
 answers would hold up every other one
 ([ADR 0012](adr/0012-resolve-host-names-with-c-ares.md)).
 
+## Rotating an API key
+
+`POST /v1/applications/:id/rotate-key` (admin key) answers with a new `apiKey`,
+shown this one time. **The old key stops working at once.** That is what you want
+if a key may have leaked.
+
+To change a key without losing events, keep the old one for a while:
+
+```bash
+curl -s -X POST localhost:3000/v1/applications/<applicationId>/rotate-key \
+  -H "Authorization: Bearer $ADMIN_API_KEY" -H 'content-type: application/json' \
+  -d '{"keepOldKeyHours":24}'
+```
+
+Both keys work until `previousKeyExpiresAt`. `keepOldKeyHours` is 0 to 168 (a
+week). Give your senders the new key within that time.
+`GET /v1/applications/:id` shows `previousKeyExpiresAt` too, and `null` once only
+the new key works.
+
+Only one old key is kept. Rotating again ends an earlier overlap at once, so after
+a leak, one rotation without a body stops every older key.
+
+Send the body as JSON (`content-type: application/json`). Any other body is
+refused, not ignored: ignoring it would stop the old key at once, the opposite of
+what you asked for.
+
 ## Rotating a signing secret
 
 `POST /v1/endpoints/:id/secret/rotate` returns the new `secret` and

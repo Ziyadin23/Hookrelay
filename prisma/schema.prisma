@@ -12,13 +12,17 @@ datasource db {
 
 /// A tenant. Authenticates with an API key; we store only its SHA-256 hash.
 model Application {
-  id           String   @id @default(cuid())
-  name         String
-  apiKeyHash   String   @unique @map("api_key_hash")
+  id                    String    @id @default(cuid())
+  name                  String
+  apiKeyHash            String    @unique @map("api_key_hash")
   /// First characters of the key (e.g. "hr_3fA9k2"), safe to show in UIs.
-  apiKeyPrefix String   @map("api_key_prefix")
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
+  apiKeyPrefix          String    @map("api_key_prefix")
+  /// The key that apiKeyHash replaced, after a rotation with an overlap: it works
+  /// too until previousKeyExpiresAt. A rotation without one clears both.
+  previousApiKeyHash    String?   @unique @map("previous_api_key_hash")
+  previousKeyExpiresAt  DateTime? @map("previous_key_expires_at")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
 
   endpoints Endpoint[]
   events    Event[]

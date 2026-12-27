@@ -59,7 +59,7 @@ removes it. If port 3000 or 3001 is taken, set `DEMO_API_PORT` or
 - Keeps dead letters, disables an endpoint that keeps failing, and **replays** ([replaying](docs/delivery.md#replaying-what-an-endpoint-missed))
 - **Limits** rate and concurrency per endpoint, and ingestion per application ([limits](docs/api.md#limits))
 - **Blocks** requests to private addresses (SSRF) and encrypts stored secrets ([endpoint URLs](docs/api.md#endpoint-urls), [encryption](docs/running.md#encryption-at-rest))
-- Sends to **HTTP URLs and Telegram chats**, and rotates signing secrets with a 24-hour overlap ([API](docs/api.md))
+- Sends to **HTTP URLs and Telegram chats**, and rotates signing secrets and API keys with an overlap ([API](docs/api.md))
 - Has a **dashboard**, OpenAPI docs, statistics, JSON logs with request IDs and Docker images ([running it](docs/running.md))
 
 ## How it works
