@@ -943,6 +943,12 @@ Changes made during Phase 8:
     `previousKeyLastUsedAt` says when the replaced key was last used: written at
     most once a minute, beside the request, and skipped when the row is locked,
     so it never makes a request wait.
+59. **The dependencies are watched** (#162). Dependabot proposes updates once a
+    month, the minor and patch ones of an ecosystem in one pull request; TypeScript
+    7 and new majors of Node, Postgres and Redis are left out. CodeQL scans the
+    TypeScript on pull requests, on `main` and weekly. Actions are pinned to
+    commits. `SECURITY.md` asks for private reports. The Prisma CLI's `mysql2` and
+    `effect` are overridden with patched versions.
 
 ## 9. Known limitations
 

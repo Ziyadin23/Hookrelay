@@ -1,0 +1,72 @@
+# Once a month Dependabot proposes updates, as pull requests that CI checks like
+# any other. Minor and patch updates of one ecosystem come in one pull request; a
+# major update gets one of its own.
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # The Nest CLI and ts-jest can't use TypeScript 7 yet.
+      - dependency-name: typescript
+        versions: ['>=7']
+      # Its major version is Node's, and we run Node 22.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: npm
+    directory: /dashboard
+    schedule:
+      interval: monthly
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: typescript
+        versions: ['>=7']
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+
+  # The base images. The tags (22-alpine, 17-alpine) already take the newest
+  # minor and patch release at every build, and a new major of these three is a
+  # decision: Node changes together with CI and `engines`, and Postgres needs its
+  # data converted. So this has little to propose, until a tag names a version.
+  - package-ecosystem: docker
+    directories: [/, /dashboard]
+    schedule:
+      interval: monthly
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: node
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # With the wildcard: the compose files name them docker.io/library/...
+      - dependency-name: '*postgres'
+        update-types: ['version-update:semver-major']
+      - dependency-name: '*redis'
+        update-types: ['version-update:semver-major']
+
+  # The actions are pinned to commits; Dependabot moves the hash and the version
+  # in the comment behind it.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
