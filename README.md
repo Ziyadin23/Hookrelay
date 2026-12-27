@@ -170,6 +170,12 @@ API scales horizontally. The load test also found and fixed a hot-row lock that
 serialised workers. Details, method and reproduction:
 [`docs/LOAD_TEST.md`](docs/LOAD_TEST.md).
 
+A chaos test sends 100 events/s for a minute while it kills an API process, a
+worker, Postgres or Redis every few seconds. In three runs all 6,000 accepted
+events arrived, none later than 91 s, and a few dozen of them twice. Against a
+build whose reconciler does nothing, the same run lost 402:
+[`docs/CHAOS_TEST.md`](docs/CHAOS_TEST.md).
+
 ## Run it yourself
 
 You need Node 22.19 or newer and Docker (or Podman).
@@ -202,6 +208,7 @@ containers, with the dashboard, and what to set for production:
 | know what it does not do | [Known limitations](docs/limitations.md) |
 | know why it is built this way | [Decision records](docs/adr/README.md), [the plan](docs/PLAN.md) |
 | see how it was load tested | [Load test](docs/LOAD_TEST.md), [database pool](docs/perf/db-pool.md) |
+| know what a crash costs | [Chaos test](docs/CHAOS_TEST.md) |
 
 ## Known limits
 
@@ -224,6 +231,7 @@ containers, with the dashboard, and what to set for production:
 | `npm run check` | What CI's `Lint, typecheck, build, test` check covers: format check, lint, typecheck, build, `openapi:check`, tests (needs `docker compose up -d`) |
 | `npm run openapi` | Rewrite `docs/openapi.json` after changing a route, a request or a response; CI fails while it is out of date |
 | `npm run check:dashboard` | What CI's dashboard job runs (after `npm ci` in `dashboard/`) |
+| `npm run chaos` | Kills the API, workers, Postgres and Redis at random under load and checks that nothing is lost ([chaos test](docs/CHAOS_TEST.md)) |
 | `npm run db:migrate -- --name <change>` | New migration after editing `prisma/schema.prisma`; then `npm run db:generate` |
 | `docker build --target api\|worker\|migrate .` | Images, non-root: `api` and `worker` about 330 MB; `migrate`, which keeps the development tools, about 970 MB |
 | `docker build dashboard` | The dashboard's image (Next.js standalone, non-root) |
@@ -244,7 +252,7 @@ src/
 test/                        integration tests (mock receiver, fake Telegram, real worker)
 scripts/                     the demo service and a demo receiver
 dashboard/                   Next.js dashboard
-loadtest/                    k6 script, measuring sink, cluster harness
+loadtest/                    k6 script, measuring sink, cluster harness, chaos test
 docs/                        guides, plan, progress, decision records, load test
 ```
 

@@ -32,6 +32,7 @@ export default {
       testMatch: [
         '<rootDir>/src/**/*.spec.ts',
         '<rootDir>/scripts/**/*.spec.ts',
+        '<rootDir>/loadtest/**/*.spec.ts',
       ],
     },
     {

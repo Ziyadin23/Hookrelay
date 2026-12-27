@@ -17,5 +17,8 @@ if (cluster.isPrimary) {
       worker?.kill('SIGTERM');
   });
 } else {
-  await import('../dist/main.js');
+  // Not written inside import(), so that the typecheck, which runs before the
+  // build, doesn't look for dist/.
+  const main: string = '../dist/main.js';
+  await import(main);
 }

@@ -20,9 +20,9 @@
     "start:worker:prod": "node dist/worker.js",
     "secrets:encrypt": "node dist/encrypt-secrets.js",
     "demo:receiver": "node scripts/demo-receiver.ts",
-    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\" \"scripts/**/*.ts\" \"dashboard/{app,lib,components,test,e2e}/**/*.{ts,tsx}\"",
-    "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\" \"scripts/**/*.ts\" \"dashboard/{app,lib,components,test,e2e}/**/*.{ts,tsx}\"",
-    "lint": "oxlint --type-aware src/ test/ scripts/",
+    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\" \"scripts/**/*.ts\" \"loadtest/**/*.ts\" \"dashboard/{app,lib,components,test,e2e}/**/*.{ts,tsx}\"",
+    "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\" \"scripts/**/*.ts\" \"loadtest/**/*.ts\" \"dashboard/{app,lib,components,test,e2e}/**/*.{ts,tsx}\"",
+    "lint": "oxlint --type-aware src/ test/ scripts/ loadtest/",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --experimental-vm-modules --no-warnings=ExperimentalWarning node_modules/jest/bin/jest.js --runInBand",
     "test:unit": "npm test -- --selectProjects unit",
@@ -32,6 +32,7 @@
     "db:migrate": "prisma migrate dev",
     "db:generate": "prisma generate",
     "setup:worktree": "node scripts/setup-worktree.ts",
+    "chaos": "npm run build && node loadtest/chaos.ts",
     "postinstall": "prisma generate"
   },
   "dependencies": {

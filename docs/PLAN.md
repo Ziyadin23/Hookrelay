@@ -928,6 +928,13 @@ Changes made during Phase 7:
 
 Changes made during Phase 8:
 
+54. **A chaos test** (#157), which the plan didn't have: `npm run chaos` kills the
+    service's processes, Postgres and Redis at random while events keep coming,
+    and checks that no accepted event is lost. Tests check one crash point at a
+    time, at a moment they choose; this kills at moments nobody chose
+    ([CHAOS_TEST.md](CHAOS_TEST.md)). It takes minutes, so it isn't part of
+    `npm test`.
+
 55. **Hookrelay sends an event when it disables an endpoint** (#158,
     [ADR 0016](adr/0016-an-event-when-an-endpoint-is-disabled.md)): the plan
     disabled it and told nobody. `hookrelay.endpoint.disabled` goes only to
