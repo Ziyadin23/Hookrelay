@@ -338,7 +338,7 @@ async function runChaos(
 
   if (!passed) {
     const examples = await db.query(
-      `SELECT d.event_id, d.id, d.status, d.attempt_count, d.next_attempt_at, d.last_error
+      `SELECT d.event_id, d.id, d.status, d.attempt_count, d.next_attempt_at::text, d.last_error
        FROM deliveries d
        WHERE d.status <> 'SUCCEEDED' OR d.event_id = ANY($1) LIMIT 5`,
       [result.lost],
