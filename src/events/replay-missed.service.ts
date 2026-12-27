@@ -10,6 +10,7 @@ import { DeliveryStatus } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { REPLAY_PRIORITY } from '../queue/queue.constants.js';
 import { EventsService } from './events.service.js';
+import { isSubscribed } from './subscription.js';
 
 /** How many events one call looks at. Chosen by measuring: see ADR 0013. */
 export const REPLAY_BATCH_SIZE = 500;
@@ -128,10 +129,7 @@ export class ReplayMissedService {
   ): Promise<string[]> {
     const { eventTypes } = endpoint;
     const wanted = events.filter(
-      (event) =>
-        !event.isTest &&
-        // [] means "all types"
-        (eventTypes.length === 0 || eventTypes.includes(event.eventType)),
+      (event) => !event.isTest && isSubscribed(eventTypes, event.eventType),
     );
     // Read after the events: one that is being ingested right now was either
     // not seen above, or is seen here with its delivery.
