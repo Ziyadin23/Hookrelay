@@ -2,6 +2,7 @@ import {
   CanActivate,
   ExecutionContext,
   Injectable,
+  Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -15,6 +16,7 @@ import type {
   AuthenticatedApplication,
   AuthenticatedRequest,
 } from './authenticated-request.js';
+import { recordReplacedKeyUse } from './replaced-key-use.js';
 
 /**
  * Authenticates an application by its API key and attaches it to the request.
@@ -22,6 +24,8 @@ import type {
  */
 @Injectable()
 export class ApiKeyGuard implements CanActivate {
+  private readonly logger = new Logger(ApiKeyGuard.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -52,15 +56,31 @@ export class ApiKeyGuard implements CanActivate {
    * rotation lasts. Only asked when no current key matches, so a normal request
    * still takes one query. A wrong key takes two index lookups.
    */
-  private findByPreviousKey(
+  private async findByPreviousKey(
     hash: string,
   ): Promise<AuthenticatedApplication | null> {
-    return this.prisma.application.findUnique({
+    const application = await this.prisma.application.findUnique({
       where: {
         previousApiKeyHash: hash,
         previousKeyExpiresAt: { gt: new Date() },
       },
-      select: { id: true, name: true },
+      select: { id: true, name: true, previousKeyLastUsedAt: true },
     });
+    if (!application) return null;
+    const { previousKeyLastUsedAt, ...found } = application;
+    // Beside the request, not before it: the request neither waits for the
+    // write nor fails with it.
+    recordReplacedKeyUse(
+      this.prisma,
+      found.id,
+      hash,
+      previousKeyLastUsedAt,
+    ).catch((error: unknown) => {
+      this.logger.warn(
+        { applicationId: found.id, error: String(error) },
+        'could not record the use of a replaced API key',
+      );
+    });
+    return found;
   }
 }

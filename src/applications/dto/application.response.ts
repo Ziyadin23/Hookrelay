@@ -6,6 +6,11 @@ export class ApplicationResponse {
   apiKeyPrefix: string;
   /** Until when the replaced key works too; null if only the current one does. */
   previousKeyExpiresAt: Date | null;
+  /**
+   * When the replaced key was last used, written at most once a minute. Null if
+   * it has not been used since that rotation, or if only the current key works.
+   */
+  previousKeyLastUsedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }

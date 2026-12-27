@@ -1,4 +1,5 @@
 import { generateApiKey, hashApiKey } from '../src/auth/api-key.js';
+import { recordReplacedKeyUse } from '../src/auth/replaced-key-use.js';
 import { holdTransaction, waitForBlockedQuery } from './helpers/pg-locks.js';
 import {
   adminAuth,
@@ -8,6 +9,7 @@ import {
   resetDatabase,
   TestContext,
 } from './helpers/test-app.js';
+import { waitFor } from './helpers/wait-for.js';
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -192,6 +194,143 @@ describe('Rotating an API key', () => {
     expect(previousKeyExpiresAt).toBeNull();
     expect(await statuses(first, second, third)).toEqual([401, 401, 200]);
     expect((await row()).previousApiKeyHash).toBeNull();
+  });
+
+  describe('when the old key was last used', () => {
+    const lastUsed = async () => (await row()).previousKeyLastUsedAt;
+    /** The time is written after the answer, so a test waits for it. */
+    const written = () => waitFor(lastUsed);
+    /** Holds the application's row with `lock`, as another transaction would. */
+    const holdRow = (lock = 'FOR UPDATE') =>
+      holdTransaction(ctx.prisma, (tx) =>
+        tx.$queryRawUnsafe(
+          `SELECT id FROM applications WHERE id = $1 ${lock}`,
+          id,
+        ),
+      );
+
+    beforeEach(() => rotate({ keepOldKeyHours: 24 }));
+
+    it('is null until the old key is used; the new key does not count', async () => {
+      const { apiKey } = await rotate({ keepOldKeyHours: 24 });
+      await statuses(apiKey);
+
+      expect((await application()).previousKeyLastUsedAt).toBeNull();
+    });
+
+    it('is written when the old key is used, and leaves updatedAt alone', async () => {
+      const { updatedAt } = await application();
+      const before = Date.now();
+      expect(await statuses(first)).toEqual([200]);
+
+      const time = (await written())!;
+      expect(time.getTime()).toBeGreaterThanOrEqual(before);
+      expect(time.getTime()).toBeLessThanOrEqual(Date.now());
+      const after = await application();
+      expect(after.previousKeyLastUsedAt).toBe(time.toISOString());
+      expect(after.updatedAt).toBe(updatedAt);
+    });
+
+    it('is written again once it is more than a minute old', async () => {
+      const twoMinutesAgo = new Date(Date.now() - 120_000);
+      await ctx.prisma.application.update({
+        where: { id },
+        data: { previousKeyLastUsedAt: twoMinutesAgo },
+      });
+      await statuses(first);
+
+      await waitFor(async () => (await lastUsed())! > twoMinutesAgo);
+    });
+
+    it('starts again at null with the next rotation', async () => {
+      await statuses(first);
+      await written();
+      await rotate({ keepOldKeyHours: 24 });
+
+      expect((await application()).previousKeyLastUsedAt).toBeNull();
+    });
+
+    it('is not shown once the overlap is over', async () => {
+      await statuses(first);
+      await written();
+      await ctx.prisma.application.update({
+        where: { id },
+        data: { previousKeyExpiresAt: new Date(Date.now() - 1000) },
+      });
+
+      expect((await application()).previousKeyLastUsedAt).toBeNull();
+    });
+
+    it('never makes a request wait, even while the row is locked', async () => {
+      const { commit, done } = await holdRow();
+      // More requests than the API has database connections (10): writes that
+      // queued for the row would take all of them.
+      const many = Array<string>(20).fill(first);
+      expect(await statuses(...many)).toEqual(many.map(() => 200));
+      commit();
+      await done;
+
+      await statuses(first);
+      await written();
+    });
+
+    it('does not keep a process from shutting down while the row is locked', async () => {
+      const other = await createTestApp();
+      const { commit, done } = await holdRow();
+      await other.http().get('/v1/endpoints').set(appAuth(first)).expect(200);
+      await other.app.close();
+      commit();
+      await done;
+    });
+
+    describe('the write itself', () => {
+      /** As a request that read `lastUsedAt` null would write it, at `at`. */
+      const use = (at = new Date()) =>
+        recordReplacedKeyUse(ctx.prisma, id, hashApiKey(first), null, at);
+
+      it('writes at most once a minute, whatever the caller has read', async () => {
+        const start = Date.now();
+
+        expect(await use(new Date(start))).toBe(1);
+        expect(await use(new Date(start + 59_000))).toBe(0);
+        expect(await use(new Date(start + 61_000))).toBe(1);
+      });
+
+      it('writes once for many calls at the same moment', async () => {
+        const rows = await Promise.all(Array.from({ length: 20 }, () => use()));
+
+        expect(rows.filter((count) => count === 1)).toHaveLength(1);
+      });
+
+      // What a rotation or a rename holds on the row.
+      it.each(['FOR UPDATE', 'FOR NO KEY UPDATE'])(
+        'passes over a row held %s, without waiting',
+        async (lock) => {
+          const { commit, done } = await holdRow(lock);
+
+          expect(await use()).toBe(0);
+          commit();
+          await done;
+        },
+      );
+
+      // The lock that every accepted event holds on its application's row: a
+      // sender that is busy with the old key must still be noticed.
+      it('is not held off by events being accepted', async () => {
+        const { commit, done } = await holdRow('FOR KEY SHARE');
+
+        expect(await use()).toBe(1);
+        commit();
+        await done;
+      });
+
+      it('does nothing for a key that is no longer the replaced one', async () => {
+        await rotate({ keepOldKeyHours: 24 });
+
+        expect(await use()).toBe(0);
+        expect(await lastUsed()).toBeNull();
+      });
+    });
   });
 
   describe('twice at the same moment', () => {
