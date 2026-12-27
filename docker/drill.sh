@@ -35,13 +35,15 @@ engine=${project[0]}
 tmp=$(mktemp -d)
 
 cleanup() {
+  local status=$?
+  # What the containers said, however the drill failed.
+  [ "$status" = 0 ] || "${compose[@]}" logs --tail 40 api worker backup >&2 || true
   "${compose[@]}" down -v --remove-orphans >"$tmp/down.log" 2>&1 || cat "$tmp/down.log" >&2
   rm -rf "${tmp:?}" "${BACKUP_DIR:?}"
 }
 trap cleanup EXIT
 fail() {
   echo "FAIL: $*" >&2
-  "${compose[@]}" logs --tail 40 api worker backup >&2 || true
   exit 1
 }
 # until_ok WHAT SECONDS COMMAND...
@@ -74,6 +76,7 @@ id_of() { jq -r .id <<<"${1% *}"; }
 status_of() { get -o /dev/null -w '%{http_code}' "$api/v1/events/$1"; }
 delivered() { [ "$(get "$api/v1/events/$1" | jq -r '.deliveries[0].status')" = SUCCEEDED ]; }
 restore() { COMPOSE="${project[*]}" docker/restore.sh "$dump"; }
+sleeping() { [ "$(sql -c "SELECT count(*) FROM pg_stat_activity WHERE query = 'SELECT pg_sleep(120)'")" = 1 ]; }
 
 echo '== start a copy of the server setup'
 "${compose[@]}" up -d api worker backup receiver
@@ -130,6 +133,7 @@ if restore 2>"$tmp/refused"; then fail 'it restored while the API was running'; 
 grep -q 'API or the worker is running' "$tmp/refused" || fail "$(cat "$tmp/refused")"
 "${compose[@]}" stop api
 "${compose[@]}" exec -d postgres psql -U hookrelay -c 'SELECT pg_sleep(120)'
+until_ok 'a connection is open' 30 sleeping
 if restore 2>"$tmp/refused"; then fail 'it restored with a connection open'; fi
 grep -q 'still connected' "$tmp/refused" || fail "$(cat "$tmp/refused")"
 
