@@ -31,6 +31,15 @@ SWE student who must be able to explain every design decision in interviews.
   `(deliveryId, attemptNumber)` unique constraint.
 - Enqueue only **after** the DB transaction commits. The reconciler covers lost
   enqueues.
+- Add delivery jobs only through `DeliveryQueue.enqueue`, which gives them their
+  priority (ADR 0015). Waiting ones are in BullMQ's `prioritized` set, so
+  `getWaitingCount()` doesn't count them.
+- Endpoint secrets and bot tokens are encrypted (ADR 0011): write them with
+  `SecretCipher.encrypt(value, applicationId)` and read them with `decrypt`, never
+  straight from the column.
+- Look up customers' host names only through `createDnsResolver()` (ADR 0012),
+  never `dns.lookup`: libuv runs only two of those at a time. Tests play the name
+  server with `test/helpers/fake-dns-server.ts`.
 - Every tenant-scoped query filters by `applicationId`. Another tenant's resource
   returns 404.
 - Delivery guarantee is at-least-once. `webhook-id` = event ID, stable across
@@ -65,11 +74,24 @@ SWE student who must be able to explain every design decision in interviews.
 
 - `podman compose --profile app up -d --build` runs the whole stack in containers.
   `compose down` also stops postgres/redis (data stays in the volume).
+- `docker compose -f docker-compose.demo.yml up --build` runs the demo, with its own
+  data and keys.
+- After changing a route, a DTO or a response: `npm run openapi`, and commit
+  `docs/openapi.json` (CI fails while it is stale). A new route also needs a response
+  class (`*.response.ts`) and a call in `test/openapi.e2e-spec.ts`.
+- Don't run Prettier on `docs/*.md` or `dashboard/app/globals.css`: `npm run format`
+  doesn't cover them, and it rewrites unrelated lines.
 
 - `dashboard/` is a separate Next.js 16 package (own package.json and
   lockfile): `npm run lint|test|build|typecheck` inside it. Route params are
   Promises. Mutations are Server Actions in `app/actions.ts`. The API key is
   only read in `lib/api.ts` (`server-only`).
+- The dashboard's login is checked in `lib/api.ts`, so a new page or action needs
+  nothing else. `redirect()` works by throwing: a `catch` around an API call must let
+  it through.
+- Dashboard pages must work without JavaScript: no `loading.tsx` (it sends the page
+  in a hidden block), links through `PageLink`, colours as variables in `globals.css`
+  (tests check the last two).
 - Screenshots: Orca's embedded browser may not paint when its window is hidden,
   so use `google-chrome --headless=new --screenshot=...` instead of bringing the
   window forward.
@@ -117,6 +139,7 @@ SWE student who must be able to explain every design decision in interviews.
 - Integration tests that need delivery boot the real worker in-process
   (`createTestWorker()`), point endpoints at `MockReceiver`, and poll with
   `waitFor()`. Never use a fixed sleep.
+- In tests, use 400 for "any permanent failure": a 410 disables the endpoint.
 - Prisma, Postgres and BullMQ live until `onApplicationShutdown`. Anything that
   must finish on shutdown runs earlier (BullMQ workers close in
   `onModuleDestroy`).
