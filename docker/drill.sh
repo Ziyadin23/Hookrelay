@@ -144,6 +144,9 @@ echo '== lose the database'
 
 echo '== restore, and start again'
 restore | tee "$tmp/restore.log"
+# Column statistics: pg_restore writes none, so they come from ANALYZE.
+[ "$(sql -c "SELECT count(*) > 0 FROM pg_stats WHERE tablename = 'events'")" = t ] ||
+  fail 'the restored database has no planner statistics'
 "${compose[@]}" up -d api worker backup receiver
 until_ok 'the API is ready' 120 curl -sf -o /dev/null "$api/health/ready"
 

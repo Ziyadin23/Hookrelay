@@ -64,6 +64,8 @@ restore() {
   dropdb --if-exists restoring
   createdb restoring
   pg_restore --exit-on-error --dbname=restoring "$file"
+  # A dump carries no planner statistics: without them, queries plan blind.
+  psql -d restoring -qc ANALYZE
   dropdb --if-exists "$PGDATABASE"
   psql -d postgres -qc "ALTER DATABASE restoring RENAME TO $PGDATABASE"
   log "restored $1 in $(($(date +%s) - start)) s"
