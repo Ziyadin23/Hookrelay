@@ -60,12 +60,13 @@ restore() {
     exit 1
   }
   # Into a new database first: if that fails, the old one is as it was.
+  start=$(date +%s)
   dropdb --if-exists restoring
   createdb restoring
   pg_restore --exit-on-error --dbname=restoring "$file"
   dropdb --if-exists "$PGDATABASE"
   psql -d postgres -qc "ALTER DATABASE restoring RENAME TO $PGDATABASE"
-  log "restored $1"
+  log "restored $1 in $(($(date +%s) - start)) s"
 }
 
 case ${1:-} in

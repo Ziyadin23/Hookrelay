@@ -1,0 +1,25 @@
+# What docker/drill.sh adds to docker-compose.prod.yml: a receiver to deliver to,
+# the API on this machine only, and private addresses, which is where the
+# receiver is. Never use it for a real server.
+services:
+  api:
+    environment:
+      ALLOW_PRIVATE_URLS: 'true'
+    ports:
+      - '127.0.0.1:${DRILL_API_PORT:-3917}:3000'
+
+  worker:
+    environment:
+      ALLOW_PRIVATE_URLS: 'true'
+
+  # Prints the webhook-id of everything it gets, and answers 200.
+  receiver:
+    image: docker.io/library/node:22-alpine
+    command:
+      - node
+      - -e
+      - |
+        require('node:http').createServer((request, response) => {
+          console.log('got', request.headers['webhook-id']);
+          response.end();
+        }).listen(4000);
