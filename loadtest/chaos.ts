@@ -297,11 +297,11 @@ async function runChaos(
   const result = compare(accepted, receiver.received);
   const notSucceeded = unfinished.rows.reduce((sum, row) => sum + row.n, 0);
   // Every request had a key of its own and was tried until it got an answer, so
-  // the database has to hold exactly one event for each.
+  // the database has to hold exactly one event for each of them.
   const passed =
     result.lost.length === 0 &&
     notSucceeded === 0 &&
-    stored.rows[0].n === accepted.size;
+    stored.rows[0].n === sent.length;
 
   const counts = PARTS.map(
     (part) => `${part} x${kills.filter((k) => k.part === part).length}`,
