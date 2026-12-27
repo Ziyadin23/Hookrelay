@@ -9,3 +9,4 @@ src/generated
 dashboard/node_modules
 dashboard/.next
 *.tsbuildinfo
+backups

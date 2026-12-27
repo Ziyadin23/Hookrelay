@@ -9,3 +9,6 @@ coverage/
 src/generated/
 .next/
 next-env.d.ts
+
+# Backups of a server's database (docker-compose.prod.yml)
+backups/

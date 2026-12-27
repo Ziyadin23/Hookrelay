@@ -86,6 +86,35 @@ services:
     restart: unless-stopped
     logging: *logging
 
+  # A dump of the database once a day into a folder on this machine, kept for a
+  # week, and the restore (docker/backup.sh, docs/deploy.md).
+  backup:
+    image: docker.io/library/postgres:17-alpine
+    entrypoint: [sh, /usr/local/bin/backup.sh]
+    command: [schedule]
+    # An init process passes `stop` on to the script at once, not after 10 s.
+    init: true
+    environment:
+      PGHOST: postgres
+      PGUSER: hookrelay
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env, for example with openssl rand -hex 24}
+      PGDATABASE: hookrelay
+      BACKUP_EVERY_HOURS: ${BACKUP_EVERY_HOURS:-24}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-7}
+    volumes:
+      - ./docker/backup.sh:/usr/local/bin/backup.sh:ro,z
+      - ${BACKUP_DIR:-./backups}:/backups:z
+    depends_on:
+      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD', 'sh', '/usr/local/bin/backup.sh', 'check']
+      interval: 30s
+      timeout: 10s
+      start_period: 1m
+    logging: *logging
+
   # One-shot: it runs the migrations and exits, and api and worker wait for it to
   # complete successfully, so it has no restart policy.
   migrate:
