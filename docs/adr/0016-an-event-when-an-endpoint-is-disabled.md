@@ -11,7 +11,8 @@ send messages, to a Telegram chat too.
 ## Decision
 When Hookrelay disables an endpoint, it stores an event
 `hookrelay.endpoint.disabled` for the same application. From there it is an
-ordinary event: signed, retried, in the attempt log.
+ordinary event: signed, retried, in the attempt log. Only a Telegram chat shows
+it differently, as sentences instead of JSON.
 
 - **In the transaction that disables the endpoint.** The event and its
   deliveries are written there, and the jobs are added after the commit (a

@@ -1,3 +1,4 @@
+import { endpointDisabledMessage } from './endpoint-disabled-event.js';
 import type { EnvelopeSource } from './envelope.js';
 
 /** Telegram rejects messages longer than this. */
@@ -10,13 +11,15 @@ const TRUNCATED = '\n… (truncated)';
  * and payloads are arbitrary JSON.
  */
 export function formatTelegramMessage(event: EnvelopeSource): string {
-  const text = [
-    `🔔 ${event.eventType}`,
-    `id: ${event.id}`,
-    `at: ${event.createdAt.toISOString()}`,
-    '',
-    JSON.stringify(event.payload, null, 2),
-  ].join('\n');
+  const text =
+    endpointDisabledMessage(event) ??
+    [
+      `🔔 ${event.eventType}`,
+      `id: ${event.id}`,
+      `at: ${event.createdAt.toISOString()}`,
+      '',
+      JSON.stringify(event.payload, null, 2),
+    ].join('\n');
   if (text.length <= TELEGRAM_MAX_MESSAGE_LENGTH) return text;
   let cut = text.slice(0, TELEGRAM_MAX_MESSAGE_LENGTH - TRUNCATED.length);
   // slice() counts UTF-16 units, so it can cut an emoji in half. A lone

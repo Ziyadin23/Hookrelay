@@ -10,6 +10,7 @@ import {
 } from '../events/subscription.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { EndpointType } from '../generated/prisma/enums.js';
+import type { EnvelopeSource } from './envelope.js';
 
 /** What of the disabled endpoint goes into the event. No secret is read. */
 export const disabledEndpointSelect = {
@@ -45,6 +46,30 @@ export function endpointDisabledPayload(
     reason,
     disabledAt: disabledAt.toISOString(),
   };
+}
+
+/**
+ * The event for a chat, where a person reads it: sentences instead of JSON.
+ * Null for any other event, and for one of this type with another payload (a
+ * producer can send that too).
+ */
+export function endpointDisabledMessage(event: EnvelopeSource): string | null {
+  if (event.eventType !== ENDPOINT_DISABLED_EVENT_TYPE) return null;
+  const { endpointId, destination, description, reason } = (event.payload ??
+    {}) as Record<string, unknown>;
+  if (typeof endpointId !== 'string' || typeof reason !== 'string') return null;
+
+  const name =
+    typeof description === 'string' && description ? `“${description}”` : '';
+  const address = typeof destination === 'string' ? destination : '';
+  // By its name and address; by its id if it has neither.
+  const endpoint =
+    name && address ? `${name} (${address})` : name || address || endpointId;
+  return [
+    `⚠️ Hookrelay disabled the endpoint ${endpoint}.`,
+    `Reason: ${reason}.`,
+    `at: ${event.createdAt.toISOString()}`,
+  ].join('\n');
 }
 
 /**

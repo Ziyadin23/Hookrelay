@@ -253,6 +253,27 @@ describe('The event about a disabled endpoint', () => {
       expect(requestsTo('/alerts')[0].rawBody).not.toContain('AAHfake');
     });
 
+    it('to a Telegram chat: in sentences', async () => {
+      await orderEndpoint('/gone', { description: 'Warehouse' });
+      await createEndpoint({
+        type: 'TELEGRAM',
+        telegram: {
+          botToken: '123456789:AAHfakeTokenForTestsOnly_abcdefghij',
+          chatId: '-1001234567890',
+        },
+        eventTypes: [ENDPOINT_DISABLED_EVENT_TYPE],
+      });
+
+      await send();
+      await waitFor(async () => telegram.requests.length === 1);
+
+      expect(
+        (JSON.parse(telegram.requests[0].rawBody) as { text: string }).text,
+      ).toContain(
+        `disabled the endpoint “Warehouse” (${receiver.url}/gone).\nReason: ${GONE_REASON}.`,
+      );
+    });
+
     it('not to an endpoint subscribed to everything, to another type or of another application', async () => {
       await orderEndpoint('/gone');
       await createEndpoint({ url: `${receiver.url}/all` });
