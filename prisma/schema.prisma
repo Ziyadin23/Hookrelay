@@ -62,7 +62,7 @@ model Endpoint {
   /// Encrypted like `secret`: a rotation copies the stored value across.
   previousSecret          String?      @map("previous_secret")
   previousSecretExpiresAt DateTime?    @map("previous_secret_expires_at")
-  /// Empty array = subscribed to all event types.
+  /// Empty array = subscribed to all event types except hookrelay.endpoint.disabled.
   eventTypes              String[]     @default([]) @map("event_types")
   enabled                 Boolean      @default(true)
   disabledReason          String?      @map("disabled_reason")
