@@ -17,6 +17,10 @@ twice**, so receivers must deduplicate on `webhook-id`
 impossible without the receiver joining our transaction
 ([ADR 0003](adr/0003-at-least-once.md)).
 
+A [chaos test](CHAOS_TEST.md) checks this under load: it kills the API, the
+workers, Postgres and Redis while events keep coming, and no accepted event was
+lost.
+
 **No ordering guarantee.** Retries mean event 2 can arrive before event 1. Use the
 payload's own data or the envelope `timestamp` if order matters.
 
