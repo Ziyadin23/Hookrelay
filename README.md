@@ -228,6 +228,12 @@ containers, with the dashboard, and what to set for production:
 | `docker build --target api\|worker\|migrate .` | Images, non-root: `api` and `worker` about 330 MB; `migrate`, which keeps the development tools, about 970 MB |
 | `docker build dashboard` | The dashboard's image (Next.js standalone, non-root) |
 
+`package.json` overrides `effect` and `mysql2`, which the Prisma CLI pins at
+versions with known security advisories. `npm audit` still reports `glob` and
+`minimatch`, through Jest, ts-jest and the Nest CLI. Those tools only work on
+this project's own files, and the `api` and `worker` images don't contain them
+(`npm audit --omit=dev` finds nothing).
+
 ```
 src/
   main.ts / worker.ts        two entry points, one codebase
