@@ -195,7 +195,8 @@ npm run start:worker:dev          # in a second terminal: the worker
 
 Then [send your first event](docs/api.md#a-first-event). To run all of it in
 containers, with the dashboard, and what to set for production:
-[Running Hookrelay](docs/running.md).
+[Running Hookrelay](docs/running.md). On a server of your own, with HTTPS:
+[Put it on a server](docs/deploy.md).
 
 ## Documentation
 
@@ -205,6 +206,7 @@ containers, with the dashboard, and what to set for production:
 | receive webhooks and check their signatures | [Receiving webhooks](docs/receiving-webhooks.md) |
 | know when it retries, gives up or disables an endpoint | [How delivery works](docs/delivery.md) |
 | run it: settings, containers, health checks, dashboard, encryption | [Running Hookrelay](docs/running.md) |
+| put it on a server with HTTPS, and update it | [Put it on a server](docs/deploy.md) |
 | know what it does not do | [Known limitations](docs/limitations.md) |
 | know why it is built this way | [Decision records](docs/adr/README.md), [the plan](docs/PLAN.md) |
 | see how it was load tested | [Load test](docs/LOAD_TEST.md), [database pool](docs/perf/db-pool.md) |

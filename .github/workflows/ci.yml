@@ -174,3 +174,23 @@ jobs:
       - name: Stop the demo and remove its data
         if: always()
         run: docker compose -f docker-compose.demo.yml down --volumes
+      # The server setup (docker-compose.prod.yml, docs/deploy.md), on the layers
+      # the demo has just built. The names end in .localhost, so Caddy signs their
+      # certificates itself.
+      - name: Start the server setup and check it through Caddy
+        id: server
+        run: |
+          cp .env.prod.example .env
+          set_env() { sed -i "s|^$1=.*|$1=$2|" .env; }
+          set_env API_DOMAIN api.localhost
+          set_env DASHBOARD_DOMAIN hooks.localhost
+          set_env ADMIN_API_KEY "$(openssl rand -hex 32)"
+          set_env SECRETS_ENCRYPTION_KEY "$(openssl rand -base64 32)"
+          set_env POSTGRES_PASSWORD "$(openssl rand -hex 24)"
+          set_env REDIS_PASSWORD "$(openssl rand -hex 24)"
+          set_env DASHBOARD_PASSWORD "$(openssl rand -hex 24)"
+          docker compose -f docker-compose.prod.yml up -d --build --wait --wait-timeout 300
+          docker/check-prod.sh
+      - name: Logs of the server setup
+        if: failure() && steps.server.conclusion == 'failure'
+        run: docker compose -f docker-compose.prod.yml logs --no-color --timestamps

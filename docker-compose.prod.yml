@@ -1,0 +1,176 @@
+# Hookrelay on a server, with HTTPS. docs/deploy.md goes through it step by step.
+#
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+# It stands on its own: its own project name, volumes and network, so it never
+# shares data with docker-compose.yml. Only Caddy can be reached from outside.
+# Every secret comes from .env (.env.prod.example) and there is no default: until
+# it is set, compose says which one is missing and starts nothing.
+name: hookrelay-prod
+
+# Docker keeps what a container prints for ever unless told otherwise.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: '3'
+
+services:
+  # The only way in. It gets a certificate for each name and renews it, redirects
+  # HTTP to HTTPS and passes requests on (docker/caddy/Caddyfile).
+  caddy:
+    image: docker.io/library/caddy:2-alpine
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN in .env to the host name of the API, such as api.example.com}
+      DASHBOARD_DOMAIN: ${DASHBOARD_DOMAIN:?set DASHBOARD_DOMAIN in .env to the host name of the dashboard, such as hooks.example.com}
+      HTTP_PORT: ${HTTP_PORT:-80}
+      HTTPS_PORT: ${HTTPS_PORT:-443}
+    # The same number outside and inside: Caddy redirects to the port it listens
+    # on. UDP on the second one is HTTP/3.
+    ports:
+      - '${HTTP_PORT:-80}:${HTTP_PORT:-80}'
+      - '${HTTPS_PORT:-443}:${HTTPS_PORT:-443}'
+      - '${HTTPS_PORT:-443}:${HTTPS_PORT:-443}/udp'
+    volumes:
+      - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro,z
+      # The certificates and Caddy's own CA. Keep them: a certificate authority
+      # limits how often it issues one, so asking again after every restart can
+      # lock a name out for days.
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [api, dashboard]
+    restart: unless-stopped
+    logging: *logging
+
+  postgres:
+    image: docker.io/library/postgres:17-alpine
+    environment:
+      POSTGRES_USER: hookrelay
+      # Read when the database is created, not later: docs/deploy.md says how to
+      # change it.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env, for example with openssl rand -hex 24}
+      POSTGRES_DB: hookrelay
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U hookrelay']
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
+    logging: *logging
+
+  redis:
+    image: docker.io/library/redis:7-alpine
+    # AOF: queued jobs survive a restart. noeviction: BullMQ breaks if Redis
+    # throws keys away to make room.
+    command:
+      - redis-server
+      - --appendonly
+      - 'yes'
+      - --maxmemory-policy
+      - noeviction
+      - --requirepass
+      - ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env, for example with openssl rand -hex 24}
+    # For redis-cli in the health check.
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env, for example with openssl rand -hex 24}
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      # redis-cli exits 0 when Redis refuses it, so look at the answer.
+      test: ['CMD-SHELL', 'redis-cli ping | grep -q PONG']
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
+    logging: *logging
+
+  # One-shot: it runs the migrations and exits, and api and worker wait for it to
+  # complete successfully, so it has no restart policy.
+  migrate:
+    build: { context: ., target: migrate }
+    image: hookrelay-prod-migrate
+    environment:
+      DATABASE_URL: postgresql://hookrelay:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env, for example with openssl rand -hex 24}@postgres:5432/hookrelay
+    depends_on:
+      postgres: { condition: service_healthy }
+    logging: *logging
+
+  api:
+    build: { context: ., target: api }
+    image: hookrelay-prod-api
+    # The same settings as in docker-compose.yml (src/config/compose-env.spec.ts
+    # keeps them in step), except that the passwords are yours and private
+    # addresses are never allowed. Passwords go into a URL, so letters and digits
+    # only.
+    environment: &app-env
+      DATABASE_URL: postgresql://hookrelay:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env, for example with openssl rand -hex 24}@postgres:5432/hookrelay
+      REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env, for example with openssl rand -hex 24}@redis:6379
+      ADMIN_API_KEY: ${ADMIN_API_KEY:?set ADMIN_API_KEY in .env, for example with openssl rand -hex 32}
+      SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:?set SECRETS_ENCRYPTION_KEY in .env, for example with openssl rand -base64 32}
+      SECRETS_ENCRYPTION_KEY_PREVIOUS: ${SECRETS_ENCRYPTION_KEY_PREVIOUS:-}
+      # Fixed, whatever .env says: no endpoint may point at a private address.
+      ALLOW_PRIVATE_URLS: 'false'
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      RETRY_SCHEDULE: ${RETRY_SCHEDULE:-5s,5m,30m,2h,5h,10h}
+      DELIVERY_TIMEOUT_MS: ${DELIVERY_TIMEOUT_MS:-10000}
+      ENDPOINT_DISABLE_THRESHOLD: ${ENDPOINT_DISABLE_THRESHOLD:-5}
+      DATABASE_POOL_SIZE: ${DATABASE_POOL_SIZE:-0}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-10}
+      ENDPOINT_MAX_CONCURRENCY: ${ENDPOINT_MAX_CONCURRENCY:-5}
+      INGEST_RATE_LIMIT_PER_SECOND: ${INGEST_RATE_LIMIT_PER_SECOND:-100}
+      MAX_ENDPOINTS_PER_APPLICATION: ${MAX_ENDPOINTS_PER_APPLICATION:-1000}
+      EVENT_RETENTION_DAYS: ${EVENT_RETENTION_DAYS:-30}
+    depends_on: &app-deps
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    restart: unless-stopped
+    # Liveness, and stated here as well as in the Dockerfile (Podman's images drop
+    # it), as in docker-compose.yml.
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:3000/health || exit 1']
+      interval: 10s
+      timeout: 3s
+      start_period: 10s
+    logging: *logging
+
+  worker:
+    build: { context: ., target: worker }
+    image: hookrelay-prod-worker
+    environment: *app-env
+    depends_on: *app-deps
+    restart: unless-stopped
+    # Time to finish in-flight deliveries after SIGTERM (default is 10s).
+    stop_grace_period: 30s
+    healthcheck:
+      test: ['CMD', 'node', 'dist/worker-healthcheck.js']
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 2
+    logging: *logging
+
+  dashboard:
+    build: { context: ./dashboard }
+    image: hookrelay-prod-dashboard
+    environment:
+      HOOKRELAY_API_URL: http://api:3000
+      # One application's API key. There is none before the first start
+      # (docs/deploy.md): until then the dashboard says so.
+      HOOKRELAY_API_KEY: ${HOOKRELAY_API_KEY:-}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:?set DASHBOARD_PASSWORD in .env, 12 letters and digits or more, for example with openssl rand -hex 16}
+    depends_on: [api]
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:3001/health || exit 1']
+      interval: 10s
+      timeout: 3s
+      start_period: 10s
+    logging: *logging
+
+volumes:
+  postgres-data:
+  redis-data:
+  caddy-data:
+  caddy-config:

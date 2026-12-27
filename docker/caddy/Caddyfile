@@ -1,0 +1,22 @@
+# Caddy's configuration on a server (docker-compose.prod.yml).
+#
+# For each host name below it gets a certificate and renews it by itself, and
+# answers HTTP with a redirect to HTTPS. For a name ending in .localhost the
+# certificate comes from a certificate authority of its own, so the same file
+# works on a laptop. It passes the Host header on as the browser sent it and adds
+# X-Forwarded-Proto and X-Forwarded-Host, which the dashboard needs.
+{
+	# Where plain HTTP arrives. Only interesting when the ports are changed.
+	http_port {$HTTP_PORT}
+}
+
+{$API_DOMAIN}:{$HTTPS_PORT} {
+	# Browsers then use HTTPS for this name for a year, without trying HTTP first.
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy api:3000
+}
+
+{$DASHBOARD_DOMAIN}:{$HTTPS_PORT} {
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy dashboard:3001
+}

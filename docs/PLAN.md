@@ -941,6 +941,14 @@ Changes made during Phase 8:
     endpoints that name it, so an empty `eventTypes` no longer means literally
     every type. It is written with the disabling (a transactional outbox).
 
+56. **A compose file for a server** (#159): `docker-compose.prod.yml` puts Caddy
+    in front, which gets the certificates and is the only service with published
+    ports. Postgres and Redis have passwords, every secret is required,
+    `ALLOW_PRIVATE_URLS` is fixed to `false` and every container's log has a
+    limit. The steps are in [deploy.md](deploy.md), and CI starts the file and
+    checks it through Caddy (`docker/check-prod.sh`). The plan stopped at a
+    compose file for development.
+
 58. **An API key can be replaced with an overlap** (#161,
     [ADR 0006](adr/0006-api-key-hashing.md)). `rotate-key` takes an optional
     `keepOldKeyHours` (0 to 168). Without it the old key stops at once, as before.
