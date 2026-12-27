@@ -10,7 +10,7 @@ export class EndpointResponse {
   /** TELEGRAM endpoints only. The bot token is never returned. */
   telegramChatId: string | null;
   description: string | null;
-  /** The event types it receives; an empty list means all of them. */
+  /** The event types it receives; an empty list means all of them except `hookrelay.endpoint.disabled`. */
   eventTypes: string[];
   enabled: boolean;
   /** Why it was disabled: by you, or after failures or a 410 Gone. */

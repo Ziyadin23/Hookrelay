@@ -95,6 +95,41 @@ key, a key named `__proto__`, and a number out of range (such as `1e999`). They
 are 4xx and not 5xx because a producer retries a 5xx, and would send the same
 event again and again.
 
+## When Hookrelay disables an endpoint
+
+Hookrelay disables an endpoint after five dead letters in a row, or a
+`410 Gone`. To be told, create an endpoint that names the event type
+`hookrelay.endpoint.disabled`, for example a Telegram chat:
+
+```bash
+curl -s -X POST localhost:3000/v1/endpoints \
+  -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
+  -d '{"type":"TELEGRAM","telegram":{"botToken":"123456789:AAH...","chatId":"-1001234567890"},"eventTypes":["hookrelay.endpoint.disabled"]}'
+```
+
+The event's `data`:
+
+```json
+{
+  "endpointId": "cm5xq2k3a0001",
+  "destination": "https://example.com/webhooks",
+  "description": "Warehouse",
+  "reason": "Auto-disabled after 5 consecutive failed deliveries",
+  "disabledAt": "2026-12-27T12:00:00.000Z"
+}
+```
+
+- Only endpoints that **name** the type get it. An empty `eventTypes` (every
+  type) does not include it, so that a receiver that doesn't know it can't be
+  disabled because of it. For every event and this one too, create two
+  endpoints.
+- `destination` is the URL without its user info, query and fragment, which may
+  hold a token; for a Telegram endpoint it is the chat ID. A token in the URL's
+  **path** stays in it.
+- `description` is `null` if the endpoint has none.
+- How it is delivered: [Being told that an endpoint was
+  disabled](delivery.md#being-told-that-an-endpoint-was-disabled).
+
 ## Test events
 
 `POST /v1/endpoints/:id/test` stores an event of type `hookrelay.test` with the

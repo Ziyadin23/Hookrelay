@@ -1,4 +1,4 @@
-import { isSubscribed } from './subscription.js';
+import { ENDPOINT_DISABLED_EVENT_TYPE, isSubscribed } from './subscription.js';
 
 describe('isSubscribed', () => {
   it.each([
@@ -13,5 +13,18 @@ describe('isSubscribed', () => {
     [['Order.Paid'], 'order.paid', false],
   ])('eventTypes %j, event %s: %s', (eventTypes, eventType, expected) => {
     expect(isSubscribed(eventTypes, eventType)).toBe(expected);
+  });
+
+  describe(ENDPOINT_DISABLED_EVENT_TYPE, () => {
+    it.each([
+      [[], false], // "all types" leaves it out
+      [['order.paid'], false],
+      [[ENDPOINT_DISABLED_EVENT_TYPE], true],
+      [['order.paid', ENDPOINT_DISABLED_EVENT_TYPE], true],
+    ])('eventTypes %j: %s', (eventTypes, expected) => {
+      expect(isSubscribed(eventTypes, ENDPOINT_DISABLED_EVENT_TYPE)).toBe(
+        expected,
+      );
+    });
   });
 });

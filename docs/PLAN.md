@@ -166,7 +166,7 @@ model Endpoint {
   url                 String
   description         String?
   secret              String    // "whsec_<base64>"; stored encrypted (ADR 0011)
-  eventTypes          String[]  @map("event_types") // empty array = all types
+  eventTypes          String[]  @map("event_types") // empty array = all types (§5.8: one exception)
   enabled             Boolean   @default(true)
   disabledReason      String?   @map("disabled_reason")
   disabledAt          DateTime? @map("disabled_at")
@@ -367,7 +367,7 @@ event for ever.
    limit, see below) → validate.
 2. **In one DB transaction:** insert the `Event` and a `Delivery` row for every
    enabled endpoint of this app that subscribes to the type
-   (`eventTypes` is empty or contains it).
+   (`eventTypes` is empty or contains it; §5.8 has the one exception).
 3. **After commit:** `queue.addBulk` one job per delivery,
    `{ deliveryId, attemptNumber: 1 }`, no delay.
 4. Respond `202` with the event.
@@ -604,6 +604,13 @@ SUCCEEDED delivery resets the counter to 0. This counts failed *events*
 same transaction, whatever the counter says, with a reason that names the 410.
 The update only matches while the endpoint still has the URL that answered, so a
 late 410 from an old URL can't disable one that was fixed and re-enabled.
+
+*Added in #158:* the transaction that disables an endpoint also stores an event
+`hookrelay.endpoint.disabled` and its deliveries, to the endpoints that name that
+type (an empty `eventTypes` does not include it). The jobs are added after the
+commit. The disabling and the event are behind a savepoint, so that a failure to
+store the event can't cost the record of the attempt
+([ADR 0016](adr/0016-an-event-when-an-endpoint-is-disabled.md), deviation 55).
 
 ### 5.9 Per-endpoint concurrency limit: leases in Redis
 
@@ -921,6 +928,12 @@ Changes made during Phase 7:
 
 Changes made during Phase 8:
 
+55. **Hookrelay sends an event when it disables an endpoint** (#158,
+    [ADR 0016](adr/0016-an-event-when-an-endpoint-is-disabled.md)): the plan
+    disabled it and told nobody. `hookrelay.endpoint.disabled` goes only to
+    endpoints that name it, so an empty `eventTypes` no longer means literally
+    every type. It is written with the disabling (a transactional outbox).
+
 58. **An API key can be replaced with an overlap** (#161,
     [ADR 0006](adr/0006-api-key-hashing.md)). `rotate-key` takes an optional
     `keepOldKeyHours` (0 to 168). Without it the old key stops at once, as before.
@@ -962,8 +975,8 @@ login at all (#130) and secrets stored in plain text (#123).
 
 Resolved with the proposed defaults: podman-compose for local containers, the admin
 key for applications, replay semantics as in §4, 3xx = permanent, **full jitter**
-(trade-off documented in an ADR), empty `eventTypes` = all events, and the default
-branch renamed to `main`.
+(trade-off documented in an ADR), empty `eventTypes` = all events (one exception
+since #158: deviation 55), and the default branch renamed to `main`.
 
 Additions beyond the spec, each small and useful in an interview or demo:
 

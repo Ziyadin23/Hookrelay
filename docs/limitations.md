@@ -7,6 +7,9 @@ For anyone who is deciding whether to use Hookrelay: what it does not do.
   write to the database, and event payloads are not encrypted
   ([Encryption at rest](running.md#encryption-at-rest)).
 - **No ordering** between events ([Guarantees](delivery.md#guarantees)).
+- **A token in a URL's path is repeated** in the event about a disabled endpoint
+  ([what it contains](api.md#when-hookrelay-disables-an-endpoint)): only the user
+  info, query and fragment of the URL are left out.
 - **Large integers lose precision.** The API reads the body with `JSON.parse`, so
   an integer beyond 2^53 can be rounded to the nearest number a JavaScript double
   holds before we store it: `12345678901234567890` is delivered as
