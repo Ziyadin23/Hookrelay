@@ -62,7 +62,8 @@ npm start -- -H 127.0.0.1    # this machine only
 process's environment, and are read on the server each time a page is built.
 
 Set a password (above) and put HTTPS in front, with a reverse proxy, before
-anyone else can reach it. The proxy has to pass on the `Host` the browser asked
+anyone else can reach it. [The server setup](../docs/deploy.md) does that with
+Caddy. The proxy has to pass on the `Host` the browser asked
 for (nginx: `proxy_set_header Host $http_host;`, or set `X-Forwarded-Host`):
 Next.js refuses a form whose `Origin` is another host, so the login would fail with
 "Something went wrong".

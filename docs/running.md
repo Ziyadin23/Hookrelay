@@ -2,7 +2,7 @@
 
 For whoever runs Hookrelay, on a laptop or on a server. The first start is in the
 [README](../README.md#run-it-yourself); this page says what to watch out for
-after that.
+after that. A server, with HTTPS: [Put it on a server](deploy.md).
 
 ## Settings
 
@@ -40,7 +40,8 @@ containers below use the service names.
 the migrations, the **API** (port 3000), the **worker** and the **dashboard**
 (<http://localhost:3001>, this machine only). Only the API's port 3000 is
 published on every interface, because it is the one meant to be reached, and it
-has its own API-key authentication.
+has its own API-key authentication. All of it speaks plain HTTP. On a server, use
+`docker-compose.prod.yml` instead ([Put it on a server](deploy.md)).
 
 The dashboard needs two things in `.env`: `HOOKRELAY_API_KEY`, an application's
 key ([step 1 of the walkthrough](api.md#a-first-event)), and
@@ -132,9 +133,9 @@ says what to set, and shows no data. Behind a proxy with its own login,
 
 For a production build: `npm run build && npm start` (port 3001). It listens on
 every interface and speaks plain HTTP, so put HTTPS in front before anyone else
-can reach it (or keep it to this machine: `npm start -- -H 127.0.0.1`). What the
-login protects against, and what a proxy has to pass on:
-[`dashboard/README.md`](../dashboard/README.md).
+can reach it, as [the server setup](deploy.md) does (or keep it to this machine:
+`npm start -- -H 127.0.0.1`). What the login protects against, and what a proxy
+has to pass on: [`dashboard/README.md`](../dashboard/README.md).
 
 To redo the pictures in `docs/images/`: take them from the
 [demo](../README.md#try-it) about five minutes after it starts, in a browser
