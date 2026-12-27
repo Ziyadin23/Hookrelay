@@ -32,10 +32,11 @@ updates:
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
 
-  # The base images. The tags (22-alpine, 17-alpine) already take the newest
-  # minor and patch release at every build, and a new major of these three is a
-  # decision: Node changes together with CI and `engines`, and Postgres needs its
-  # data converted. So this has little to propose, until a tag names a version.
+  # The images, in the Dockerfiles and in the compose files below. A tag like
+  # 22-alpine already points at the newest minor and patch release, and a new
+  # major of Node, Postgres or Redis is a decision: Node changes together with CI
+  # and `engines`, and Postgres needs its data converted. So these two entries
+  # have little to propose: other images, and tags that name a full version.
   - package-ecosystem: docker
     directories: [/, /dashboard]
     schedule:
