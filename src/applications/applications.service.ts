@@ -133,10 +133,16 @@ export class ApplicationsService {
    * Cascades to endpoints, events, deliveries and attempts. The application's
    * deliveries are deleted first and the application after, in one transaction:
    * the worker's lock order (delivery row, then endpoint row), so the delete
-   * cannot deadlock with a worker recording a failure (see
-   * EndpointsService.remove). What is left for the cascade then locks endpoint
-   * rows, event rows and the application row, none of which a worker holds
-   * while waiting for a delivery row.
+   * waits behind a worker that is recording a failure (see
+   * EndpointsService.remove).
+   *
+   * A delivery created after the first statement can still deadlock the two, as
+   * described there, and here in a second way too: a worker that disables an
+   * endpoint locks the endpoint's row and then the application's, and the delete
+   * takes them the other way round. If the delete is the victim of that one, it
+   * is answered 503 and the caller asks again. If the worker is, it goes back to
+   * its savepoint and still records the attempt, with the endpoint left enabled
+   * (see DeliveryAttemptService.disableEndpoint).
    */
   async remove(id: string): Promise<void> {
     await this.get(id);
