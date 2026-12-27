@@ -21,6 +21,8 @@ model Application {
   /// too until previousKeyExpiresAt. A rotation without one clears both.
   previousApiKeyHash    String?   @unique @map("previous_api_key_hash")
   previousKeyExpiresAt  DateTime? @map("previous_key_expires_at")
+  /// Written at most once a minute, and only for requests with the previous key.
+  previousKeyLastUsedAt DateTime? @map("previous_key_last_used_at")
   createdAt             DateTime  @default(now()) @map("created_at")
   updatedAt             DateTime  @updatedAt @map("updated_at")
 

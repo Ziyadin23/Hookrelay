@@ -1878,6 +1878,12 @@
             "nullable": true,
             "description": "Until when the replaced key works too; null if only the current one does."
           },
+          "previousKeyLastUsedAt": {
+            "format": "date-time",
+            "type": "string",
+            "nullable": true,
+            "description": "When the replaced key was last used, written at most once a minute. Null if\nit has not been used since that rotation, or if only the current key works."
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -1893,6 +1899,7 @@
           "name",
           "apiKeyPrefix",
           "previousKeyExpiresAt",
+          "previousKeyLastUsedAt",
           "createdAt",
           "updatedAt"
         ]
@@ -1916,6 +1923,12 @@
             "nullable": true,
             "description": "Until when the replaced key works too; null if only the current one does."
           },
+          "previousKeyLastUsedAt": {
+            "format": "date-time",
+            "type": "string",
+            "nullable": true,
+            "description": "When the replaced key was last used, written at most once a minute. Null if\nit has not been used since that rotation, or if only the current key works."
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -1930,6 +1943,7 @@
           "name",
           "apiKeyPrefix",
           "previousKeyExpiresAt",
+          "previousKeyLastUsedAt",
           "createdAt",
           "updatedAt"
         ]

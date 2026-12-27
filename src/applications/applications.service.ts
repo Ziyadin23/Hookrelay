@@ -21,6 +21,7 @@ const applicationSelect = {
   name: true,
   apiKeyPrefix: true,
   previousKeyExpiresAt: true,
+  previousKeyLastUsedAt: true,
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.ApplicationSelect;
@@ -36,7 +37,11 @@ export type ApplicationWithKey = ApplicationView & { apiKey: string };
 function toView(application: ApplicationView): ApplicationView {
   const { previousKeyExpiresAt } = application;
   if (previousKeyExpiresAt && previousKeyExpiresAt <= new Date()) {
-    return { ...application, previousKeyExpiresAt: null };
+    return {
+      ...application,
+      previousKeyExpiresAt: null,
+      previousKeyLastUsedAt: null,
+    };
   }
   return application;
 }
@@ -109,12 +114,14 @@ export class ApplicationsService {
       UPDATE applications
       SET previous_api_key_hash = CASE WHEN ${keep} THEN api_key_hash END,
           previous_key_expires_at = ${until},
+          previous_key_last_used_at = NULL,
           api_key_hash = ${hash},
           api_key_prefix = ${prefix},
           updated_at = ${now}
       WHERE id = ${id}
       RETURNING id, name, api_key_prefix AS "apiKeyPrefix",
                 previous_key_expires_at AS "previousKeyExpiresAt",
+                previous_key_last_used_at AS "previousKeyLastUsedAt",
                 created_at AS "createdAt", updated_at AS "updatedAt"`;
     if (rows.length === 0) {
       throw new NotFoundException('Application not found');

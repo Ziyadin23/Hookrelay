@@ -276,14 +276,28 @@ describe('what the routes answer', () => {
       auth: adminAuth,
       query: { limit: 1 }, // with a nextCursor
     });
-    await call('post', '/v1/applications/{id}/rotate-key', 200, asAdmin);
-    // And with an overlap, so that the fields about the old key have values.
+    const first = await call(
+      'post',
+      '/v1/applications/{id}/rotate-key',
+      200,
+      asAdmin,
+    );
+    // And with an overlap, with the old key used once, so that the fields
+    // about the old key have values.
     const rotated = await call(
       'post',
       '/v1/applications/{id}/rotate-key',
       200,
       { ...asAdmin, body: { keepOldKeyHours: 1 } },
     );
+    await call('get', '/v1/endpoints', 200, { auth: appAuth(first.apiKey) });
+    await waitFor(async () => {
+      const { previousKeyLastUsedAt } =
+        await api.prisma.application.findUniqueOrThrow({
+          where: { id: shop.id },
+        });
+      return previousKeyLastUsedAt;
+    });
     await call('get', '/v1/applications/{id}', 200, asAdmin);
     auth.Authorization = appAuth(rotated.apiKey).Authorization;
 
