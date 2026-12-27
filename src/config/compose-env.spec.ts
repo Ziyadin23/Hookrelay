@@ -10,7 +10,8 @@ import { EnvironmentVariables } from './env.validation.js';
  * `.env.example` but never reached the containers (#63).
  *
  * Also guards what docker-compose.demo.yml promises: a project of its own,
- * reachable from this machine only.
+ * reachable from this machine only. And what docker-compose.prod.yml promises a
+ * server: every secret required, only Caddy published.
  */
 
 /** `.env.example` keys that are deliberately NOT in `app-env`, and why. */
@@ -22,14 +23,17 @@ const EXCLUDED: Record<string, string> = {
 const read = (path: string) =>
   readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
 
+const COMPOSE = '../../docker-compose.yml';
+const DEMO = '../../docker-compose.demo.yml';
+const PROD = '../../docker-compose.prod.yml';
+
 /** The `KEY: value` lines under `environment: &app-env`, as raw strings. */
-function readAppEnv(): Record<string, string> {
-  const lines = read('../../docker-compose.yml').split('\n');
+function readAppEnv(file = COMPOSE): Record<string, string> {
+  const lines = read(file).split('\n');
   const indentOf = (line: string) => line.length - line.trimStart().length;
 
   const start = lines.findIndex((line) => line.includes('&app-env'));
-  if (start === -1)
-    throw new Error('no "&app-env" block in docker-compose.yml');
+  if (start === -1) throw new Error(`no "&app-env" block in ${file}`);
 
   const entries: Record<string, string> = {};
   for (const line of lines.slice(start + 1)) {
@@ -43,8 +47,8 @@ function readAppEnv(): Record<string, string> {
 }
 
 /** The variables a service takes from `.env`: every `${NAME...}` in its lines. */
-function takesFromEnv(service: string): string[] {
-  const text = serviceLines(service).join('\n');
+function takesFromEnv(service: string, file = COMPOSE): string[] {
+  const text = serviceLines(service, file).join('\n');
   return [...text.matchAll(/\$\{([A-Z_][A-Z0-9_]*)/g)].map((match) => match[1]);
 }
 
@@ -113,9 +117,6 @@ describe('docker-compose.yml app-env vs .env.example', () => {
   });
 });
 
-const COMPOSE = '../../docker-compose.yml';
-const DEMO = '../../docker-compose.demo.yml';
-
 /** The lines of one service (everything indented under its name). */
 function serviceLines(name: string, file = COMPOSE): string[] {
   const lines = read(file).split('\n');
@@ -141,6 +142,14 @@ function publishedPorts(name: string, file = COMPOSE): string[] {
     ports.push(match[1]);
   }
   return ports;
+}
+
+/** The names at two spaces of indent, between `services:` and `volumes:`. */
+function serviceNames(file = COMPOSE): string[] {
+  const block = read(file)
+    .split(/^services:$/m)[1]
+    .split(/^volumes:$/m)[0];
+  return [...block.matchAll(/^ {2}([a-z]+):$/gm)].map((match) => match[1]);
 }
 
 describe('docker-compose.yml published ports', () => {
@@ -243,6 +252,9 @@ describe('docker-compose.yml health checks vs the Dockerfile', () => {
     [DEMO, 'worker', '../../Dockerfile'],
     [DEMO, 'dashboard', DASHBOARD],
     [DEMO, 'demo', '../../Dockerfile'],
+    [PROD, 'api', '../../Dockerfile'],
+    [PROD, 'worker', '../../Dockerfile'],
+    [PROD, 'dashboard', DASHBOARD],
   ])('%s states the same check for %s', (compose, service, dockerfile) => {
     expect(composeHealthcheck(service, compose)).toEqual(
       dockerfileHealthcheck(service, dockerfile),
@@ -252,10 +264,7 @@ describe('docker-compose.yml health checks vs the Dockerfile', () => {
 
 describe('docker-compose.demo.yml', () => {
   const text = read(DEMO);
-  /** The names at two spaces of indent, between `services:` and `volumes:`. */
-  const services = [
-    ...text.split(/^volumes:$/m)[0].matchAll(/^ {2}([a-z]+):$/gm),
-  ].map((match) => match[1]);
+  const services = serviceNames(DEMO);
 
   it('is a project of its own, so it shares no data with the others', () => {
     expect(text).toMatch(/^name: hookrelay-demo$/m);
@@ -303,5 +312,177 @@ describe('docker-compose.demo.yml', () => {
       '${DEMO_API_PORT:-3000}',
       '${DEMO_DASHBOARD_PORT:-3001}',
     ]);
+  });
+});
+
+/** What a server must set. There is no default that would work by accident. */
+const REQUIRED = [
+  'API_DOMAIN',
+  'DASHBOARD_DOMAIN',
+  'ADMIN_API_KEY',
+  'SECRETS_ENCRYPTION_KEY',
+  'POSTGRES_PASSWORD',
+  'REDIS_PASSWORD',
+  'DASHBOARD_PASSWORD',
+];
+
+/** `.env.example` keys that the server's file does NOT take from .env, and why. */
+const NOT_ON_A_SERVER: Record<string, string> = {
+  ...EXCLUDED,
+  DASHBOARD_LOGIN: 'on a server the dashboard always asks for a password',
+};
+
+describe('docker-compose.prod.yml', () => {
+  const text = read(PROD);
+  const services = serviceNames(PROD);
+  const appEnv = readAppEnv(PROD);
+  const devExample = dotenv.parse(read('../../.env.example'));
+  const prodExample = dotenv.parse(read('../../.env.prod.example'));
+  /** Every `${NAME...}` in the file, with the rule that follows the name. */
+  const used = [...text.matchAll(/\$\{([A-Z_][A-Z0-9_]*)(:?[-?])?/g)].map(
+    ([, name, rule]) => ({ name, rule }),
+  );
+  const usedNames = [...new Set(used.map(({ name }) => name))];
+
+  it('is a project of its own, so it shares no data with the others', () => {
+    expect(text).toMatch(/^name: hookrelay-prod$/m);
+    expect(services).toEqual([
+      'caddy',
+      'postgres',
+      'redis',
+      'migrate',
+      'api',
+      'worker',
+      'dashboard',
+    ]);
+  });
+
+  it('publishes nothing but Caddy', () => {
+    const published = services.flatMap((name) =>
+      publishedPorts(name, PROD).map((port) => `${name} ${port}`),
+    );
+
+    // The same number outside and inside: Caddy redirects to the port it
+    // listens on. UDP is HTTP/3.
+    expect(published).toEqual([
+      'caddy ${HTTP_PORT:-80}:${HTTP_PORT:-80}',
+      'caddy ${HTTPS_PORT:-443}:${HTTPS_PORT:-443}',
+      'caddy ${HTTPS_PORT:-443}:${HTTPS_PORT:-443}/udp',
+    ]);
+  });
+
+  it.each(REQUIRED)('refuses to start without %s, and says so', (name) => {
+    expect(text).toContain('${' + name + ':?set ' + name + ' in .env');
+    expect(used).not.toContainEqual({ name, rule: ':-' });
+  });
+
+  // A bare ${NAME} is empty when .env forgets it, without a word.
+  it('has no variable that could be silently empty', () => {
+    const bare = used.filter(({ rule }) => rule === undefined);
+
+    expect(bare.filter(({ name }) => !REQUIRED.includes(name))).toEqual([]);
+  });
+
+  it('never lets an endpoint reach a private address', () => {
+    expect(appEnv.ALLOW_PRIVATE_URLS).toBe("'false'");
+  });
+
+  it('gives the API and worker what docker-compose.yml gives them', () => {
+    const dev = readAppEnv(COMPOSE);
+
+    expect(Object.keys(appEnv).sort()).toEqual(Object.keys(dev).sort());
+    // What can be tuned has the same default in both.
+    const tunable = Object.entries(dev).filter(([, value]) =>
+      value.includes(':-'),
+    );
+    for (const [key, value] of tunable) {
+      if (key === 'ALLOW_PRIVATE_URLS') continue; // fixed on a server
+      expect([key, appEnv[key]]).toEqual([key, value]);
+    }
+  });
+
+  it('passes every .env.example key to a container, or excludes it on purpose', () => {
+    const dashboard = takesFromEnv('dashboard', PROD);
+    const missing = Object.keys(devExample).filter(
+      (key) =>
+        !(key in appEnv) &&
+        !dashboard.includes(key) &&
+        !(key in NOT_ON_A_SERVER),
+    );
+
+    expect(missing).toEqual([]);
+  });
+
+  it('documents what it takes from .env, and nothing else', () => {
+    const documented = [
+      ...Object.keys(prodExample),
+      ...Object.keys(devExample),
+    ];
+
+    expect(usedNames.filter((name) => !documented.includes(name))).toEqual([]);
+    expect(
+      Object.keys(prodExample).filter((key) => !usedNames.includes(key)),
+    ).toEqual([]);
+  });
+
+  // `cp .env.prod.example .env` and forgetting a value must stop compose.
+  it('leaves every required value blank in .env.prod.example', () => {
+    for (const name of REQUIRED) {
+      expect([name, prodExample[name]]).toEqual([name, '']);
+    }
+  });
+
+  it('keeps queued jobs, never lets Redis drop keys, and asks for a password', () => {
+    const redis = serviceLines('redis', PROD).join('\n');
+
+    expect(redis).toMatch(/- --appendonly\n\s+- 'yes'/);
+    expect(redis).toMatch(/- --maxmemory-policy\n\s+- noeviction/);
+    expect(redis).toMatch(/- --requirepass\n\s+- \$\{REDIS_PASSWORD:\?/);
+  });
+
+  it('restarts everything but the one-shot migrate job', () => {
+    for (const name of services) {
+      const lines = serviceLines(name, PROD);
+      if (name === 'migrate') {
+        expect(lines.join('\n')).not.toContain('restart:');
+      } else {
+        expect([name, lines]).toEqual([
+          name,
+          expect.arrayContaining(['    restart: unless-stopped']),
+        ]);
+      }
+    }
+  });
+
+  it('caps the log of every container', () => {
+    expect(text).toMatch(/^x-logging: &logging$/m);
+    expect(text).toMatch(/^ {4}max-size: \S+$/m);
+    expect(text).toMatch(/^ {4}max-file: '\d+'$/m);
+    for (const name of services) {
+      expect([name, serviceLines(name, PROD)]).toEqual([
+        name,
+        expect.arrayContaining(['    logging: *logging']),
+      ]);
+    }
+  });
+
+  // The images have to be copyable to a server that can't build them.
+  it('names every image it builds after the project', () => {
+    const built = services.filter((name) =>
+      serviceLines(name, PROD).some((line) => line.startsWith('    build:')),
+    );
+
+    expect(built).toEqual(['migrate', 'api', 'worker', 'dashboard']);
+    for (const name of built) {
+      expect(serviceLines(name, PROD)).toContain(
+        `    image: hookrelay-prod-${name}`,
+      );
+    }
+  });
+
+  it('gives the worker time to finish what it is sending', () => {
+    expect(serviceLines('worker', PROD)).toContain(
+      '    stop_grace_period: 30s',
+    );
   });
 });
