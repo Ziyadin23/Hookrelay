@@ -737,7 +737,7 @@ and that is documented. The issue keeps the event-driven design.
     default rate for a TELEGRAM endpoint is 1 message a second (60 a minute): to a
     busy group Telegram will answer 429, which the delivery retries
 - A third suspicion of that review, that slow name lookups fill libuv's thread
-  pool, was confirmed and fixed in phase 7 (#125). Its other half, that file
+  pool, was confirmed and fixed in Phase 7 (#125). Its other half, that file
   operations would be delayed too, did not hold
 - Known limits written down in round 4: a raised or removed rate limit reaches a
   waiting backlog only as its reserved slots come
@@ -751,7 +751,7 @@ and that is documented. The issue keeps the event-driven design.
 - The 1,603 failed `POST /v1/events` seen once during the #44 load test were not
   reproduced in 10 runs at any pool size (`perf/db-pool.md`). Probably a stall of
   the shared machine or database; not proven
-- Known from phase 7 and left as it is:
+- Known from Phase 7 and left as it is:
   - A `429` with `Retry-After` whose record Postgres refuses is sent again after
     the usual pause for a refused record (2.5 to 5 s the first time), whatever the
     receiver asked for
