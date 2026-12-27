@@ -53,8 +53,11 @@ restore() {
     [ "$tries" -lt 60 ] || { echo 'Postgres does not answer.' >&2; exit 1; }
     sleep 1
   done
+  # Clients only: an autovacuum worker is listed under the database too, and
+  # Postgres ends it by itself when the database is dropped.
   others=$(psql -d postgres -Atc "SELECT count(*) FROM pg_stat_activity
-    WHERE datname = '$PGDATABASE' AND pid <> pg_backend_pid()")
+    WHERE datname = '$PGDATABASE' AND pid <> pg_backend_pid()
+      AND backend_type = 'client backend'")
   [ "$others" = 0 ] || {
     echo "Something is still connected to the database ($others connections). Stop it first." >&2
     exit 1
