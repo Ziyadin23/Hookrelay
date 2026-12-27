@@ -147,6 +147,8 @@ model Application {
   name         String
   apiKeyHash   String   @unique @map("api_key_hash")
   apiKeyPrefix String   @map("api_key_prefix") // e.g. "hr_3fA9k2", shown in UIs
+  previousApiKeyHash   String?   @unique @map("previous_api_key_hash") // overlap of a rotation
+  previousKeyExpiresAt DateTime? @map("previous_key_expires_at")
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
@@ -294,7 +296,7 @@ with `Authorization: Bearer <key>`.
 | POST | `/v1/applications` | admin | Returns the plaintext API key **once** |
 | GET | `/v1/applications` | admin | Paginated |
 | GET | `/v1/applications/:id` | admin | |
-| POST | `/v1/applications/:id/rotate-key` | admin | Issues a new key; the old one stops working *(addition)* |
+| POST | `/v1/applications/:id/rotate-key` | admin | Issues a new key; the old one stops working at once, or keeps working for the body's `keepOldKeyHours` (0 to 168) *(addition; overlap: #161)* |
 | PATCH | `/v1/applications/:id` | admin | Rename |
 | DELETE | `/v1/applications/:id` | admin | Cascades |
 | POST | `/v1/endpoints` | app | Returns the endpoint, including its secret |
@@ -915,6 +917,15 @@ Changes made during Phase 7:
     about 10 s. Every job now has a BullMQ priority level: new work 1, a bulk
     replay 2, and one level down (10 at most) each time a job finds its endpoint
     full ([ADR 0015](adr/0015-a-backlog-goes-last.md)).
+
+Changes made during Phase 8:
+
+58. **An API key can be replaced with an overlap** (#161,
+    [ADR 0006](adr/0006-api-key-hashing.md)). `rotate-key` takes an optional
+    `keepOldKeyHours` (0 to 168). Without it the old key stops at once, as before.
+    With it, the replaced key works too until `previousKeyExpiresAt`. Its hash is
+    kept in a second column, and the guard reads that column only when no current
+    key matches, so a normal request costs the same as before.
 
 ## 9. Known limitations
 
