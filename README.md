@@ -212,6 +212,7 @@ containers, with the dashboard, and what to set for production:
 | know why it is built this way | [Decision records](docs/adr/README.md), [the plan](docs/PLAN.md) |
 | see how it was load tested | [Load test](docs/LOAD_TEST.md), [database pool](docs/perf/db-pool.md) |
 | know what a crash costs | [Chaos test](docs/CHAOS_TEST.md) |
+| report a security problem, privately | [Security policy](SECURITY.md) |
 
 ## Known limits
 
