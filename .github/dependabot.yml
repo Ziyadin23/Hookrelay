@@ -11,9 +11,6 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
-      prisma-major:
-        patterns: [prisma, '@prisma/*']
-        update-types: [major]
       nestjs-major:
         patterns: ['@nestjs/*']
         update-types: [major]
@@ -21,6 +18,12 @@ updates:
       # The Nest CLI and ts-jest can't use TypeScript 7 yet.
       - dependency-name: typescript
         versions: ['>=7']
+      # Prisma 8 is built on other packages (@prisma/orm-*) and has no released
+      # @prisma/client yet: moving to it is a migration to plan, not an update.
+      - dependency-name: prisma
+        versions: ['>=8']
+      - dependency-name: '@prisma/*'
+        versions: ['>=8']
       # Its major version is Node's, and we run Node 22.
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
