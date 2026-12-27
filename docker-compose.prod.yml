@@ -159,7 +159,7 @@ services:
       # One application's API key. There is none before the first start
       # (docs/deploy.md): until then the dashboard says so.
       HOOKRELAY_API_KEY: ${HOOKRELAY_API_KEY:-}
-      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:?set DASHBOARD_PASSWORD in .env, 12 characters or more}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:?set DASHBOARD_PASSWORD in .env, 12 letters and digits or more, for example with openssl rand -hex 16}
     depends_on: [api]
     restart: unless-stopped
     healthcheck:

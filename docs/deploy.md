@@ -111,7 +111,9 @@ In the dashboard, open **Endpoints**, then **New endpoint**, and give it the
 address of something on the internet that takes `POST` requests over HTTPS. No
 receiver yet? A site such as <https://webhook.site> gives you an address and shows
 what arrives there. It is someone else's service, so send it only test data.
-Addresses on this server or in a private network are refused.
+Private addresses, such as `localhost`, the other containers or your private
+network, are refused. The server's own public name is not private, so it is
+accepted.
 
 On the endpoint's page, press **Send test event**. The page of that event shows
 the attempt and what the receiver answered.
@@ -124,11 +126,15 @@ the signature: [Receiving webhooks](receiving-webhooks.md).
 
 ```bash
 cd Hookrelay && git pull
-docker compose -f docker-compose.prod.yml build     # the old version keeps running
+docker compose -f docker-compose.prod.yml pull caddy postgres redis
+docker compose -f docker-compose.prod.yml build --pull   # the old version keeps running
 docker compose -f docker-compose.prod.yml down      # stops everything; your data stays
 docker compose -f docker-compose.prod.yml up -d     # migrations first, then the new processes
 docker image prune -f                               # deletes the old images
 ```
+
+`pull` and `--pull` fetch newer base images, so that fixes in them arrive:
+without it, nothing ever updates Caddy, which faces the internet.
 
 The order matters. The database migrations run before the new API and worker
 start, and by then the old ones have to be stopped, so that no old process works
@@ -166,25 +172,30 @@ docker compose -f docker-compose.prod.yml exec postgres \
 
 then in `.env`, then `up -d`. For `SECRETS_ENCRYPTION_KEY`, follow
 [Changing the key](running.md#changing-the-key), with `-f docker-compose.prod.yml`
-in each `docker compose` command.
+in each `docker compose` command. An application's API key is changed through the
+API, and the old one can keep working for a while:
+[Rotating an API key](api.md#rotating-an-api-key). If it is the dashboard's, put
+the new one in `.env` and run `up -d`.
 
 ## If the server is too small to build the images
 
-Build them on your own computer, which must have the same kind of processor as
-the server, and copy them over:
+You can tell by a build that stops with `Killed`, or with exit code 137: the
+memory ran out. Then build on your own computer, which must have the same kind
+of processor as the server, and copy the images over:
 
 ```bash
-docker build --target api -t hookrelay-prod-api .
-docker build --target worker -t hookrelay-prod-worker .
-docker build --target migrate -t hookrelay-prod-migrate .
-docker build -t hookrelay-prod-dashboard dashboard
+docker build --pull --target api -t hookrelay-prod-api .
+docker build --pull --target worker -t hookrelay-prod-worker .
+docker build --pull --target migrate -t hookrelay-prod-migrate .
+docker build --pull -t hookrelay-prod-dashboard dashboard
 docker save hookrelay-prod-api hookrelay-prod-worker hookrelay-prod-migrate hookrelay-prod-dashboard |
   gzip | ssh you@your-server 'gunzip | docker load'
 ```
 
 On the server, start them without `--build`:
 `docker compose -f docker-compose.prod.yml up -d`. To update, build and copy
-first, then on the server `git pull`, `down` and `up -d`.
+first, then on the server `git pull`, `pull caddy postgres redis`, `down` and
+`up -d`.
 
 ## Try it on your own computer
 

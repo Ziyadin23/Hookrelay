@@ -7,7 +7,9 @@
 #   docker/check-prod.sh                              # or, with Podman:
 #   COMPOSE='podman compose' docker/check-prod.sh
 #
-# Needs curl and jq. It reads .env, and deletes the application it creates.
+# Needs curl and jq. It reads .env, and deletes the application it creates. It
+# restarts the dashboard twice: with that application's key, then with the one in
+# .env again.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck disable=SC1091
@@ -24,9 +26,14 @@ dashboard=$(https_url "$DASHBOARD_DOMAIN")
 
 tmp=$(mktemp -d)
 application=
+dashboard_has_our_key=
 cleanup() {
   if [ -n "$application" ]; then
     get -X DELETE -H "authorization: Bearer $ADMIN_API_KEY" "$api/v1/applications/$application" || true
+  fi
+  # Back to the key in .env: the one of the application just deleted is dead.
+  if [ -n "$dashboard_has_our_key" ]; then
+    $compose up -d dashboard >"$tmp/up.log" 2>&1 || cat "$tmp/up.log" >&2
   fi
   rm -rf "${tmp:?}"
 }
@@ -80,6 +87,7 @@ done
 echo "ok: endpoints on private addresses are refused"
 
 # The dashboard needs an application's key, which didn't exist when it started.
+dashboard_has_our_key=yes
 HOOKRELAY_API_KEY=$key $compose up -d dashboard >"$tmp/up.log" 2>&1 || fail "$(cat "$tmp/up.log")"
 wait_for "$dashboard/health" || fail "the dashboard does not answer at $dashboard"
 
