@@ -138,7 +138,12 @@ if restore 2>"$tmp/refused"; then fail 'it restored with a connection open'; fi
 grep -q 'still connected' "$tmp/refused" || fail "$(cat "$tmp/refused")"
 
 echo '== lose the database'
-"${compose[@]}" stop backup postgres
+# The containers go too, as on a new server: restore.sh has to manage without
+# them. Those that depend on postgres first, which Podman insists on.
+for service in api worker backup migrate postgres; do
+  "$engine" rm -f "$("$engine" ps -aq --filter label=com.docker.compose.project=hookrelay-drill \
+    --filter "label=com.docker.compose.service=$service")" >/dev/null
+done
 "$engine" run --rm --entrypoint find -v hookrelay-drill_postgres-data:/data \
   docker.io/library/postgres:17-alpine /data -mindepth 1 -delete
 
