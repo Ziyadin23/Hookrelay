@@ -172,7 +172,7 @@ serialised workers. Details, method and reproduction:
 
 A chaos test sends 100 events/s for a minute while it kills an API process, a
 worker, Postgres or Redis every few seconds. In three runs all 6,000 accepted
-events arrived, none later than 91 s, and 22 to 34 of them twice. Against a
+events arrived, none later than 91 s, and a few dozen of them twice. Against a
 build whose reconciler does nothing, the same run lost 402:
 [`docs/CHAOS_TEST.md`](docs/CHAOS_TEST.md).
 

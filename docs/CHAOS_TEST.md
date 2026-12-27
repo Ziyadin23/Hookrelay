@@ -32,7 +32,7 @@ code: 0 nothing lost, 1 something lost or unfinished, 2 the run itself failed.
    what was accepted with what the receiver got.
 
 The seed decides which part dies when, and which events get a 503. What a kill
-interrupts still differs a little from run to run.
+interrupts still differs from run to run.
 
 An event counts as **accepted** once an answer (202, or 200 for a resent
 request) has named it, and as **delivered** once the receiver has answered 200.
@@ -70,6 +70,10 @@ running on battery.
 | ...of which the event was already stored | 0 | 1 | 0 |
 | Deliveries the reconciler queued again | 503 | 604 | 512 |
 | Jobs BullMQ took back from a dead worker | 16 | 19 | 12 |
+
+The same seed gives the same kills, not the same numbers: a second run of seed
+1 also lost nothing, with 39 events delivered more than once, 604 deliveries
+queued again and 90.8 s at most.
 
 How to read it:
 
