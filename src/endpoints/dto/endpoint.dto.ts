@@ -84,7 +84,7 @@ export class CreateEndpointDto {
   @IsStorableText()
   description?: string;
 
-  /** Omit or send [] to receive every event type. */
+  /** Omit or send [] to receive every event type. One is only sent to endpoints that name it: `hookrelay.endpoint.disabled`, when Hookrelay disables an endpoint. */
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(100)

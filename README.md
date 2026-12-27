@@ -56,7 +56,7 @@ removes it. If port 3000 or 3001 is taken, set `DEMO_API_PORT` or
 - Delivers **at least once**, also after a crash of the API, the worker or Redis ([guarantees](docs/delivery.md#guarantees))
 - **Signs** every HTTP request in the Standard Webhooks format ([receiving webhooks](docs/receiving-webhooks.md))
 - **Retries** with random delays, and permanent errors stop at once ([retries](docs/delivery.md#retries-and-failures))
-- Keeps dead letters, disables an endpoint that keeps failing, and **replays** ([replaying](docs/delivery.md#replaying-what-an-endpoint-missed))
+- Keeps dead letters, disables an endpoint that keeps failing ([and can tell you](docs/delivery.md#being-told-that-an-endpoint-was-disabled)), and **replays** ([replaying](docs/delivery.md#replaying-what-an-endpoint-missed))
 - **Limits** rate and concurrency per endpoint, and ingestion per application ([limits](docs/api.md#limits))
 - **Blocks** requests to private addresses (SSRF) and encrypts stored secrets ([endpoint URLs](docs/api.md#endpoint-urls), [encryption](docs/running.md#encryption-at-rest))
 - Sends to **HTTP URLs and Telegram chats**, and rotates signing secrets and API keys with an overlap ([API](docs/api.md))

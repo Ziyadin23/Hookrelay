@@ -7,11 +7,14 @@ again what didn't get through.
 ## Guarantees
 
 **At-least-once.** When an event arrives, every enabled endpoint that is
-subscribed to its type gets one delivery. That delivery is tried until a 2xx is
-recorded or it's dead-lettered. In rare cases (a crash between sending and
-recording) **the same event can arrive twice**, so receivers must deduplicate on
-`webhook-id` ([Receiving webhooks](receiving-webhooks.md#deduplicating)).
-Exactly-once is impossible without the receiver joining our transaction
+subscribed to its type gets one delivery. An empty `eventTypes` subscribes to
+every type except
+[Hookrelay's own event about a disabled endpoint](#being-told-that-an-endpoint-was-disabled).
+That delivery is tried until a 2xx is recorded or it's dead-lettered. In rare
+cases (a crash between sending and recording) **the same event can arrive
+twice**, so receivers must deduplicate on `webhook-id`
+([Receiving webhooks](receiving-webhooks.md#deduplicating)). Exactly-once is
+impossible without the receiver joining our transaction
 ([ADR 0003](adr/0003-at-least-once.md)).
 
 **No ordering guarantee.** Retries mean event 2 can arrive before event 1. Use the
@@ -67,6 +70,25 @@ without waiting for five failures, and its `disabledReason` says so. Deliveries
 still waiting for it are dead-lettered unsent when their turn comes. Fix the
 receiver or the URL and enable it again as above. A late 410 from a URL the
 endpoint no longer has does not disable it.
+
+### Being told that an endpoint was disabled
+
+When Hookrelay disables an endpoint, it sends an event
+`hookrelay.endpoint.disabled` to the endpoints of the same application that name
+that type ([what it contains and how to ask for it](api.md#when-hookrelay-disables-an-endpoint)).
+It is an ordinary event: signed, retried, in the attempt log, and included when
+you replay what an endpoint missed.
+
+It is written in the same transaction that disables the endpoint. Only the run
+that switched the endpoint off writes it, so two dead letters at once send one
+event, and switching an endpoint off yourself sends nothing. An endpoint that
+names the type gets no event about itself, because it is disabled by then. An
+endpoint that fails on this event can be disabled because of it, like any other.
+That sends an event to the endpoints still enabled, so it always comes to an end.
+
+The attempt that led to it is recorded even if the event can't be stored. Both
+the disabling and the event are undone then, and the endpoint stays enabled
+until its next dead letter ([ADR 0016](adr/0016-an-event-when-an-endpoint-is-disabled.md)).
 
 ## One slow receiver can't hold up the others
 

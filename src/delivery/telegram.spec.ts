@@ -1,3 +1,4 @@
+import { ENDPOINT_DISABLED_EVENT_TYPE } from '../events/subscription.js';
 import {
   formatTelegramMessage,
   TELEGRAM_MAX_MESSAGE_LENGTH,
@@ -51,6 +52,55 @@ describe('formatTelegramMessage', () => {
       );
       expect(text.endsWith('… (truncated)')).toBe(true);
     }
+  });
+});
+
+describe('formatTelegramMessage, about a disabled endpoint', () => {
+  const data = {
+    endpointId: 'ep_1',
+    destination: 'https://example.com/webhooks',
+    description: 'Warehouse',
+    reason: 'Auto-disabled after 5 consecutive failed deliveries',
+    disabledAt: '2026-12-07T12:00:00.000Z',
+  };
+  const textFor = (payload: unknown) =>
+    formatTelegramMessage({
+      ...event,
+      eventType: ENDPOINT_DISABLED_EVENT_TYPE,
+      payload,
+    });
+
+  it('says it in sentences, not JSON', () => {
+    expect(textFor(data)).toBe(
+      [
+        '⚠️ Hookrelay disabled the endpoint “Warehouse” (https://example.com/webhooks).',
+        'Reason: Auto-disabled after 5 consecutive failed deliveries.',
+        'at: 2026-12-07T12:00:00.000Z',
+      ].join('\n'),
+    );
+  });
+
+  it.each([
+    [{ description: null }, 'https://example.com/webhooks'],
+    [{ destination: null }, '“Warehouse”'],
+    [{ description: null, destination: null }, 'ep_1'],
+  ])('with %j, names it %s', (changes, name) => {
+    expect(textFor({ ...data, ...changes })).toContain(
+      `disabled the endpoint ${name}.\n`,
+    );
+  });
+
+  // A producer can send an event of this type too, with anything in it.
+  it.each([null, 'text', [1], {}, { endpointId: 'ep_1' }])(
+    'shows the payload %j as it is',
+    (payload) => {
+      expect(textFor(payload)).toContain(JSON.stringify(payload, null, 2));
+    },
+  );
+
+  it('is cut to the limit like any other message', () => {
+    const text = textFor({ ...data, description: 'x'.repeat(10_000) });
+    expect(text).toHaveLength(TELEGRAM_MAX_MESSAGE_LENGTH);
   });
 });
 

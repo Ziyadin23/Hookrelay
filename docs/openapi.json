@@ -2039,7 +2039,7 @@
             "maxLength": 500
           },
           "eventTypes": {
-            "description": "Omit or send [] to receive every event type.",
+            "description": "Omit or send [] to receive every event type. One is only sent to endpoints that name it: `hookrelay.endpoint.disabled`, when Hookrelay disables an endpoint.",
             "maxItems": 100,
             "type": "array",
             "items": {
@@ -2087,7 +2087,7 @@
             "nullable": true
           },
           "eventTypes": {
-            "description": "The event types it receives; an empty list means all of them.",
+            "description": "The event types it receives; an empty list means all of them except `hookrelay.endpoint.disabled`.",
             "type": "array",
             "items": {
               "type": "string"
@@ -2169,7 +2169,7 @@
             "nullable": true
           },
           "eventTypes": {
-            "description": "The event types it receives; an empty list means all of them.",
+            "description": "The event types it receives; an empty list means all of them except `hookrelay.endpoint.disabled`.",
             "type": "array",
             "items": {
               "type": "string"

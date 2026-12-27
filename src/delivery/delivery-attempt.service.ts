@@ -22,6 +22,10 @@ import { TokenBucket } from '../rate-limit/token-bucket.js';
 import { BlockedUrlError, UrlPolicy } from '../security/url-policy.js';
 import { webhookHeaders } from '../signing/signature.js';
 import { classify } from './classify.js';
+import {
+  disabledEndpointSelect,
+  storeEndpointDisabledEvent,
+} from './endpoint-disabled-event.js';
 import { buildRequestBody } from './envelope.js';
 import { blockedResult, SendResult, sendWebhook } from './http-sender.js';
 import { addRetryAfter } from './retry-after.js';
@@ -171,14 +175,16 @@ interface Decision {
  *    sends again: that is at-least-once delivery, and why receivers dedupe on
  *    webhook-id.) The slot is given back as soon as the send is over.
  * 4. Record the attempt and move the delivery forward in ONE transaction, which
- *    also disables an endpoint that has failed too often or said 410 Gone. The
+ *    also disables an endpoint that has failed too often or said 410 Gone, and
+ *    stores the event about that (see disableEndpoint). The
  *    (deliveryId, attemptNumber) unique constraint and the attemptCount check
  *    guarantee the attempt is recorded once, however many runs reach this point.
  *    If Postgres refuses the transaction, the request is already out and the
  *    delivery is unchanged: RecordFailedError tells the processor to put the job
  *    back in the queue to wait and send again, instead of failing it.
- * 5. Only after the commit, enqueue the next attempt if there is one. If that
- *    enqueue is lost, the reconciler finds the overdue PENDING delivery.
+ * 5. Only after the commit, enqueue the next attempt if there is one, and the
+ *    deliveries of the event about a disabled endpoint. If an enqueue is lost,
+ *    the reconciler finds the overdue PENDING delivery.
  */
 @Injectable()
 export class DeliveryAttemptService {
@@ -510,6 +516,8 @@ export class DeliveryAttemptService {
     );
     const now = new Date();
     const finished = status !== DeliveryStatus.PENDING;
+    // Deliveries of the event about a disabled endpoint, if this disables one.
+    let disabledEventDeliveryIds: string[] = [];
     try {
       await this.prisma.$transaction(async (tx) => {
         await tx.deliveryAttempt.create({
@@ -557,7 +565,12 @@ export class DeliveryAttemptService {
           // for HTTP endpoints: a TELEGRAM one has no url (the address is ours).
           const goneUrl =
             result.statusCode === 410 ? delivery.endpoint.url : null;
-          await this.countFailure(tx, delivery.endpointId, now, goneUrl);
+          disabledEventDeliveryIds = await this.countFailure(
+            tx,
+            delivery.endpointId,
+            now,
+            goneUrl,
+          );
         }
       });
     } catch (error) {
@@ -574,6 +587,13 @@ export class DeliveryAttemptService {
       throw new RecordFailedError(error);
     }
 
+    // After commit, like every enqueue. Empty unless an endpoint was disabled.
+    await this.queue.enqueue(
+      disabledEventDeliveryIds.map((deliveryId) => ({
+        deliveryId,
+        attemptNumber: 1,
+      })),
+    );
     if (retryInMs !== null) {
       // After commit. If this is lost, the reconciler picks the delivery up.
       await this.queue.enqueue([
@@ -591,8 +611,12 @@ export class DeliveryAttemptService {
   /**
    * A delivery was dead-lettered: bump the endpoint's failure streak, and
    * disable the endpoint once the streak reaches the threshold, or at once if it
-   * answered 410 Gone. The increment is atomic in SQL, so concurrent workers
-   * can't lose a count.
+   * answered 410 Gone. Returns the deliveries to queue (see disableEndpoint).
+   *
+   * The increment is atomic in SQL, so concurrent workers can't lose a count.
+   * It also locks the endpoint's row until the commit, so what it returns stays
+   * true while we decide: two dead letters of one endpoint are handled one after
+   * the other, and only one of them finds it still enabled.
    */
   private async countFailure(
     tx: Prisma.TransactionClient,
@@ -600,44 +624,66 @@ export class DeliveryAttemptService {
     now: Date,
     /** The URL that answered 410 Gone; null after any other failure. */
     goneUrl: string | null,
-  ): Promise<void> {
-    const { consecutiveFailures } = await tx.endpoint.update({
+  ): Promise<string[]> {
+    const { consecutiveFailures, enabled, url } = await tx.endpoint.update({
       where: { id: endpointId },
       data: { consecutiveFailures: { increment: 1 } },
-      select: { consecutiveFailures: true },
+      select: { consecutiveFailures: true, enabled: true, url: true },
     });
-    if (goneUrl !== null) {
-      // Only while the endpoint still has the URL that said so: its owner may
-      // have fixed it and enabled it again while this request was in flight.
-      const answered = { id: endpointId, url: goneUrl };
-      await this.disableEndpoint(tx, answered, GONE_REASON, now);
+    // The first reason stays, and the event about it is sent only once.
+    if (!enabled) return [];
+
+    // A 410 counts only while the endpoint still has the URL that said so: its
+    // owner may have fixed it and enabled it again while this request was in
+    // flight.
+    if (goneUrl !== null && url === goneUrl) {
+      return this.disableEndpoint(tx, endpointId, GONE_REASON, now);
     }
     if (consecutiveFailures >= this.disableThreshold) {
-      await this.disableEndpoint(
-        tx,
-        { id: endpointId },
-        `Auto-disabled after ${consecutiveFailures} consecutive failed deliveries`,
-        now,
-      );
+      const reason = `Auto-disabled after ${consecutiveFailures} consecutive failed deliveries`;
+      return this.disableEndpoint(tx, endpointId, reason, now);
     }
+    return [];
   }
 
-  /** Does nothing to a disabled endpoint, so the first reason stays. */
+  /**
+   * Switches the endpoint off and stores the event about it, returning that
+   * event's deliveries.
+   *
+   * Both happen behind a savepoint (a nested Prisma transaction). If storing the
+   * event fails, the two are undone together, and the record of the attempt is
+   * still committed: its request is already out, so losing the record would send
+   * it again. The endpoint then stays on until its next dead letter. There is
+   * never a disabled endpoint without its event.
+   */
   private async disableEndpoint(
     tx: Prisma.TransactionClient,
-    endpoint: { id: string; url?: string },
+    endpointId: string,
     reason: string,
     now: Date,
-  ): Promise<void> {
-    const { count } = await tx.endpoint.updateMany({
-      where: { ...endpoint, enabled: true },
-      data: { enabled: false, disabledAt: now, disabledReason: reason },
-    });
-    if (count > 0) {
-      this.logger.warn(
-        { endpointId: endpoint.id, reason },
-        'endpoint auto-disabled',
+  ): Promise<string[]> {
+    try {
+      return await tx.$transaction(async (savepoint) => {
+        const endpoint = await savepoint.endpoint.update({
+          where: { id: endpointId },
+          data: { enabled: false, disabledAt: now, disabledReason: reason },
+          select: disabledEndpointSelect,
+        });
+        const deliveryIds = await storeEndpointDisabledEvent(
+          savepoint,
+          endpoint,
+          reason,
+          now,
+        );
+        this.logger.warn({ endpointId, reason }, 'endpoint auto-disabled');
+        return deliveryIds;
+      });
+    } catch (error) {
+      this.logger.error(
+        { endpointId, reason, error: String(error) },
+        'could not disable the endpoint and store the event about it; the next dead letter tries again',
       );
+      return [];
     }
   }
 
