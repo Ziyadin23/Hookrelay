@@ -67,7 +67,7 @@ export default withApiProblem(async function EndpointPage({
             {endpoint.type === 'TELEGRAM' ? 'Telegram' : 'HTTP'} ·{' '}
             {endpoint.eventTypes.length
               ? endpoint.eventTypes.join(', ')
-              : 'all event types'}
+              : 'all event types except hookrelay.endpoint.disabled'}
             {endpoint.rateLimitPerSecond
               ? ` · max ${endpoint.rateLimitPerSecond}/s`
               : ''}
