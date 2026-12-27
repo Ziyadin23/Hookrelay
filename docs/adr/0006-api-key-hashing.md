@@ -31,6 +31,13 @@ hours:
   matches does the guard look for a replaced one that is still valid. So a wrong
   key now costs two index lookups instead of one.
 - One replaced key only. A second rotation ends the first overlap.
+- `previous_key_last_used_at` answers "is anybody still sending with the old
+  key?". It is written beside the request, not before it, and only for requests
+  with the replaced key, at most once a minute. The condition is in the statement,
+  and it takes the row with `SKIP LOCKED`: a write that finds the row held (by
+  another such write, a rotation or a rename) does nothing instead of queueing
+  with a database connection in hand. With a plain `UPDATE`, a held row made
+  requests wait and shutdowns hang (the tests hold the row to show it).
 - The default is still no overlap: after a leak the old key must stop at once, and
   that should not depend on remembering an option.
 

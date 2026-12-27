@@ -187,8 +187,11 @@ curl -s -X POST localhost:3000/v1/applications/<applicationId>/rotate-key \
 
 Both keys work until `previousKeyExpiresAt`. `keepOldKeyHours` is 0 to 168 (a
 week). Give your senders the new key within that time.
-`GET /v1/applications/:id` shows `previousKeyExpiresAt` too, and `null` once only
-the new key works.
+
+Before the time is over, `GET /v1/applications/:id` tells you whether anything
+still sends with the old key: `previousKeyLastUsedAt` is when it was last used,
+written at most once a minute, or `null` if it has not been used since the
+rotation. Both fields are `null` once only the new key works.
 
 Only one old key is kept. Rotating again ends an earlier overlap at once, so after
 a leak, one rotation without a body stops every older key.

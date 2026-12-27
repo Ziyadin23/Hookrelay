@@ -149,6 +149,7 @@ model Application {
   apiKeyPrefix String   @map("api_key_prefix") // e.g. "hr_3fA9k2", shown in UIs
   previousApiKeyHash   String?   @unique @map("previous_api_key_hash") // overlap of a rotation
   previousKeyExpiresAt DateTime? @map("previous_key_expires_at")
+  previousKeyLastUsedAt DateTime? @map("previous_key_last_used_at") // at most once a minute
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
@@ -926,6 +927,9 @@ Changes made during Phase 8:
     With it, the replaced key works too until `previousKeyExpiresAt`. Its hash is
     kept in a second column, and the guard reads that column only when no current
     key matches, so a normal request costs the same as before.
+    `previousKeyLastUsedAt` says when the replaced key was last used: written at
+    most once a minute, beside the request, and skipped when the row is locked,
+    so it never makes a request wait.
 
 ## 9. Known limitations
 
