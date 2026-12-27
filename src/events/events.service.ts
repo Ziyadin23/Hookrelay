@@ -21,6 +21,7 @@ import { DeliveryQueue } from '../queue/delivery-queue.js';
 import { DeliveryJobData } from '../queue/queue.constants.js';
 import { CreateEventDto, ListEventsQueryDto } from './dto/event.dto.js';
 import { requestFingerprint } from './request-fingerprint.js';
+import { subscribedTo } from './subscription.js';
 
 export const IDEMPOTENCY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -260,15 +261,7 @@ export class EventsService {
     eventType: string,
   ): Promise<string[]> {
     const endpoints = await tx.endpoint.findMany({
-      where: {
-        applicationId,
-        enabled: true,
-        // [] means "all types"
-        OR: [
-          { eventTypes: { isEmpty: true } },
-          { eventTypes: { has: eventType } },
-        ],
-      },
+      where: { applicationId, enabled: true, ...subscribedTo(eventType) },
       select: { id: true },
     });
     return endpoints.map((endpoint) => endpoint.id);
