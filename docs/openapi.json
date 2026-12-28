@@ -937,7 +937,7 @@
     },
     "/v1/endpoints/{id}/replay": {
       "post": {
-        "description": "Goes through the application's events from `since` on, oldest\nfirst, a batch per call. An event the endpoint is subscribed to gets a new\ndelivery if the latest one to this endpoint `FAILED`, or if there is none\n(it arrived while the endpoint was disabled, or before it existed).\nDelivered and pending ones are left alone, and test events are never\nreplayed. While `nextCursor` is not null, call again with it as `cursor`,\nand the same `since`. The endpoint's rate and concurrency limits pace the\nsends.",
+        "description": "Goes through the application's events from `since` on, oldest\nfirst, a batch per call. An event the endpoint is subscribed to gets a new\ndelivery if the latest one to this endpoint `FAILED`, or if there is none\n(it arrived while the endpoint was disabled, or before it existed).\nDelivered and pending ones are left alone. Test events are never replayed,\nnor is an event that says this endpoint was disabled. While `nextCursor` is\nnot null, call again with it as `cursor`, and the same `since`. The\nendpoint's rate and concurrency limits pace the sends.",
         "operationId": "EndpointsController_replayMissed",
         "parameters": [
           {

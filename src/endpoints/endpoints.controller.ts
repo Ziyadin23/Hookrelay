@@ -157,10 +157,10 @@ export class EndpointsController {
    * first, a batch per call. An event the endpoint is subscribed to gets a new
    * delivery if the latest one to this endpoint `FAILED`, or if there is none
    * (it arrived while the endpoint was disabled, or before it existed).
-   * Delivered and pending ones are left alone, and test events are never
-   * replayed. While `nextCursor` is not null, call again with it as `cursor`,
-   * and the same `since`. The endpoint's rate and concurrency limits pace the
-   * sends.
+   * Delivered and pending ones are left alone. Test events are never replayed,
+   * nor is an event that says this endpoint was disabled. While `nextCursor` is
+   * not null, call again with it as `cursor`, and the same `since`. The
+   * endpoint's rate and concurrency limits pace the sends.
    */
   @Post(':id/replay')
   @HttpCode(202)

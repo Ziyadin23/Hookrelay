@@ -81,7 +81,7 @@ When Hookrelay disables an endpoint, it sends an event
 `hookrelay.endpoint.disabled` to the endpoints of the same application that name
 that type ([what it contains and how to ask for it](api.md#when-hookrelay-disables-an-endpoint)).
 It is an ordinary event: signed, retried, in the attempt log, and included when
-you replay what an endpoint missed.
+you replay what an endpoint missed (unless it is about that endpoint).
 
 It is written in the same transaction that disables the endpoint. Only the run
 that switched the endpoint off writes it, so two dead letters at once send one
@@ -137,10 +137,11 @@ It goes through the application's events since then, oldest first. Each one the
 endpoint is subscribed to gets a new delivery if the latest delivery to this
 endpoint `FAILED`, or if there is none: the event arrived while the endpoint was
 disabled, or before it existed (so this also backfills a new endpoint).
-Delivered and pending ones are left alone, and test events are left out. `since`
-needs a zone (`Z` or an offset like `+05:00`), and a disabled endpoint answers
-409, so enable it first. The deliveries go out at the pace the endpoint's rate
-and concurrency limits allow.
+Delivered and pending ones are left alone. Test events are left out, and so is
+the event that says this endpoint was disabled: it would arrive just when the
+endpoint works again. `since` needs a zone (`Z` or an offset like `+05:00`), and
+a disabled endpoint answers 409, so enable it first. The deliveries go out at
+the pace the endpoint's rate and concurrency limits allow.
 
 A script that enables an endpoint and replays at once should wait a few seconds
 in between, or run the replay a second time. An event that is being accepted in
