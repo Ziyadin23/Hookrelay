@@ -115,9 +115,10 @@ does not look at other properties, such as `box-shadow` or `border-top-color`.
 - **The API can't be reached, times out, or refuses the key:** the page shows a
   panel with the cause and what to check (`HOOKRELAY_API_URL`,
   `HOOKRELAY_API_KEY`), and "Try again" asks the server for the page again.
-  Every call to the API gives up after 10 seconds. (Next.js hides the message of
-  an error thrown from a page in production, so the pages render these
-  themselves instead of throwing.)
+  Every call to the API gives up after 10 seconds, except deleting an endpoint:
+  the API deletes the delivery history before it answers, so that one waits 60.
+  (Next.js hides the message of an error thrown from a page in production, so the
+  pages render these themselves instead of throwing.)
 - **A hand-edited filter or cursor** the API refuses shows "Invalid filter or
   cursor" with a link back to the first page. The event filter is an exact match
   on the event type, not a search.

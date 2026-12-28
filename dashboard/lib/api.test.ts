@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
+import type { TestContext } from 'node:test';
 import { newRequest, sendsToLogin } from '../test/fake-next.ts';
 import { api, ApiError } from './api.ts';
 import { startSession } from './session.ts';
@@ -205,13 +206,37 @@ describe('the timeout on API calls', () => {
   // but a test waits a few milliseconds instead of 10 s.
   const realTimeout = AbortSignal.timeout.bind(AbortSignal);
 
-  const assertTimedOut = (promise: Promise<unknown>) =>
+  const assertTimedOut = (promise: Promise<unknown>, after = '10 s') =>
     assert.rejects(promise, (error: unknown) => {
       assert.ok(error instanceof ApiError);
       assert.equal(error.status, 0);
-      assert.match(error.message, /timed out after 10 s/);
+      assert.ok(error.message.endsWith(`timed out after ${after}.`));
       return true;
     });
+
+  // An API that never answers, and limits that pass after 20 ms. Returns the
+  // limits that were asked for.
+  const neverAnswers = (t: TestContext) => {
+    const timeout = t.mock.method(AbortSignal, 'timeout', () =>
+      realTimeout(20),
+    );
+    // A real fetch holds a socket while the request is in flight, and that
+    // keeps Node's event loop running. This fake holds nothing, and the timer
+    // behind AbortSignal.timeout is unref'd on purpose, so the loop would run
+    // dry before the 20 ms are up. Node 22's test runner reads an empty loop
+    // as "nothing more will happen" and cancels every test still pending.
+    // Node 26's waits, so without this handle the test passes there and fails
+    // only on Node 22, which CI runs. This handle stands in for the socket,
+    // and t.after lets go of it.
+    const socket = setInterval(() => {}, 1000);
+    t.after(() => clearInterval(socket));
+    // Like the real fetch, it rejects with the signal's reason when it aborts.
+    globalThis.fetch = ((_url: string, init: { signal: AbortSignal }) =>
+      new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(init.signal.reason));
+      })) as typeof fetch;
+    return () => timeout.mock.calls.map((call) => call.arguments);
+  };
 
   // `timeout`: if a regression made the call wait for the real 10 s, or forever,
   // the test fails instead of hanging.
@@ -219,34 +244,18 @@ describe('the timeout on API calls', () => {
     'gives up on an API that never answers, quickly',
     { timeout: 1000 },
     async (t) => {
-      const timeout = t.mock.method(AbortSignal, 'timeout', () =>
-        realTimeout(20),
-      );
-      // A real fetch holds a socket while the request is in flight, and that
-      // keeps Node's event loop running. This fake holds nothing, and the timer
-      // behind AbortSignal.timeout is unref'd on purpose, so the loop would run
-      // dry before the 20 ms are up. Node 22's test runner reads an empty loop
-      // as "nothing more will happen" and cancels every test still pending.
-      // Node 26's waits, so without this handle the test passes there and fails
-      // only on Node 22, which CI runs. This handle stands in for the socket,
-      // and t.after lets go of it.
-      const socket = setInterval(() => {}, 1000);
-      t.after(() => clearInterval(socket));
-      // Like the real fetch, it rejects with the signal's reason when it aborts.
-      globalThis.fetch = ((_url: string, init: { signal: AbortSignal }) =>
-        new Promise((_resolve, reject) => {
-          init.signal.addEventListener('abort', () =>
-            reject(init.signal.reason),
-          );
-        })) as typeof fetch;
-
+      const limits = neverAnswers(t);
       await assertTimedOut(api.listEndpoints());
-      assert.deepEqual(
-        timeout.mock.calls.map((call) => call.arguments),
-        [[10_000]],
-      );
+      assert.deepEqual(limits(), [[10_000]]);
     },
   );
+
+  // The API deletes the whole delivery history before it answers.
+  it('waits 60 s for a delete', { timeout: 1000 }, async (t) => {
+    const limits = neverAnswers(t);
+    await assertTimedOut(api.deleteEndpoint(ENDPOINT_ID), '60 s');
+    assert.deepEqual(limits(), [[60_000]]);
+  });
 
   // What Node's real fetch throws is what lib/api.ts has to recognise, so this
   // is also tried against a real server and the real fetch.
