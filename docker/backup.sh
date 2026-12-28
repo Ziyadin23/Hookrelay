@@ -11,7 +11,8 @@
 set -eu
 umask 077 # a backup holds everything: only its owner may read it
 
-dir=${BACKUP_FOLDER:-/backups} # the test uses a folder of its own
+dir=${BACKUP_FOLDER:-/backups}        # the test uses a folder of its own
+lock=${BACKUP_LOCK:-/tmp/backup.lock} # and a lock of its own
 every=$((${BACKUP_EVERY_HOURS:-24} * 60))  # in minutes
 keep=$((${BACKUP_KEEP_DAYS:-7} * 24 * 60)) # in minutes
 
@@ -20,9 +21,13 @@ log() { echo "$(date -u +%FT%TZ) $*"; }
 # Is there a backup younger than $1 minutes?
 newer_than() { [ -n "$(find "$dir" -name 'hookrelay-*.dump' -mmin "-$1")" ]; }
 
+# One backup at a time: a second one waits, then makes its own. Two at once
+# would delete each other's unfinished file. The lock goes when the function
+# returns, because that closes file 9.
 # Each step ends in `|| return 1`: `set -e` doesn't work in a function whose
 # result the caller looks at, as `schedule` does.
 backup() {
+  flock 9 || return 1
   name=hookrelay-$(date -u +%Y%m%d-%H%M%S).dump
   partial=$dir/$name.partial
   rm -f "$dir"/*.partial # left by a run that was cut off
@@ -38,7 +43,7 @@ backup() {
   # Old ones go only now that a new one exists, and never the new one.
   find "$dir" -name 'hookrelay-*.dump' ! -name "$name" -mmin "+$keep" -delete
   log "backup: $name, $(du -h "$dir/$name" | cut -f1)"
-}
+} 9>"$lock"
 
 restore() {
   file=$dir/$1
