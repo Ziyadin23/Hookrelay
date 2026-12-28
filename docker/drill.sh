@@ -132,7 +132,8 @@ echo '== restore refuses while something uses the database'
 if restore 2>"$tmp/refused"; then fail 'it restored while the API was running'; fi
 grep -q 'API or the worker is running' "$tmp/refused" || fail "$(cat "$tmp/refused")"
 "${compose[@]}" stop api
-"${compose[@]}" exec -d postgres psql -U hookrelay -c 'SELECT pg_sleep(120)'
+# In the shell's background: podman-compose ignores `exec -d`.
+"${compose[@]}" exec -T postgres psql -U hookrelay -c 'SELECT pg_sleep(120)' >/dev/null 2>&1 &
 until_ok 'a connection is open' 30 sleeping
 if restore 2>"$tmp/refused"; then fail 'it restored with a connection open'; fi
 grep -q 'still connected' "$tmp/refused" || fail "$(cat "$tmp/refused")"
