@@ -7,7 +7,8 @@ after that. A server, with HTTPS: [Put it on a server](deploy.md).
 ## Settings
 
 Every setting is in [`.env.example`](../.env.example), with a comment on what it
-does. Three need care:
+does. (One is not there: `TELEGRAM_API_URL`, which the tests use to point at a
+fake Telegram.) Three need care:
 
 - **`ADMIN_API_KEY`** must be at least 32 characters, and the service refuses to
   start while it still begins with `change-me` (the placeholder in
@@ -43,6 +44,12 @@ published on every interface, because it is the one meant to be reached, and it
 has its own API-key authentication. All of it speaks plain HTTP. On a server, use
 `docker-compose.prod.yml` instead ([Put it on a server](deploy.md)).
 
+After a later `git pull`, run `docker compose --profile app down` and then that
+`up` command again. The `down` is for Podman: `podman-compose` (seen with 1.6.0)
+does not replace a container when only its image was rebuilt, so the old code
+goes on running, and nothing tells you. `down` keeps your data, which is in
+volumes; `down -v` deletes it.
+
 The dashboard needs two things in `.env`: `HOOKRELAY_API_KEY`, an application's
 key ([step 1 of the walkthrough](api.md#a-first-event)), and
 `DASHBOARD_PASSWORD`. Without them it comes up and says so; add them and run the
@@ -57,8 +64,12 @@ without them. A test keeps the lists in sync.
 
 The `api`, `worker` and `dashboard` containers restart on failure
 (`restart: unless-stopped`) until you stop them yourself. With Docker they also
-come back after a reboot; with Podman that needs its `podman-restart.service`
-enabled.
+come back after a reboot. With Podman you have to switch that on, once. Rootless:
+`systemctl --user enable podman-restart.service` and `loginctl enable-linger`
+(without the second, they start only once you log in). As root:
+`sudo systemctl enable podman-restart.service`. Postgres and Redis have no restart
+policy in `docker-compose.yml`, so after a reboot start them with
+`docker compose --profile app up -d`.
 
 ## Health checks
 
@@ -173,7 +184,7 @@ disabling the endpoint. So stop every old API and worker process before a new on
 starts, and don't go back to the old version afterwards.
 
 1. Generate a key and add it to `.env`, before anything else (with the new code in
-   place, `docker compose` refuses every command, `stop` included, while it is
+   place, `docker compose` refuses every command, `down` included, while it is
    missing):
 
    ```bash
@@ -198,11 +209,15 @@ npm run secrets:encrypt         # in a third
 With containers:
 
 ```bash
-docker compose --profile app stop api worker
+docker compose --profile app down
 git pull
 docker compose --profile app up -d --build
 docker compose --profile app exec api npm run secrets:encrypt
 ```
+
+`down`, not `stop`: with Podman, `up` after a `stop` starts the old containers
+again, with the old code and without the new migrations
+([more on this](#in-containers)).
 
 The last command says what it did, for example
 `Endpoints checked: 12, rewritten: 12, failed: 0.` If it can't convert an endpoint, it
