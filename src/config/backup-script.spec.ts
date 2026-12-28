@@ -166,11 +166,7 @@ while [ ! -e '${go}' ]; do sleep 0.02; done`,
 
     const restore = () =>
       execFileSync('sh', [SCRIPT, 'restore', backupFrom(1)], {
-        env: {
-          PATH: `${bin}:${process.env.PATH}`,
-          BACKUP_FOLDER: folder,
-          PGDATABASE: 'hookrelay',
-        },
+        env: { ...env(), PGDATABASE: 'hookrelay' },
         stdio: 'ignore',
       });
     expect(restore).toThrow();
