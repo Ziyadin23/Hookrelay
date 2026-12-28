@@ -159,8 +159,8 @@ that time:
   however long ago. If that is long ago, the worker is probably not running, or a
   rate limit is too low.
 - `failingEndpoints`: endpoints with dead letters that nobody has dealt with, with
-  deliveries being retried, or that Hookrelay disabled (one you switched off
-  yourself is not listed). Those that need a person come first: dead letters or
+  deliveries being retried, or that Hookrelay disabled (switching one off yourself
+  does not put it in the list). Those that need a person come first: dead letters or
   disabled. A replay replaces a dead letter, so it no longer counts against the
   endpoint (unless the replay fails too), while `totals.failed` still counts what
   happened.
@@ -184,8 +184,8 @@ every connection ([ADR 0009](adr/0009-ssrf-dns-pinning.md)).
 
 A URL that the sending HTTP client could never use is refused with a `400` when
 the endpoint is saved, under either `ALLOW_PRIVATE_URLS` setting: one that cannot
-be parsed (an IPv6 zone id such as `[fe80::1%25eth0]`, `foo.0x1`, an invisible
-character in the host) and one on a port that fetch refuses (25, 587, 2049, 5060,
+be parsed (an IPv6 zone id such as `[fe80::1%25eth0]`, `foo.0x1`, a zero width
+joiner in the host) and one on a port that fetch refuses (25, 587, 2049, 5060,
 6000 and the rest of the
 [Fetch standard's list](https://fetch.spec.whatwg.org/#port-blocking)). An
 endpoint stored before this check fails with one permanent attempt, not the whole

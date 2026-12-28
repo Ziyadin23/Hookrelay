@@ -91,15 +91,17 @@ endpoint row (commit `fbdcfd3`).
 
 ```bash
 docker compose up -d && npm run build     # .env needs ADMIN_API_KEY and SECRETS_ENCRYPTION_KEY
+export ADMIN_API_KEY=$(grep '^ADMIN_API_KEY=' .env | cut -d= -f2-)   # k6 takes it from this shell
 export NODE_ENV=production LOG_LEVEL=warn WORKER_CONCURRENCY=50 ALLOW_PRIVATE_URLS=true
 export INGEST_RATE_LIMIT_PER_SECOND=0 ENDPOINT_MAX_CONCURRENCY=100
 node loadtest/sink.ts &                         # receiver on :4100
 API_PROCESSES=4 node loadtest/cluster.ts &      # or: node dist/main.js
 node dist/worker.js & node dist/worker.js &
 
+# :Z lets the container read the folder where SELinux is enforcing, as on Fedora.
 docker run --rm -i --network host -e ADMIN_API_KEY=$ADMIN_API_KEY \
   -e MODE=open -e RATE=400 -e DURATION=60s \
-  -v "$PWD/loadtest:/scripts" grafana/k6 run /scripts/ingest.js
+  -v "$PWD/loadtest:/scripts:Z" grafana/k6 run /scripts/ingest.js
 curl -s localhost:4100/stats                    # delivery rate + end-to-end latency
 ```
 
