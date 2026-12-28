@@ -101,11 +101,12 @@ keeps the ones on screen and says why; the next good answer replaces them.
 ## Light and dark
 
 It follows the system's setting; there is no switch. Every colour is a variable
-in `app/globals.css` with a light and a dark value, and `lib/contrast.test.ts`
-reads that file. It fails on a colour written anywhere else, on a variable
-without a dark value, and on a pair below WCAG's minimum (4.5:1 for text, 3:1
-for the outline of a text box). So a new combination of colours goes into its
-lists.
+in `app/globals.css` with a light and a dark value. `lib/contrast.test.ts` reads
+that file, and no other. It fails on a colour written out in a rule's `color`,
+`background`, `border`, `outline`, `fill` or `stroke`, on a variable without a
+dark value, and on a pair below WCAG's minimum (4.5:1 for text, 3:1 for the
+outline of a text box). So a new combination of colours goes into its lists. It
+does not look at other properties, such as `box-shadow` or `border-top-color`.
 
 ## What it does when things go wrong
 
