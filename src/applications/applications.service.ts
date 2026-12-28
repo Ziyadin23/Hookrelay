@@ -167,7 +167,13 @@ export class ApplicationsService {
     batchSize: number = DELETE_BATCH_SIZE,
   ): Promise<void> {
     await this.rotateKey(id, 0); // also the 404 for an unknown id
-    await deleteDeliveries(this.prisma, batchSize, id);
+    const endpoints = await this.prisma.endpoint.findMany({
+      where: { applicationId: id },
+      select: { id: true },
+    });
+    for (const endpoint of endpoints) {
+      await deleteDeliveries(this.prisma, batchSize, id, endpoint.id);
+    }
     await deleteEvents(this.prisma, batchSize, id);
     await this.prisma.$transaction([
       this.prisma.delivery.deleteMany({

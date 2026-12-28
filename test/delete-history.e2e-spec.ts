@@ -186,7 +186,9 @@ describe('Deleting an endpoint or an application with a history', () => {
 
     await applications.remove(mine.id, 3);
 
-    expect(await deletedPerTransaction('deliveries')).toEqual([1, 3, 3, 3]);
+    // One endpoint at a time: 3 and 2 of the first one's 5, then the same of
+    // the second one's.
+    expect(await deletedPerTransaction('deliveries')).toEqual([2, 2, 3, 3]);
     expect(await deletedPerTransaction('events')).toEqual([2, 3]);
     expect(await rowsOf(mine.id)).toEqual({
       endpoints: 0,

@@ -15,26 +15,24 @@
  * With `IN (SELECT ... LIMIT)` some plans run it again for every row, and then
  * one statement can delete far more than a batch.
  */
-import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 /** Rows one statement deletes: well under a second each. */
 export const DELETE_BATCH_SIZE = 5_000;
 
 /**
- * The deliveries, with their attempts, of one endpoint, or of every endpoint of
- * the application if `endpointId` is left out.
+ * The deliveries of one endpoint, with their attempts.
+ *
+ * One endpoint at a time, also for a whole application: Postgres then finds the
+ * rows through the index. Asked for several endpoints at once, it may read the
+ * whole table for every batch, other tenants' rows included.
  */
 export async function deleteDeliveries(
   prisma: PrismaService,
   batchSize: number,
   applicationId: string,
-  endpointId?: string,
+  endpointId: string,
 ): Promise<void> {
-  const onlyThisOne =
-    endpointId === undefined
-      ? Prisma.empty
-      : Prisma.sql`AND id = ${endpointId}`;
   await inBatches(
     batchSize,
     () => prisma.$executeRaw`
@@ -42,15 +40,16 @@ export async function deleteDeliveries(
         SELECT id FROM deliveries
         WHERE endpoint_id IN (
           SELECT id FROM endpoints
-          WHERE application_id = ${applicationId} ${onlyThisOne})
+          WHERE id = ${endpointId} AND application_id = ${applicationId})
         LIMIT ${batchSize}
         FOR UPDATE SKIP LOCKED))`,
   );
 }
 
 /**
- * The application's events. Call it after deleteDeliveries: an event takes its
- * deliveries with it, and the few that were passed over there are waited for.
+ * The application's events. Call it after deleteDeliveries for each of its
+ * endpoints: an event takes its deliveries with it, and the few that were passed
+ * over there are waited for.
  */
 export async function deleteEvents(
   prisma: PrismaService,
