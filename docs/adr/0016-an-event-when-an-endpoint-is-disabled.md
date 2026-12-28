@@ -34,6 +34,11 @@ it differently, as sentences instead of JSON.
   - The disabling and the event are behind a **savepoint**. If storing them
     fails, both are undone and the attempt is still recorded. The endpoint stays
     on until its next dead letter.
+  - A savepoint only helps with a statement that fails. A slow one would still
+    be running when the transaction's 5 s are over, and the record would be lost
+    with it (#180). So each of the five statements behind the savepoint may run
+    for 300 ms (`SET LOCAL statement_timeout`). Postgres cancels a slower one,
+    and the savepoint handles that like any other failure.
   - The subscribers are locked `FOR KEY SHARE SKIP LOCKED` before their
     deliveries are inserted. None can be deleted in between (that would break
     the foreign key), and one that is being deleted right now is left out
@@ -53,6 +58,12 @@ it differently, as sentences instead of JSON.
 - A producer can send an event with this type name. It follows the same rule,
   and a receiver can't tell the two apart.
 - Attempts that don't disable an endpoint do no extra work.
+- Dead letters of one endpoint that end together wait for each other, and each
+  tries the disabling again. That wait has no limit of its own, so if storing
+  the event stays slow, some can still run out of their 5 s, and their requests
+  are sent again. Measured with 30 dead letters, an insert that hangs and 10
+  jobs at a time: 2 requests went out twice, and all 30 were recorded in the
+  end.
 
 ## Alternatives
 - **Include it in "all types":** our own event could disable a receiver.

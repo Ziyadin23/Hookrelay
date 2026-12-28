@@ -90,9 +90,10 @@ names the type gets no event about itself, because it is disabled by then. An
 endpoint that fails on this event can be disabled because of it, like any other.
 That sends an event to the endpoints still enabled, so it always comes to an end.
 
-The attempt that led to it is recorded even if the event can't be stored. Both
-the disabling and the event are undone then, and the endpoint stays enabled
-until its next dead letter ([ADR 0016](adr/0016-an-event-when-an-endpoint-is-disabled.md)).
+The attempt that led to it is recorded even if the event can't be stored, or
+storing it takes too long. Both the disabling and the event are undone then, and
+the endpoint stays enabled until its next dead letter
+([ADR 0016](adr/0016-an-event-when-an-endpoint-is-disabled.md)).
 
 ## One slow receiver can't hold up the others
 

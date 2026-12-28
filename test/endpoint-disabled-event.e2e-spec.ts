@@ -449,6 +449,39 @@ describe('The event about a disabled endpoint', () => {
       expect(await messages()).toHaveLength(1);
     });
 
+    it('is kept when storing the event is slow, and the request is not sent again', async () => {
+      const gone = await orderEndpoint('/gone');
+      await listener();
+      // The insert of the event takes longer than the transaction's 5 s.
+      await sql(`CREATE OR REPLACE FUNCTION be_slow() RETURNS trigger
+        LANGUAGE plpgsql AS
+        $$ BEGIN PERFORM pg_sleep(6); RETURN NEW; END $$`);
+      await sql(`CREATE TRIGGER be_slow BEFORE INSERT ON events FOR EACH ROW
+        WHEN (NEW.event_type = '${ENDPOINT_DISABLED_EVENT_TYPE}')
+        EXECUTE FUNCTION be_slow()`);
+      try {
+        await send();
+        // Until the attempt is recorded, or the request goes out a second time.
+        await waitFor(
+          async () =>
+            (await api.prisma.deliveryAttempt.count()) > 0 ||
+            requestsTo('/gone').length > 1,
+          { timeoutMs: 15_000 },
+        );
+
+        expect(requestsTo('/gone')).toHaveLength(1);
+        expect(await api.prisma.delivery.findFirstOrThrow()).toMatchObject({
+          status: 'FAILED',
+          attemptCount: 1,
+        });
+        expect(await endpointRow(gone.id)).toMatchObject({ enabled: true });
+        expect(await messages()).toEqual([]);
+      } finally {
+        await sql('DROP TRIGGER IF EXISTS be_slow ON events');
+        await sql('DROP FUNCTION IF EXISTS be_slow');
+      }
+    });
+
     it('does not wait for a subscriber that is being deleted, which is left out', async () => {
       const gone = await orderEndpoint('/gone');
       const doomed = await listener('/doomed');
