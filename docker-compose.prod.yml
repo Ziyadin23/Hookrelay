@@ -92,8 +92,12 @@ services:
     image: docker.io/library/postgres:17-alpine
     entrypoint: [sh, /usr/local/bin/backup.sh]
     command: [schedule]
-    # An init process passes `stop` on to the script at once, not after 10 s.
+    # So that `stop` ends the script at once, not after 10 s. A shell that waits
+    # for a command ignores SIGINT, this image's own stop signal. And the first
+    # process of a container ignores SIGTERM unless it asks for it, so an init
+    # process goes first and passes it on.
     init: true
+    stop_signal: SIGTERM
     environment:
       PGHOST: postgres
       PGUSER: hookrelay
