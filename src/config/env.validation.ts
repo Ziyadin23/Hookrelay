@@ -163,7 +163,9 @@ export class EnvironmentVariables {
 
   /**
    * Delays after attempts 1, 2, ... (full jitter is applied to each).
-   * The default gives 7 attempts over about 17.5 hours.
+   * The default gives 7 attempts. Its waits add up to at most about 17.5 hours,
+   * and about half that on average (ADR 0004). A receiver's Retry-After is
+   * waited on top.
    */
   @Matches(/^\s*\d+(ms|s|m|h)\s*(,\s*\d+(ms|s|m|h)\s*)*$/, {
     message:
