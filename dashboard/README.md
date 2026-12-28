@@ -170,10 +170,11 @@ will accept it (`lib/replay.ts`, from the latest delivery of each endpoint):
   API skips disabled endpoints, and the result says how many.
 - **Replay missed events** (on an endpoint's page) sends it what it never got
   since an hour, a day, a week or 30 days ago: events with no delivery to it,
-  or whose last one failed. Test events are left out. The API looks at 500 events
-  per call, so the dashboard calls it again for about 15 seconds, then says how
-  many it has queued and offers "Continue" (`lib/replay-missed.ts`). Pressing it
-  again later is safe: what was delivered or is still on its way is skipped.
+  or whose last one failed. Test events are left out, and so is the event that
+  says this endpoint was disabled. The API looks at 500 events per call, so the
+  dashboard calls it again for about 15 seconds, then says how many it has queued
+  and offers "Continue" (`lib/replay-missed.ts`). Pressing it again later is
+  safe: what was delivered or is still on its way is skipped.
 
 A disabled button shows its reason as text next to it. The buttons that call the
 API (test event, retry, replay, enable and disable) show the result in the same
