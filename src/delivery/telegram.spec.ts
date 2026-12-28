@@ -98,6 +98,24 @@ describe('formatTelegramMessage, about a disabled endpoint', () => {
     },
   );
 
+  // A URL with non-ASCII letters is stored encoded, several times as long.
+  it('shortens a very long address, so the reason and the time stay', () => {
+    const destination = `https://example.com/${'%C3%A9'.repeat(1000)}`;
+    expect(textFor({ ...data, destination })).toBe(
+      [
+        `⚠️ Hookrelay disabled the endpoint “Warehouse” (${destination.slice(0, 200)}…).`,
+        'Reason: Auto-disabled after 5 consecutive failed deliveries.',
+        'at: 2026-12-07T12:00:00.000Z',
+      ].join('\n'),
+    );
+  });
+
+  it('does not cut a character of the address in half', () => {
+    // An emoji is two UTF-16 units, so unit 200 is in the middle of one.
+    const text = textFor({ ...data, destination: `x${'😀'.repeat(300)}` });
+    expect(text).toContain(`(x${'😀'.repeat(199)}…).`);
+  });
+
   it('is cut to the limit like any other message', () => {
     const text = textFor({ ...data, description: 'x'.repeat(10_000) });
     expect(text).toHaveLength(TELEGRAM_MAX_MESSAGE_LENGTH);
