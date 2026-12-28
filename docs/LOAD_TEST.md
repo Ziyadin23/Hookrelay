@@ -165,7 +165,8 @@ percent could hide here. Decrypting a secret takes 6-14 µs (timed on its own),
 about 0.1 % of an event, and Redis, which holds the priority levels, used
 0.75 ms both before and after. The API was higher in both undisturbed runs of
 the new version (by 3 % and 8 %) although it runs the same queries as before; a
-run on mains power would be the way to settle that.
+run on mains power would be the way to settle that (it did:
+[after Phase 8](#before-and-after-phase-8)).
 
 **What this does not show.** One laptop, one endpoint, and a receiver that
 answers at once, so retries, `Retry-After` and the lowering of a full endpoint's
@@ -173,3 +174,31 @@ jobs never ran. Only this one rate, not the maximum throughput. And
 `ALLOW_PRIVATE_URLS=true` turns the guarded connection off, so
 [how host names are resolved](adr/0012-resolve-host-names-with-c-ares.md) since
 then isn't in these numbers; pull request #138 measured that on its own.
+
+## Before and after Phase 8
+
+Phase 8 touched code that every event passes: finding the application for an API key,
+choosing the endpoints that get an event, and recording an attempt. None of it should
+cost anything in the normal case. A
+[replaced key](adr/0006-api-key-hashing.md), for example, is only looked for when no
+current key matches. To check that, the same script ran again on 2026-12-28, this time
+on mains power (the clock still capped at 3.2 GHz), for three versions: before Phase 7
+(`cc2b705`), after it (`149af28`), and after Phase 8 (`3d103bd`). Four runs each, in a
+changing order, 400 events/s for 30 s after a 10 s warm-up.
+
+| Version | API p95 | Accepted -> delivered p95 | CPU ms per event: API / workers / Redis / Postgres | Total |
+|---|---|---|---|---|
+| before Phase 7 | 17-126 ms | 20-93 ms | 3.38 / 3.28 / 0.63 / 3.07 | 10.36 (10.21-10.44) |
+| after Phase 7 | 18-29 ms | 22-32 ms | 3.40 / 3.32 / 0.63 / 2.99 | 10.34 (10.10-10.57) |
+| after Phase 8 | 17-67 ms | 20-70 ms | 3.35 / 3.29 / 0.63 / 3.04 | 10.32 (9.62-10.73) |
+
+A range is the lowest and the highest of the four runs; the CPU numbers are their
+averages.
+
+**There is no difference.** The three totals are within 0.04 ms of each other, while
+two runs of one version differ by up to 1.1 ms.
+
+No request failed and every accepted event was delivered. In three runs, one of the
+oldest version and two of the newest, something held the machine up for a moment: k6
+could not send 17 to 115 of the 12,000 events, and the p95 went up. What the
+comparison doesn't show is the same as above.
