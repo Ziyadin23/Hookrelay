@@ -21,3 +21,4 @@ what it costs.
 | [0014](0014-dashboard-login.md) | One password and a stateless cookie for the dashboard |
 | [0015](0015-a-backlog-goes-last.md) | A backlog goes last: BullMQ priorities for work that was turned away or replayed |
 | [0016](0016-an-event-when-an-endpoint-is-disabled.md) | Hookrelay sends an event when it disables an endpoint, to the endpoints that ask for it |
+| [0017](0017-a-dump-a-day.md) | A dump of the database every day, not WAL archiving |

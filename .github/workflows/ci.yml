@@ -199,3 +199,7 @@ jobs:
       - name: Logs of the server setup
         if: failure() && steps.server.conclusion == 'failure'
         run: docker compose -f docker-compose.prod.yml logs --no-color --timestamps
+      # A second copy of that setup, on the same images: back up, lose the
+      # database, restore, and see what is delivered.
+      - name: Back up and restore in a drill
+        run: docker/drill.sh

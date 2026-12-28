@@ -51,6 +51,7 @@ sudo sysctl --system
 ```bash
 git clone https://github.com/Ziyadin23/Hookrelay.git && cd Hookrelay
 cp .env.prod.example .env && chmod 600 .env
+mkdir backups    # for the database backups, which will belong to you
 nano .env
 ```
 
@@ -125,7 +126,9 @@ the signature: [Receiving webhooks](receiving-webhooks.md).
 ## Update to a new version
 
 ```bash
-cd Hookrelay && git pull
+cd Hookrelay
+docker compose -f docker-compose.prod.yml exec backup sh /usr/local/bin/backup.sh now
+git pull
 docker compose -f docker-compose.prod.yml pull caddy postgres redis
 docker compose -f docker-compose.prod.yml build --pull   # the old version keeps running
 docker compose -f docker-compose.prod.yml down      # stops everything; your data stays
@@ -143,6 +146,25 @@ on a database it doesn't understand
 doesn't answer while it restarts, so whoever sends events has to try again.
 **Never add `-v` to `down`:** it deletes the database and the certificates.
 
+### If an update goes wrong
+
+A migration can't be undone, so go back to the old version **and** to the
+database from before it. Restoring alone is not enough: with the new code still
+there, `up -d` runs the same migration again.
+
+```bash
+git checkout 1a2b3c4   # the commit from before: git reflog shows it below "pull"
+docker compose -f docker-compose.prod.yml build
+docker compose -f docker-compose.prod.yml down
+docker/restore.sh backups/hookrelay-20270101-030000.dump   # made before the update
+docker compose -f docker-compose.prod.yml up -d
+```
+
+Use `down` here, not `stop` as for a plain [restore](#restore), so that `up -d`
+makes new containers from the old images. What was accepted after the dump is
+[lost](#what-you-lose-with-a-restore). The dump is kept for 7 days, so don't wait
+longer. Before the next update, run `git checkout main`.
+
 ## What to watch
 
 - `https://api.example.com/health/ready`: `503` when Postgres is down, `200` with
@@ -150,7 +172,8 @@ doesn't answer while it restarts, so whoever sends events has to try again.
   it.
 - `docker compose -f docker-compose.prod.yml ps`: a worker that is `unhealthy`
   has stopped delivering. Nothing restarts it for you:
-  `docker compose -f docker-compose.prod.yml restart worker`.
+  `docker compose -f docker-compose.prod.yml restart worker`. An `unhealthy`
+  `backup` means the newest backup is more than an hour late: its log says why.
 - The disk (`df -h`). Events are deleted after `EVENT_RETENTION_DAYS` (30), and
   each container's log is kept to 30 MB.
 - Logs: `docker compose -f docker-compose.prod.yml logs -f api worker`.
@@ -158,6 +181,84 @@ doesn't answer while it restarts, so whoever sends events has to try again.
 The containers start again after a crash and after a reboot (with Podman,
 [see here](running.md#in-containers)), and Caddy renews the certificates by
 itself.
+
+## Backups
+
+The `backup` service writes a compressed dump of the database into `backups/`
+once a day and keeps each one for 7 days. A dump gets its name only after it was
+read back in full, and old ones are deleted only after a new one succeeded.
+`BACKUP_EVERY_HOURS`, `BACKUP_KEEP_DAYS` and `BACKUP_DIR` in `.env` change that.
+To make one now:
+
+```bash
+docker compose -f docker-compose.prod.yml exec backup sh /usr/local/bin/backup.sh now
+```
+
+**Copy them to another machine.** A backup on the same disk is gone with that
+disk. For example, once a day on your own computer:
+
+```bash
+rsync -a you@your-server:Hookrelay/backups/ hookrelay-backups/
+```
+
+A dump holds everything, your events' data included, so only you (and `root`) can
+read the files. `SECRETS_ENCRYPTION_KEY` is **not** in them: without the copy from
+[step 3](#3-get-hookrelay-and-write-the-settings), a restored database has
+signing secrets and bot tokens that nothing can read. If you change the key,
+keep the old one for as long as you keep dumps made with it.
+
+### What you lose with a restore
+
+Everything since the backup, so up to a day:
+
+- **Events accepted after the backup are gone.** If your application sends them
+  again with the same `Idempotency-Key`, one that is in the backup is not stored
+  twice (keys count for 24 hours). One that isn't is stored as new, with a new
+  `webhook-id`, **even if it was delivered before**. So send again only what you
+  sent after the backup (the file name has its time, in UTC), and let receivers
+  also check something of your own, such as an order number.
+- **Deliveries that were waiting at the time of the backup are sent after the
+  restore**, also those that had gone out since, with the same `webhook-id`.
+- **Changes are undone:** an API key or a signing secret that you rotated is the
+  old one again, and a deleted endpoint is back. Do these again.
+
+### Restore
+
+```bash
+docker compose -f docker-compose.prod.yml stop api worker
+docker/restore.sh backups/hookrelay-20270101-030000.dump   # the file you want
+docker compose -f docker-compose.prod.yml up -d
+```
+
+(With Podman: `COMPOSE='podman compose' docker/restore.sh ...`.) The command
+refuses while the API or the worker runs, or anything else is connected to the
+database. It loads the dump into a new database and swaps that in only when the
+whole dump was loaded, so a broken file leaves the old database as it was. What
+is in the database now is deleted: make a backup first if you want to keep it.
+While the API is stopped, your application gets errors and has to send those
+events again.
+
+On a new server, do steps 1 to 3 with the **same** `SECRETS_ENCRYPTION_KEY`, copy
+a dump into `backups/`, run `docker/restore.sh`, and go on with step 4.
+
+**Redis needs nothing.** It holds only reminders, and the database says what is
+left to do. A job for a delivery that the restored database doesn't have, or has
+at another attempt, does nothing. A waiting delivery whose job is gone is put
+back in the queue once it is a minute overdue. That also covers a new server,
+with an empty Redis.
+
+**How long it takes.** In the drill that CI runs on every change, a database of
+87 MB (100,000 old events, a 6 MB dump) was restored in 4 s, and the whole
+command took 5 s, with Postgres starting on an empty disk. A delivery that was
+waiting went out about a minute later. A larger database takes longer.
+`docker/drill.sh` does the same on your machine, with a copy of the setup that
+never touches yours.
+
+**When a dump a day is not enough.** Archiving the write-ahead log (point-in-time
+recovery) loses minutes instead of a day, but needs a second place to write to all
+the time, and more to set up and to check. It is worth it when your application
+can't send a day of events again, and losing them would cost more than that work
+([ADR 0017](adr/0017-a-dump-a-day.md)).
 
 ## Change a password or a key
 
@@ -226,7 +327,9 @@ curl --cacert /tmp/caddy-root.crt https://api.localhost/health/ready
 ## What this doesn't cover
 
 - **One server.** When it is down, Hookrelay is down.
-- **Backups.** Nothing copies the database yet.
+- **Copies of the backups elsewhere.** They stay on this server until you copy
+  them.
+- **Point-in-time recovery:** a restore goes back to the last dump.
 - **Telling you** that the server is down or the disk is full.
 - **Securing the server itself:** SSH, updates of its operating system, its
   firewall.

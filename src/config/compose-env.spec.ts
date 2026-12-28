@@ -350,11 +350,20 @@ describe('docker-compose.prod.yml', () => {
       'caddy',
       'postgres',
       'redis',
+      'backup',
       'migrate',
       'api',
       'worker',
       'dashboard',
     ]);
+  });
+
+  // pg_dump refuses a server newer than itself.
+  it('backs up with the Postgres version that it runs', () => {
+    const image = (name: string) =>
+      serviceLines(name, PROD).find((line) => line.startsWith('    image:'));
+
+    expect(image('backup')).toBe(image('postgres'));
   });
 
   it('publishes nothing but Caddy', () => {

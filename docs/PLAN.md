@@ -949,6 +949,12 @@ Changes made during Phase 8:
     checks it through Caddy (`docker/check-prod.sh`). The plan stopped at a
     compose file for development.
 
+57. **A dump of the database every day** (#160,
+    [ADR 0017](adr/0017-a-dump-a-day.md)): the plan had no backups. The `backup`
+    service keeps a week of dumps, and CI proves on every change that one can be
+    restored (`docker/drill.sh`): what was waiting is delivered, and what was
+    delivered before the backup is not sent again.
+
 58. **An API key can be replaced with an overlap** (#161,
     [ADR 0006](adr/0006-api-key-hashing.md)). `rotate-key` takes an optional
     `keepOldKeyHours` (0 to 168). Without it the old key stops at once, as before.
