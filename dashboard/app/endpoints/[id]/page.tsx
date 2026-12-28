@@ -235,12 +235,17 @@ export default withApiProblem(async function EndpointPage({
 
 /** What to do with an endpoint that nothing has been sent to yet. */
 function NextSteps({ endpoint }: { endpoint: Endpoint }) {
-  // One type as the example: the whole list is in the header.
-  const [type] = endpoint.eventTypes;
-  const send = (
+  const { eventTypes } = endpoint;
+  // One type as the example: the whole list is in the header. Never one of
+  // Hookrelay's own: sent by hand, it would be a made-up outage notice.
+  const example = eventTypes.find((type) => !type.startsWith('hookrelay.'));
+  const onlyOwnTypes = eventTypes.length > 0 && !example;
+  const send = onlyOwnTypes ? (
+    <>Press “Send test event” above.</>
+  ) : (
     <>
       Press “Send test event” above, or send an event
-      {type && ` it is subscribed to, such as ${type},`} with{' '}
+      {example && ` it is subscribed to, such as ${example},`} with{' '}
       <code>POST /v1/events</code>.
     </>
   );
@@ -260,6 +265,12 @@ function NextSteps({ endpoint }: { endpoint: Endpoint }) {
         </ol>
       ) : (
         <p>{send} It arrives in the chat.</p>
+      )}
+      {onlyOwnTypes && eventTypes.includes('hookrelay.endpoint.disabled') && (
+        <p>
+          A real <code>hookrelay.endpoint.disabled</code> event comes when
+          Hookrelay disables another of your endpoints.
+        </p>
       )}
     </section>
   );
