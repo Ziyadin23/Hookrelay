@@ -524,13 +524,11 @@ describe('The event about a disabled endpoint', () => {
       async (_label, request) => {
         await listener();
         const { gone, delivery, release } = await orderOnItsWay();
-        // Holding the application's row stops the worker halfway through (a
-        // foreign key check needs that row), with its other locks taken.
-        const hold = await holdTransaction(
-          api.prisma,
-          (tx) =>
-            tx.$queryRaw`SELECT 1 FROM applications WHERE id = ${applicationId} FOR UPDATE`,
-        );
+        // The worker gets stuck halfway through, as it stores the event, with its
+        // locks taken. (Holding the application's row would not do: a DELETE of
+        // the application would then wait to replace the key, and meet the
+        // worker only later, or not at all.)
+        const lock = await lockWritesTo('events');
         let deleting;
         try {
           release();
@@ -538,9 +536,9 @@ describe('The event about a disabled endpoint', () => {
           deleting = request(gone.id).then((res) => res);
           await waitForBlockedQuery(api.prisma, 2); // for the worker's delivery
         } finally {
-          hold.commit();
+          lock.commit();
         }
-        await hold.done;
+        await lock.done;
 
         expect((await deleting).status).toBe(204);
         // The worker was not the deadlock's victim either: it recorded.

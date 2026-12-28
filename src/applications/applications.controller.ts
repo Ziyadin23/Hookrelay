@@ -129,7 +129,9 @@ export class ApplicationsController {
   /**
    * Delete an application.
    *
-   * @remarks Its endpoints, events and deliveries are deleted with it.
+   * @remarks Its endpoints, events and deliveries are deleted with it. Its key
+   * stops working first, so if the delete fails, the application is left without
+   * a working key: ask again, or rotate the key.
    */
   @Delete(':id')
   @HttpCode(204)

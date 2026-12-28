@@ -130,11 +130,18 @@ export class ApplicationsService {
   }
 
   /**
-   * Cascades to endpoints, events, deliveries and attempts. The application's
-   * deliveries are deleted first and the application after, in one transaction:
-   * the worker's lock order (delivery row, then endpoint row), so the delete
-   * waits behind a worker that is recording a failure (see
-   * EndpointsService.remove).
+   * Cascades to endpoints, events, deliveries and attempts.
+   *
+   * The key is replaced first, with one that nobody is given, in a statement of
+   * its own. From then on the application's requests get 401, so the delete
+   * waits only for those already running. Otherwise a steady stream of events
+   * could hold it off (#178). The price: a delete that then fails leaves the
+   * application without a working key, until it is deleted or rotated again.
+   *
+   * After that, the application's deliveries are deleted first and the
+   * application after, in one transaction: the worker's lock order (delivery
+   * row, then endpoint row), so the delete waits behind a worker that is
+   * recording a failure (see EndpointsService.remove).
    *
    * A delivery created after the first statement can still deadlock the two, as
    * described there, and here in a second way too: a worker that disables an
@@ -145,7 +152,7 @@ export class ApplicationsService {
    * (see DeliveryAttemptService.disableEndpoint).
    */
   async remove(id: string): Promise<void> {
-    await this.get(id);
+    await this.rotateKey(id, 0); // also the 404 for an unknown id
     await this.prisma.$transaction([
       this.prisma.delivery.deleteMany({
         where: { endpoint: { applicationId: id } },

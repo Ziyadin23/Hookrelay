@@ -63,6 +63,10 @@ The hashes stay unique and the lookups use the same indexes. Prisma 7.10 doesn't
 compare the `WHERE`, so `schema.prisma` keeps `@unique`; a test rotates while the
 lock is held, so a plain index can't come back unnoticed.
 
+Deleting an application does need `FOR UPDATE`: the row goes away. So `DELETE`
+first replaces the key with one that nobody is given, and then has only the
+requests that are already running to wait for.
+
 ## Related
 - The admin key is compared in constant time (`timingSafeEqual` on two SHA-256
   digests, so the lengths match).
