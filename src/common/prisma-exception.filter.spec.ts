@@ -273,7 +273,7 @@ describe('PrismaExceptionFilter', () => {
           statusCode: 503,
           error: 'Service Unavailable',
           message:
-            'The request conflicted with another one and was not applied; try it again',
+            'The request conflicted with another one and was not completed; try it again',
         },
       });
       // Whole seconds, and the least there is: the other transaction is short.

@@ -8,6 +8,10 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  DELETE_BATCH_SIZE,
+  deleteDeliveries,
+} from '../common/delete-history.js';
+import {
   Page,
   pageArgs,
   PaginationQueryDto,
@@ -378,22 +382,37 @@ export class EndpointsService {
   }
 
   /**
-   * Deletes the endpoint's deliveries first and the endpoint after, in one
-   * transaction. A worker recording a failed delivery locks the delivery row
+   * Deletes the endpoint and its deliveries.
+   *
+   * The history goes first, in batches (see delete-history.ts). The endpoint is
+   * not disabled for that: deleting is far faster than events come in, so the
+   * batches run out anyway, and a delete that fails part of the way leaves an
+   * endpoint that still works, to be deleted again.
+   *
+   * Then one transaction deletes what is left, the deliveries first and the
+   * endpoint after. A worker recording a failed delivery locks the delivery row
    * and then the endpoint row (the failure count). A plain endpoint delete
    * takes them the other way round (the endpoint row, then its delivery rows in
    * the cascade), and two transactions that take the same locks in opposite
    * orders deadlock. In the worker's order, the delete just waits behind a
    * worker that is recording, holding nothing the worker needs.
    *
-   * A delivery inserted after the first statement is still removed, by the
-   * endpoint's cascade. The deadlock window is then only a delivery created and
-   * recorded within the few milliseconds between the two statements; if it
-   * happens, PrismaExceptionFilter answers 503 and the caller asks again.
+   * A delivery inserted after the first statement of that transaction is still
+   * removed, by the endpoint's cascade. The deadlock window is then only a
+   * delivery created and recorded within the few milliseconds between its two
+   * statements; if it happens, PrismaExceptionFilter answers 503 and the caller
+   * asks again. `batchSize` is a parameter for tests.
    */
-  async remove(applicationId: string, id: string): Promise<void> {
-    // No separate read needed: a row that isn't ours matches nothing, and
-    // Prisma's P2025 ("record not found") is mapped to 404 by PrismaExceptionFilter.
+  async remove(
+    applicationId: string,
+    id: string,
+    batchSize: number = DELETE_BATCH_SIZE,
+  ): Promise<void> {
+    // Not ours: 404 before a single row is deleted.
+    await this.get(applicationId, id);
+    await deleteDeliveries(this.prisma, batchSize, applicationId, id);
+    // If another delete has finished meanwhile, this finds nothing to delete:
+    // P2025, a 404 too.
     await this.prisma.$transaction([
       this.prisma.delivery.deleteMany({
         where: { endpointId: id, endpoint: { applicationId } },

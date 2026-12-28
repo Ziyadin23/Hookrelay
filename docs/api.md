@@ -237,13 +237,33 @@ Send the body as JSON (`content-type: application/json`). Any other body is
 refused, not ignored: ignoring it would stop the old key at once, the opposite of
 what you asked for.
 
-## Deleting an application
+## Deleting an endpoint or an application
+
+`DELETE /v1/endpoints/:id` deletes the endpoint with its deliveries and their
+attempts. Your events stay. Until the answer, deliveries to it can still go out.
 
 `DELETE /v1/applications/:id` (admin key) deletes the application with its
 endpoints, events and deliveries. Its key stops working first, so the delete
-waits only for the requests that are already running. That also means: if the
-delete fails, the application is still there, but without a working key. Ask
-again, or get a new key with `rotate-key`.
+waits only for the requests that are already running.
+
+Both answer `204` once everything is gone. A long history is deleted in batches,
+so the request takes as long as the work. On a laptop, with one delivery and one
+attempt per event:
+
+| History | endpoint | application |
+|---|---|---|
+| 100,000 | 3 s | 5 s |
+| 1,000,000 | 30 s | 1 minute |
+
+Let your client wait that long. If it gives up, the delete still goes on. Asking
+again meanwhile is safe: the two share the work, and one of them answers `404`.
+
+A delete that fails part of the way (a `5xx`, or the API restarted) keeps what it
+has deleted. Ask again to finish it. Until then:
+
+- an endpoint is still there and works as before, with part of its history gone;
+- an application is still there, but without a working key: ask again, or get a
+  new key with `rotate-key`.
 
 ## Rotating a signing secret
 

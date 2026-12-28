@@ -28,9 +28,8 @@ const DEADLOCK_RETRY_AFTER_SECONDS = 1;
  * Turns the Prisma errors a client can legitimately cause into proper HTTP
  * responses instead of a 500: a record that is not there (404), a duplicate
  * (409), and a value Postgres refuses to store (400). A request that Postgres
- * aborted as a deadlock victim is answered 503 with a Retry-After: nothing was
- * applied, and asking again is safe. Everything else falls through to Nest's
- * default.
+ * aborted as a deadlock victim is answered 503 with a Retry-After: asking again
+ * is safe. Everything else falls through to Nest's default.
  */
 @Catch(Prisma.PrismaClientKnownRequestError)
 export class PrismaExceptionFilter
@@ -65,10 +64,13 @@ export class PrismaExceptionFilter
       );
     }
     // The safety net for a deadlock that gets past the lock order of the
-    // deletes (or any other route that takes locks in opposite orders). Postgres rolled the whole request back, so asking again
-    // is safe. 503 + Retry-After is HTTP's "try again shortly", which clients
-    // and proxies know how to act on; a 500 only says that something broke,
-    // and a 409 would read as "your request is wrong".
+    // deletes (or any other route that takes locks in opposite orders).
+    // Postgres rolled back the transaction that lost, so asking again is safe.
+    // The message says "not completed", not "not applied": a delete commits its
+    // history in batches, and replaces an application's key, before it gets
+    // that far (#185). 503 + Retry-After is HTTP's "try again shortly", which
+    // clients and proxies know how to act on; a 500 only says that something
+    // broke, and a 409 would read as "your request is wrong".
     if (isDeadlock(error)) {
       this.logger.warn(
         { prismaCode: error.code },
@@ -80,7 +82,7 @@ export class PrismaExceptionFilter
         .setHeader('Retry-After', String(DEADLOCK_RETRY_AFTER_SECONDS));
       return super.catch(
         new ServiceUnavailableException(
-          'The request conflicted with another one and was not applied; try it again',
+          'The request conflicted with another one and was not completed; try it again',
         ),
         host,
       );
