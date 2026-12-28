@@ -62,14 +62,21 @@ containers reach Postgres and Redis by service name). A setting that `.env` leav
 out has the app's own default; the two keys have none, so compose refuses to start
 without them. A test keeps the lists in sync.
 
-The `api`, `worker` and `dashboard` containers restart on failure
-(`restart: unless-stopped`) until you stop them yourself. With Docker they also
-come back after a reboot. With Podman you have to switch that on, once. Rootless:
+The `api`, `worker` and `dashboard` containers have `restart: unless-stopped`.
+With Docker they restart if they crash and come back after a reboot, until you
+stop them yourself. Postgres and Redis have no restart policy in
+`docker-compose.yml`, so after a reboot start them with
+`docker compose --profile app up -d`.
+
+With Podman, a crashed API or worker stays down until the next `up -d`, and so
+does the dashboard: `podman-compose` makes all three require the migration's
+container, which has exited, and Podman does not restart such a container. For the
+same reason `compose restart` does nothing to them, although it exits 0: use
+`stop`, then `up -d`. After a reboot they all come back, Postgres and Redis too,
+once you have switched that on. Rootless:
 `systemctl --user enable podman-restart.service` and `loginctl enable-linger`
 (without the second, they start only once you log in). As root:
-`sudo systemctl enable podman-restart.service`. Postgres and Redis have no restart
-policy in `docker-compose.yml`, so after a reboot start them with
-`docker compose --profile app up -d`.
+`sudo systemctl enable podman-restart.service`.
 
 ## Health checks
 
@@ -234,7 +241,8 @@ names it with the reason and exits with 1; run it again once that is fixed.
 3. Rewrite everything with the new key: `npm run secrets:encrypt` on the host, or
    `docker compose --profile app exec api npm run secrets:encrypt`. Go on only when it
    says `failed: 0`.
-4. Remove `SECRETS_ENCRYPTION_KEY_PREVIOUS` and restart every process again.
+4. Remove `SECRETS_ENCRYPTION_KEY_PREVIOUS` and restart every process again, as in
+   step 2.
 
 Keep the old key for as long as you keep backups made while it was in use.
 
