@@ -61,6 +61,7 @@ removes it. If port 3000 or 3001 is taken, set `DEMO_API_PORT` or
 - **Blocks** requests to private addresses (SSRF) and encrypts stored secrets ([endpoint URLs](docs/api.md#endpoint-urls), [encryption](docs/running.md#encryption-at-rest))
 - Sends to **HTTP URLs and Telegram chats**, and rotates signing secrets and API keys with an overlap ([API](docs/api.md))
 - Has a **dashboard**, OpenAPI docs, statistics, JSON logs with request IDs and Docker images ([running it](docs/running.md))
+- Runs on **a server of your own** with one compose file, HTTPS and a daily backup, and CI restores such a backup on every change ([put it on a server](docs/deploy.md))
 
 ## How it works
 
@@ -255,6 +256,7 @@ test/                        integration tests (mock receiver, fake Telegram, re
 scripts/                     the demo service and a demo receiver
 dashboard/                   Next.js dashboard
 loadtest/                    k6 script, measuring sink, cluster harness, chaos test
+docker/                      for the compose files: Caddy, backup and restore, checks
 docs/                        guides, plan, progress, decision records, load test
 ```
 

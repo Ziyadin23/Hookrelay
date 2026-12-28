@@ -98,24 +98,26 @@ explicit design because it's easier to reason about and to explain.
 │   └── *.e2e-spec.ts
 ├── dashboard/                   # Next.js dashboard, its own package and Dockerfile
 ├── scripts/                     # the demo, a demo receiver, worktree setup
-├── loadtest/                    # load test (docs/LOAD_TEST.md)
+├── loadtest/                    # load test and chaos test (docs/LOAD_TEST.md, CHAOS_TEST.md)
+├── docker/                      # for the compose files: Caddy, backup, restore, checks
 ├── docs/
 │   ├── PLAN.md                  # this file
 │   ├── PROGRESS.md
 │   ├── *.md                     # API, delivery, running, limitations, ...
 │   └── adr/                     # short design records (Phase 6)
-├── .github/workflows/           # CI
+├── .github/workflows/           # CI, CodeQL, the chaos test once a week
 ├── Dockerfile                   # one file, a target for each container
 ├── docker-compose.yml           # Postgres + Redis; the `app` profile adds the rest
 ├── docker-compose.demo.yml      # the demo, one command
-├── .env.example
+├── docker-compose.prod.yml      # everything on one server, behind Caddy (docs/deploy.md)
+├── .env.example                 # every setting; .env.prod.example has a server's
 ├── CLAUDE.md
 └── README.md
 ```
 
-*Updated after Phase 7:* the tree shows the layout as it is now. Phase 0 proposed
-a smaller one; `.github/workflows/` came in Phase 4, `dashboard/` in Phase 5 and
-`loadtest/` in Phase 6.
+*Updated after Phase 8:* the tree shows the layout as it is now. Phase 0 proposed
+a smaller one; `.github/workflows/` came in Phase 4, `dashboard/` in Phase 5,
+`loadtest/` in Phase 6 and most of `docker/` in Phase 8.
 
 **Tests:** unit tests sit next to the code (`retry-policy.spec.ts`), which is the
 Nest default. Integration tests in `test/` run against real Postgres and Redis in a
