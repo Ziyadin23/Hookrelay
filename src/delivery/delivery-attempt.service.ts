@@ -56,6 +56,14 @@ export const USER_AGENT =
  */
 export const LEASE_MARGIN_MS = 5_000;
 
+/**
+ * How long one statement behind disableEndpoint's savepoint may run before
+ * Postgres cancels it. There are five, each normally a few milliseconds, so at
+ * worst 1.5 s of the transaction's 5 s. Short on purpose: dead letters of one
+ * endpoint wait for each other, and each of them tries the disabling again.
+ */
+const DISABLE_STATEMENT_TIMEOUT_MS = 300;
+
 /** What an endpoint's owner reads after their receiver said 410 Gone. */
 const GONE_REASON =
   'Auto-disabled: the receiver answered 410 Gone (it no longer wants these webhooks)';
@@ -655,6 +663,11 @@ export class DeliveryAttemptService {
    * still committed: its request is already out, so losing the record would send
    * it again. The endpoint then stays on until its next dead letter. There is
    * never a disabled endpoint without its event.
+   *
+   * A statement that is slow rather than failing needs a limit of its own, or it
+   * would still be running when Prisma gives up on the whole transaction after
+   * 5 s, and the record would be lost with it. statement_timeout makes Postgres
+   * cancel it, which is an error like any other.
    */
   private async disableEndpoint(
     tx: Prisma.TransactionClient,
@@ -664,6 +677,10 @@ export class DeliveryAttemptService {
   ): Promise<string[]> {
     try {
       return await tx.$transaction(async (savepoint) => {
+        // SET LOCAL, with the value as a parameter. Rolling back to the
+        // savepoint undoes it; otherwise it also holds for what comes after,
+        // which is only the COMMIT, and Postgres doesn't time that out.
+        await savepoint.$executeRaw`SELECT set_config('statement_timeout', ${String(DISABLE_STATEMENT_TIMEOUT_MS)}, true)`;
         const endpoint = await savepoint.endpoint.update({
           where: { id: endpointId },
           data: { enabled: false, disabledAt: now, disabledReason: reason },
