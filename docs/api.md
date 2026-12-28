@@ -127,7 +127,8 @@ The event's `data`:
   hold a token; for a Telegram endpoint it is the chat ID. A token in the URL's
   **path** stays in it.
 - `description` is `null` if the endpoint has none.
-- A Telegram chat gets it as a few sentences instead of JSON.
+- A Telegram chat gets it as a few sentences instead of JSON, with a long
+  address cut to 200 characters.
 - How it is delivered: [Being told that an endpoint was
   disabled](delivery.md#being-told-that-an-endpoint-was-disabled).
 

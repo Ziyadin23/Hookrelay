@@ -12,6 +12,9 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { EndpointType } from '../generated/prisma/enums.js';
 import type { EnvelopeSource } from './envelope.js';
 
+/** How much of an address the chat message shows. */
+const MAX_ADDRESS_LENGTH = 200;
+
 /** What of the disabled endpoint goes into the event. No secret is read. */
 export const disabledEndpointSelect = {
   id: true,
@@ -61,7 +64,7 @@ export function endpointDisabledMessage(event: EnvelopeSource): string | null {
 
   const name =
     typeof description === 'string' && description ? `“${description}”` : '';
-  const address = typeof destination === 'string' ? destination : '';
+  const address = typeof destination === 'string' ? shortened(destination) : '';
   // By its name and address; by its id if it has neither.
   const endpoint =
     name && address ? `${name} (${address})` : name || address || endpointId;
@@ -70,6 +73,18 @@ export function endpointDisabledMessage(event: EnvelopeSource): string | null {
     `Reason: ${reason}.`,
     `at: ${event.createdAt.toISOString()}`,
   ].join('\n');
+}
+
+/**
+ * A long URL (letters outside ASCII take several characters each, once encoded)
+ * would push the reason out of the message, which Telegram cuts at 4096. Only
+ * the message is shortened: the event's JSON keeps the whole address.
+ */
+function shortened(address: string): string {
+  // By characters: slice() on the text itself could cut an emoji in half.
+  const characters = Array.from(address);
+  if (characters.length <= MAX_ADDRESS_LENGTH) return address;
+  return `${characters.slice(0, MAX_ADDRESS_LENGTH).join('')}…`;
 }
 
 /**
