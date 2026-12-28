@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Proves that a backup can be restored: starts its own copy of the server setup,
 # sends events, backs up, deletes the database, restores, and looks at what gets
-# delivered. The copy has its own name, volumes, backup folder and passwords. It
-# doesn't read .env, so it can't touch a real setup.
+# delivered. On the way it makes a restore fail at its last step, and runs the
+# next one over what that left. The copy has its own name, volumes, backup folder
+# and passwords. It doesn't read .env, so it can't touch a real setup.
 #
 #   docker/drill.sh                              # or, with Podman:
 #   COMPOSE='podman compose' docker/drill.sh
@@ -77,6 +78,7 @@ status_of() { get -o /dev/null -w '%{http_code}' "$api/v1/events/$1"; }
 delivered() { [ "$(get "$api/v1/events/$1" | jq -r '.deliveries[0].status')" = SUCCEEDED ]; }
 restore() { COMPOSE="${project[*]}" docker/restore.sh "$dump"; }
 sleeping() { [ "$(sql -c "SELECT count(*) FROM pg_stat_activity WHERE query = 'SELECT pg_sleep(120)'")" = 1 ]; }
+count_events() { sql -c 'SELECT count(*) FROM events'; }
 
 echo '== start a copy of the server setup'
 "${compose[@]}" up -d api worker backup receiver
@@ -105,7 +107,7 @@ INSERT INTO delivery_attempts
   SELECT 'old' || i, 'old' || i, 1, 'SUCCESS', 200, 20, 'ok'
   FROM generate_series(1, :n) AS i;
 SQL
-[ "$(sql -c "SELECT count(*) FROM events")" = "$events" ] || fail 'the old events are not there'
+[ "$(count_events)" = "$events" ] || fail 'the old events are not there'
 
 echo '== before the backup'
 before=$(id_of "$(send before)")
@@ -132,10 +134,34 @@ echo '== restore refuses while something uses the database'
 if restore 2>"$tmp/refused"; then fail 'it restored while the API was running'; fi
 grep -q 'API or the worker is running' "$tmp/refused" || fail "$(cat "$tmp/refused")"
 "${compose[@]}" stop api
-"${compose[@]}" exec -d postgres psql -U hookrelay -c 'SELECT pg_sleep(120)'
+# In the shell's background: podman-compose ignores `exec -d`.
+"${compose[@]}" exec -T postgres psql -U hookrelay -c 'SELECT pg_sleep(120)' >/dev/null 2>&1 &
 until_ok 'a connection is open' 30 sleeping
 if restore 2>"$tmp/refused"; then fail 'it restored with a connection open'; fi
 grep -q 'still connected' "$tmp/refused" || fail "$(cat "$tmp/refused")"
+sql -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+  WHERE query = 'SELECT pg_sleep(120)'" >/dev/null
+
+echo '== a restore that fails at its last step keeps the old database'
+# Connects to the half-loaded database as soon as it is there, and stays. It
+# can't take the main database's name then. It also stands for the session that
+# Postgres keeps, for hours, of a restore that was killed.
+"${compose[@]}" exec -T postgres sh -c '
+  until psql -U hookrelay -d restoring -c "SELECT 1"; do sleep 0.1; done
+  exec psql -U hookrelay -d restoring -c "SELECT pg_sleep(600)"' >/dev/null 2>&1 &
+if restore 2>"$tmp/refused"; then fail 'it swapped in a database that is in use'; fi
+grep -q '"restoring" is being accessed' "$tmp/refused" || fail "$(cat "$tmp/refused")"
+[ "$(count_events)" = $((events + 4)) ] || fail 'the old database is not as it was'
+echo 'ok: the old database is still there, with all its events'
+
+echo '== the next restore works, although that session is still there'
+[ "$(sql -d postgres -c "SELECT count(*) FROM pg_stat_activity WHERE datname = 'restoring'")" = 1 ] ||
+  fail 'the session on the half-loaded database is gone'
+# Nor does it need the old database: somebody may have dropped it by hand.
+sql -d postgres -c 'DROP DATABASE hookrelay'
+restore
+[ "$(count_events)" = $((events + 2)) ] || fail 'the backup was not restored'
+echo 'ok: restored'
 
 echo '== lose the database'
 # The containers go too, as on a new server: restore.sh has to manage without
