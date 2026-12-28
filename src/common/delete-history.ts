@@ -14,6 +14,14 @@
  * `= ANY (ARRAY(...))` makes Postgres run the SELECT once, before it deletes.
  * With `IN (SELECT ... LIMIT)` some plans run it again for every row, and then
  * one statement can delete far more than a batch.
+ *
+ * The `ORDER BY`s are there for the index, so don't take them out as useless.
+ * Without one, Postgres may find the rows of an endpoint or an application that
+ * owns much of a table by reading the whole table, other tenants' rows
+ * included. Each order is one that only an index starting with this endpoint,
+ * or this application, gives. That is why events are not ordered by created_at
+ * alone: there is an index on just that, Postgres prefers it for a large
+ * application, and each batch then reads past the others' older events.
  */
 import { PrismaService } from '../prisma/prisma.service.js';
 
@@ -23,9 +31,8 @@ export const DELETE_BATCH_SIZE = 5_000;
 /**
  * The deliveries of one endpoint, with their attempts.
  *
- * One endpoint at a time, also for a whole application: Postgres then finds the
- * rows through the index. Asked for several endpoints at once, it may read the
- * whole table for every batch, other tenants' rows included.
+ * One endpoint at a time, also for a whole application: the index holds the
+ * rows of each endpoint in created_at order, not those of several together.
  */
 export async function deleteDeliveries(
   prisma: PrismaService,
@@ -41,6 +48,7 @@ export async function deleteDeliveries(
         WHERE endpoint_id IN (
           SELECT id FROM endpoints
           WHERE id = ${endpointId} AND application_id = ${applicationId})
+        ORDER BY created_at
         LIMIT ${batchSize}
         FOR UPDATE SKIP LOCKED))`,
   );
@@ -61,6 +69,7 @@ export async function deleteEvents(
     () => prisma.$executeRaw`
       DELETE FROM events WHERE id = ANY (ARRAY(
         SELECT id FROM events WHERE application_id = ${applicationId}
+        ORDER BY event_type, created_at
         LIMIT ${batchSize}
         FOR UPDATE SKIP LOCKED))`,
   );
