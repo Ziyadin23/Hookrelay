@@ -189,6 +189,11 @@ jobs:
           set_env POSTGRES_PASSWORD "$(openssl rand -hex 24)"
           set_env REDIS_PASSWORD "$(openssl rand -hex 24)"
           set_env DASHBOARD_PASSWORD "$(openssl rand -hex 24)"
+          # Not 80 and 443: on some of GitHub's machines a proxy of theirs holds
+          # 127.0.0.2:443, and then nothing can publish on 443.
+          # https://github.com/actions/runner-images/issues/15496
+          set_env HTTP_PORT 8080
+          set_env HTTPS_PORT 8443
           docker compose -f docker-compose.prod.yml up -d --build --wait --wait-timeout 300
           docker/check-prod.sh
       - name: Logs of the server setup
