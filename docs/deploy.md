@@ -172,15 +172,17 @@ longer. Before the next update, run `git checkout main`.
   it.
 - `docker compose -f docker-compose.prod.yml ps`: a worker that is `unhealthy`
   has stopped delivering. Nothing restarts it for you:
-  `docker compose -f docker-compose.prod.yml restart worker`. An `unhealthy`
-  `backup` means the newest backup is more than an hour late: its log says why.
+  `docker compose -f docker-compose.prod.yml stop worker`, and then
+  `docker compose -f docker-compose.prod.yml up -d`. An `unhealthy` `backup`
+  means the newest backup is more than an hour late: its log says why.
 - The disk (`df -h`). Events are deleted after `EVENT_RETENTION_DAYS` (30), and
   each container's log is kept to 30 MB.
 - Logs: `docker compose -f docker-compose.prod.yml logs -f api worker`.
 
-The containers start again after a crash and after a reboot (with Podman,
-[see here](running.md#in-containers)), and Caddy renews the certificates by
-itself.
+With Docker, the containers start again after a crash and after a reboot. With
+Podman, a crashed container other than Postgres or Redis stays down until the
+next `up -d`, Caddy included; [In containers](running.md#in-containers) says why,
+and what a reboot needs. Caddy renews the certificates by itself.
 
 ## Backups
 
@@ -205,7 +207,10 @@ A dump holds everything, your events' data included, so only you (and `root`) ca
 read the files. `SECRETS_ENCRYPTION_KEY` is **not** in them: without the copy from
 [step 3](#3-get-hookrelay-and-write-the-settings), a restored database has
 signing secrets and bot tokens that nothing can read. If you change the key,
-keep the old one for as long as you keep dumps made with it.
+keep the old one for as long as you keep dumps made with it. After restoring such
+a dump, put the old key into `SECRETS_ENCRYPTION_KEY_PREVIOUS` in `.env`, run
+`up -d`, and go on with steps 3 and 4 of
+[Changing the key](running.md#changing-the-key).
 
 ### What you lose with a restore
 
