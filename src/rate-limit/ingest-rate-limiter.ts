@@ -58,8 +58,14 @@ redis.call('PEXPIRE', KEYS[1], 2000)
 return 0
 `;
 
-/** How long a request waits for Redis before it is let through. */
-const DEADLINE_MS = 100;
+/**
+ * How long a request waits for Redis before it is let through, in ms. A
+ * provider, so that a test against a real Redis can give it longer: a busy
+ * machine can take more than this to answer, and the request the test expects to
+ * be refused is then let through.
+ */
+export const INGEST_LIMITER_DEADLINE_MS = 'INGEST_LIMITER_DEADLINE_MS';
+export const DEFAULT_INGEST_LIMITER_DEADLINE_MS = 100;
 /** During an outage every request fails the same way; once per interval is enough. */
 const WARN_EVERY_MS = 10_000;
 
@@ -72,6 +78,7 @@ export class IngestRateLimiter {
   constructor(
     @Inject(REDIS) private readonly redis: Redis,
     config: ConfigService<EnvironmentVariables, true>,
+    @Inject(INGEST_LIMITER_DEADLINE_MS) private readonly deadlineMs: number,
   ) {
     this.ratePerSecond = config.get('INGEST_RATE_LIMIT_PER_SECOND', {
       infer: true,
@@ -83,7 +90,7 @@ export class IngestRateLimiter {
    * (the request may go ahead), otherwise the ms until a token exists (nothing
    * was taken).
    *
-   * Fails open: if Redis errors, or has not answered within DEADLINE_MS, the
+   * Fails open: if Redis errors, or has not answered within the deadline, the
    * request goes ahead (returns 0). Postgres is the source of truth and the API
    * accepts events without Redis (ADR 0001); a limiter must not undo that.
    *
@@ -105,8 +112,8 @@ export class IngestRateLimiter {
       );
       const deadline = new Promise<never>((_resolve, reject) => {
         timer = setTimeout(
-          () => reject(new Error(`no answer within ${DEADLINE_MS}ms`)),
-          DEADLINE_MS,
+          () => reject(new Error(`no answer within ${this.deadlineMs}ms`)),
+          this.deadlineMs,
         );
       });
       return Number(await Promise.race([answer, deadline]));

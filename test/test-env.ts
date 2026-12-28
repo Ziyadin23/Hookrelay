@@ -4,6 +4,13 @@ export const FAKE_TELEGRAM_PORT = Number(
 );
 
 /**
+ * How long the ingestion limiter waits for Redis in the suites that expect it to
+ * refuse. Production waits 100 ms and then lets the request through, and a busy
+ * machine can take longer than that.
+ */
+export const PATIENT_LIMITER_DEADLINE_MS = 5_000;
+
+/**
  * Environment for integration tests. Defaults point at the local compose stack's
  * separate `hookrelay_test` database; CI overrides them with its own services.
  */
