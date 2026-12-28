@@ -64,8 +64,11 @@ restore() {
   }
   # Into a new database first: if that fails, the old one is as it was.
   start=$(date +%s)
-  dropdb --if-exists restoring
+  # --force: Postgres can keep the session of a killed restore for hours.
+  dropdb --if-exists --force restoring
   createdb restoring
+  # A restore that fails must not leave half a database on the disk.
+  trap '[ $? = 0 ] || dropdb --if-exists restoring' EXIT
   pg_restore --exit-on-error --dbname=restoring "$file"
   # A dump carries no planner statistics: without them, queries plan blind.
   psql -d restoring -qc ANALYZE

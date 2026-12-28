@@ -3,6 +3,7 @@ import {
   chmodSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   statSync,
   utimesSync,
@@ -96,6 +97,32 @@ describe('docker/backup.sh', () => {
     expect(run('now')).not.toBe(0);
 
     expect(files()).toEqual([old]);
+  });
+
+  it('removes the half-loaded database when a restore fails', () => {
+    // Stand-ins that note what they are asked to do, and a dump that is broken.
+    const calls = join(bin, 'calls');
+    tool('createdb', `echo "createdb $*" >>'${calls}'`);
+    tool('dropdb', `echo "dropdb $*" >>'${calls}'`);
+    tool('pg_isready', 'exit 0');
+    tool('psql', 'echo 0'); // nothing is connected to the database
+    tool('pg_restore', 'exit 1');
+
+    const restore = () =>
+      execFileSync('sh', [SCRIPT, 'restore', backupFrom(1)], {
+        env: {
+          PATH: `${bin}:${process.env.PATH}`,
+          BACKUP_FOLDER: folder,
+          PGDATABASE: 'hookrelay',
+        },
+        stdio: 'ignore',
+      });
+    expect(restore).toThrow();
+
+    expect(readFileSync(calls, 'utf8').trim().split('\n').slice(-2)).toEqual([
+      'createdb restoring',
+      'dropdb --if-exists restoring',
+    ]);
   });
 
   it('is unhealthy once the newest backup is more than an hour late', () => {
