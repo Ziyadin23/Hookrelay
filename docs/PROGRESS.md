@@ -432,12 +432,80 @@
   - PR #145: fixed a flaky DNS test (a timer can fire just under 1 ms early by
     `performance.now()`), and CI no longer builds each image twice
 
-## Status
-**All seven phases are done, and so are the hardening rounds and their
-follow-ups.**
+- **Phase 8 — Ready for a real server** (2026-12-27 to 2026-12-28): what was missing
+  before anybody else's events should depend on it. All merged except the last part of
+  #162, which waits for a decision; 1,563 tests in 85 suites passing on `main` (CI,
+  `3d103bd`), and 335 in the dashboard. The numbers in brackets are as in Phase 7
+  - #157 (PR #173 and #175, 54): `npm run chaos` kills the API, the workers, Postgres
+    and Redis at random while events keep coming. In 8 runs of 6,000 events, no
+    accepted event was lost; 18 to 47 arrived twice, which at-least-once allows. With
+    the reconciler switched off, the same run lost 402, so the check can fail. GitHub
+    runs it every Monday ([CHAOS_TEST.md](CHAOS_TEST.md))
+  - #158 (PR #163, #172 and #174, ADR 0016, 55): when Hookrelay disables an endpoint, it
+    stores an event, `hookrelay.endpoint.disabled`, for the endpoints that ask for this
+    type. A Telegram chat gets it as a sentence. Building it showed a risk that is
+    closed now: the transaction that records an attempt also disables the endpoint, so
+    an error in the second part would have undone the record of a request that was
+    already sent
+  - #159 (PR #169 and #177, 56): `docker-compose.prod.yml` runs everything on one
+    server, behind Caddy, which gets the certificates. Nothing else can be reached from
+    outside. [deploy.md](deploy.md) leads from an empty server to the first delivery,
+    and CI starts the file and checks it from outside
+  - #160 (PR #176, ADR 0017, 57): a compressed dump of the database every day, kept for
+    a week, and a command that restores one. CI proves the restore on every change: it
+    deletes the database of a second copy of the setup, restores it, and looks at what
+    gets delivered. An event accepted after the last dump is lost, and the guide says so
+  - #161 (PR #164 and #165, ADR 0006, 58): the old API key can keep working for up to a
+    week after a rotation, and the API says when it was last used, so that nobody has
+    to guess when it is safe to let it go
+  - #162 (PR #167, #168 and #170): CodeQL reads the code on every change (87 rules, no
+    finding), the CI's actions are pinned to a commit, and two packages that the Prisma
+    CLI brings along are lifted to versions without known holes: `npm audit
+    --omit=dev` went from 4 to 0. Still open: a security policy (PR #166) and updates
+    proposed by Dependabot once a month (PR #171). Both are ready, but need settings of
+    the GitHub repository that only its owner decides on
+  - PR #177: CI failed in 2 of 12 runs because port 443 was taken. It wasn't our bug:
+    some of GitHub's machines run a proxy of their own on that port. CI uses other
+    ports now
+  - **Bug hunt over the whole phase**, by agents that had not written any of it. Each
+    finding was reproduced before it counted, and each fix in the code has a test that
+    failed first
+    - #178 (PR #182, ADR 0006): a leaked key could hold off its own replacement. A
+      rotation waited behind the events that were being accepted, so with a steady
+      stream of them the old key went on working: 22.6 s in a test, until the events
+      stopped, and 0.8 s now. Older than this phase. Deleting an application had the
+      same problem
+    - #179 (PR #181, ADR 0013): after a repair, "replay missed events" told an endpoint
+      that it had just been disabled
+    - #180 (PR #183, ADR 0016): when storing the event about a disabled endpoint took
+      more than 5 s, the attempt was not recorded and the webhook went out again and
+      again
+    - #185 (PR #189 and #190): an application with more than about 100,000 events could
+      not be deleted any more, nor an endpoint with 200,000 deliveries: the delete was
+      one transaction, and Prisma ends one after 5 s. The history now goes in small
+      batches and the row itself last, so a million events take about a minute
+    - #188 (PR #191, ADR 0017): a restore that was interrupted could not be repeated,
+      and one that was cut off at the wrong moment left an empty service that looked
+      healthy. The old and the new database now swap names in one step, and the drill
+      proves it
+    - Smaller ones (PR #184, #186, #187, #192, #193, #194): the form for an endpoint
+      could be read so that all other events stopped, two backups at the same time got in
+      each other's way, `docker/drill.sh` failed with Podman, two tests failed now and
+      then on a busy machine, and a dozen sentences in the documents and the dashboard
+      were not true
+    - What held: the server guide from the first step to the last, every way of changing
+      a password or a key, an update and the way back, 203 links, and three full test
+      runs on two versions of Node. Taking out the fixes for #178 to #180 one by one made
+      exactly the intended test fail each time
 
-A load test before and after Phase 7 found no difference beyond its noise (about
-3 % more CPU per event): [LOAD_TEST.md](LOAD_TEST.md#before-and-after-phase-7).
+## Status
+**All eight phases are done, and so are the hardening rounds and their
+follow-ups.** One decision is open, see "Open questions".
+
+Neither Phase 7 nor Phase 8 made an event more expensive. Three versions were measured
+in turns, four runs each, on mains power: 10.4 ms of CPU per event before Phase 7,
+10.3 ms after it, and 10.3 ms after Phase 8
+([LOAD_TEST.md](LOAD_TEST.md#before-and-after-phase-8)).
 
 Decided against: #104, waking an endpoint's waiting backlog when its rate limit
 changes. Nothing is wrong without it, a raised limit is only slower to take effect,
@@ -720,15 +788,85 @@ and that is documented. The issue keeps the event-driven design.
     (`waitingSince`), which is how a stopped worker shows. The overview page turns
     both into a sentence (`src/stats/stats.service.ts`, `dashboard/lib/overview.ts`).
 
+**Phase 8**
+1. **A transactional outbox (#158).** Disabling an endpoint and telling somebody about it
+   are two things, and a crash between them would lose the second. So the event is not
+   sent, it is *written*, in the same transaction that disables the endpoint: both
+   happen or neither does. The normal delivery takes it from there
+   (`src/delivery/endpoint-disabled-event.ts`, ADR 0016).
+2. **A savepoint: undo one part, keep the rest (#158).** The record of an attempt must
+   survive, because the request is already out. Without that record the job would send
+   it again. The disabling and its event are in the same transaction, but behind a
+   savepoint: when they fail, Postgres goes back to that point only, and the record is
+   committed (`src/delivery/delivery-attempt.service.ts`).
+3. **Not waiting for a query doesn't make it free (#161).** "When was the old key last
+   used" is written beside the request, and nobody waits for it. But it still holds
+   one of the 10 database connections, and behind a locked row it holds it for as long
+   as the lock lasts. A few of those, and every request waits for a connection. `FOR NO
+   KEY UPDATE SKIP LOCKED` gives up at once instead: this field may miss a minute
+   (`src/auth/replaced-key-use.ts`).
+4. **An overlap instead of a switch (#161).** A key can't be changed in two systems at
+   the same moment, so replacing one at once always breaks something in between. For a
+   while both keys work, and the owner can see when the old one falls silent. The
+   price is that a leaked key also lives on, so an overlap has to be asked for, and
+   the default is still "stops at once" (ADR 0006).
+5. **A check that has never failed proves nothing (#157).** The chaos test found no lost
+   event. That alone could also mean that it doesn't look properly. So the same run was
+   made with the reconciler switched off, and it reported 402 lost events. The random
+   kills come from a seed, so a failed run can be repeated
+   ([CHAOS_TEST.md](CHAOS_TEST.md)).
+6. **One door (#159).** Caddy ends TLS: it holds the certificates, and behind it
+   everything speaks plain HTTP on a network that only the containers can reach. It is
+   the only service with published ports. The login cookie is `Secure` although the
+   dashboard itself never sees HTTPS (`docker-compose.prod.yml`,
+   `docker/caddy/Caddyfile`).
+7. **A backup is proven by a restore (#160).** `pg_restore --list` accepted a dump that
+   was cut off at 60 %, because the list of contents stands at the beginning of the
+   file. So each dump is read back in full, and CI restores one on every change. Two
+   questions say how good a backup is: how much can be lost (here up to a day) and how
+   long until it runs again (`docker/drill.sh`, ADR 0017).
+8. **Redis needs no backup (#160).** After a restore, the database is a day older than
+   the queue. Nothing has to be repaired: a job for a delivery that the database doesn't
+   have does nothing, and the reconciler adds the jobs that are missing. This is what
+   "Postgres is the source of truth" buys (ADR 0001).
+9. **Understand a random failure, don't repeat it away (#177).** The second attempt
+   passed, and "bad luck" was the easy answer. The log showed that the port was taken
+   before anything of ours had used it, which led to the real cause.
+10. **An index can decide how long a query waits (#178).** Inserting an event checks its
+    foreign key, and for that it holds a weak lock on the application's row. An ordinary
+    update goes together with that lock. Changing a column with a plain unique index
+    does not, because another table could point at it. And while the stronger lock
+    waits, new weak ones still get in, so with a steady stream of events its turn never
+    comes. A partial unique index can't be pointed at, so the same `UPDATE` no longer
+    has to wait (ADR 0006).
+11. **Many small transactions instead of a big one (#185).** Deleting everything in one
+    transaction is all or nothing, which sounds safest. But its duration grows with the
+    history, and the limit of 5 s doesn't. In batches every step is short, holds its
+    locks only for a moment, and stays done, so a delete that was cut off is finished by
+    asking again. The price is that the history is half gone for a while, which is no
+    loss for something that is being deleted. The `ORDER BY` in each batch is not about
+    order: with it Postgres takes the index of that application, without it it may read
+    everybody's rows (`src/common/delete-history.ts`).
+12. **Prepare it on the side, then swap in one step (#188).** A restore fills a second
+    database, and at the end the two change names in one transaction, so at every moment
+    there is a complete database called `hookrelay`. Dropping the old one first and
+    renaming after leaves a gap, and a power cut finds it. The backup does the same with
+    files: a dump gets its name only when it is complete (`docker/backup.sh`).
+
 ## Open questions
-- None blocking. See "Notes for review" below.
+- #162: may private vulnerability reports, Dependabot alerts and Dependabot security
+  updates be switched on for the GitHub repository? Then #166 (the security policy) and
+  #171 (Dependabot) can be merged. The policy promises a first answer within a week.
+- Nothing else is blocking. See "Notes for review" below.
 
 ## Notes for review
-- `npm audit` reports 3 high-severity advisories in production dependencies. All
-  three come from one ReDoS in `effect`, which Prisma uses only to parse
-  `prisma.config.ts`, so user input never reaches it. The other advisories are in
-  dev tooling (`minimatch` under Nest CLI and Jest). We'll pick up fixes as Prisma
-  and Nest release them.
+- `npm audit --omit=dev` reports nothing, neither for the service nor for the
+  dashboard (2026-12-28). For that, `package.json` lifts two packages that the Prisma
+  CLI brings along (`overrides`: `effect` and `mysql2`). Take them out once Prisma asks
+  for fixed versions itself. The full audit still lists 19 (18 moderate, 1 low), all in
+  development tools (`glob` and `minimatch` under the Nest CLI and Jest)
+- Updates that need a decision or some work: `ioredis` 6 (we use 5), Prisma 8 (a
+  migration of its own) and TypeScript 7 (Nest's CLI and ts-jest don't take it yet)
 - Found in round 4 and not fixed, from the review and not confirmed (none is
   reproduced; each would need measuring first):
   - BullMQ logged "Missing key for job ... moveToDelayed" errors once, under load
@@ -755,13 +893,24 @@ and that is documented. The issue keeps the event-driven design.
   - A `429` with `Retry-After` whose record Postgres refuses is sent again after
     the usual pause for a refused record (2.5 to 5 s the first time), whatever the
     receiver asked for
-  - `DELETE` of an endpoint that doesn't exist answers a 404 without the `error`
-    field
   - Creating an endpoint while its application is being deleted may answer 500
     (read in the code, not reproduced)
-- Not verified by anyone: a real Telegram chat, HTTPS in front of the dashboard, a
-  screen reader, browsers other than Chrome, and old and new workers side by side
-  during an upgrade (for the encryption change that must not happen at all, see
+- Known from Phase 8 and left as it is:
+  - When storing the event about a disabled endpoint hangs *and* many deliveries to that
+    endpoint fail at once, a few of them can go out twice (2 of 30 in a test, ADR 0016)
+  - `docs/openapi.json` calls whole numbers `number`, not `integer`, so a generated
+    client would accept 1.5 where the API answers 400
+  - With Podman, a crashed container stays down until the next `up -d`, except Postgres
+    and Redis: podman-compose ties the others to the migrations' container, which has
+    ended by then. The server guide installs Docker, and says this about Podman
+    ([running.md](running.md#in-containers))
+  - Jest once said that a run "did not exit one second after the test run". It did not
+    come back in about 220 runs, so the cause is unknown
+- Not verified by anyone: a real Telegram chat; a real domain with a real certificate (CI
+  checks HTTPS with certificates that Caddy signs itself); Docker on a rented server, a
+  reboot or a power cut there, and a restore on a second machine; a screen reader;
+  browsers other than Chrome; and old and new workers side by side during an upgrade
+  (for the encryption change that must not happen at all, see
   [running.md](running.md#upgrading-from-a-version-without-encryption))
 
 ## Environment notes
