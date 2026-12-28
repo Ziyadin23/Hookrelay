@@ -207,7 +207,10 @@ A dump holds everything, your events' data included, so only you (and `root`) ca
 read the files. `SECRETS_ENCRYPTION_KEY` is **not** in them: without the copy from
 [step 3](#3-get-hookrelay-and-write-the-settings), a restored database has
 signing secrets and bot tokens that nothing can read. If you change the key,
-keep the old one for as long as you keep dumps made with it.
+keep the old one for as long as you keep dumps made with it. After restoring such
+a dump, put the old key into `SECRETS_ENCRYPTION_KEY_PREVIOUS` in `.env`, run
+`up -d`, and go on with steps 3 and 4 of
+[Changing the key](running.md#changing-the-key).
 
 ### What you lose with a restore
 
