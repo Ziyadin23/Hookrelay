@@ -233,8 +233,10 @@ docker compose -f docker-compose.prod.yml up -d
 (With Podman: `COMPOSE='podman compose' docker/restore.sh ...`.) The command
 refuses while the API or the worker runs, or anything else is connected to the
 database. It loads the dump into a new database and swaps that in only when the
-whole dump was loaded, so a broken file leaves the old database as it was. What
-is in the database now is deleted: make a backup first if you want to keep it.
+whole dump was loaded, so a broken file leaves the old database as it was. If it
+is cut off, with Ctrl-C for example, run it again: until then the database is the
+old one or already the restored one, never half of one. What is in the database
+now is deleted: make a backup first if you want to keep it.
 While the API is stopped, your application gets errors and has to send those
 events again.
 

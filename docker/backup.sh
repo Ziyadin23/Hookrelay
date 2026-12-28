@@ -62,18 +62,30 @@ restore() {
     echo "Something is still connected to the database ($others connections). Stop it first." >&2
     exit 1
   }
-  # Into a new database first: if that fails, the old one is as it was.
   start=$(date +%s)
+  # What an earlier run may have left: a half-loaded database, or, if it was cut
+  # off after the swap below, the old one (the main one is complete by then).
   # --force: Postgres can keep the session of a killed restore for hours.
   dropdb --if-exists --force restoring
+  dropdb --if-exists "${PGDATABASE}_old"
+  # Into a new database first: if that fails, the old one is as it was.
   createdb restoring
   # A restore that fails must not leave half a database on the disk.
   trap '[ $? = 0 ] || dropdb --if-exists restoring' EXIT
   pg_restore --exit-on-error --dbname=restoring "$file"
   # A dump carries no planner statistics: without them, queries plan blind.
   psql -d restoring -qc ANALYZE
-  dropdb --if-exists "$PGDATABASE"
-  psql -d postgres -qc "ALTER DATABASE restoring RENAME TO $PGDATABASE"
+  # The names change hands in one transaction: however this is cut off, there is
+  # a complete database with the main name, the old one or the new one.
+  # There is nothing to move away if somebody dropped the database by hand.
+  psql -d postgres -q -v ON_ERROR_STOP=1 <<SQL
+BEGIN;
+SELECT 'ALTER DATABASE $PGDATABASE RENAME TO ${PGDATABASE}_old'
+  FROM pg_database WHERE datname = '$PGDATABASE' \gexec
+ALTER DATABASE restoring RENAME TO $PGDATABASE;
+COMMIT;
+SQL
+  dropdb --if-exists "${PGDATABASE}_old"
   log "restored $1 in $(($(date +%s) - start)) s"
 }
 
