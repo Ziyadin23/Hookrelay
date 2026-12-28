@@ -1,6 +1,11 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { generateApiKey } from '../auth/api-key.js';
 import {
+  DELETE_BATCH_SIZE,
+  deleteDeliveries,
+  deleteEvents,
+} from '../common/delete-history.js';
+import {
   Page,
   pageArgs,
   PaginationQueryDto,
@@ -138,21 +143,32 @@ export class ApplicationsService {
    * could hold it off (#178). The price: a delete that then fails leaves the
    * application without a working key, until it is deleted or rotated again.
    *
-   * After that, the application's deliveries are deleted first and the
-   * application after, in one transaction: the worker's lock order (delivery
-   * row, then endpoint row), so the delete waits behind a worker that is
-   * recording a failure (see EndpointsService.remove).
+   * Then the history goes, in batches (see delete-history.ts): the deliveries,
+   * then the events. A delete that is cut off keeps what it has done, and
+   * asking again goes on from there.
    *
-   * A delivery created after the first statement can still deadlock the two, as
-   * described there, and here in a second way too: a worker that disables an
-   * endpoint locks the endpoint's row and then the application's, and the delete
-   * takes them the other way round. If the delete is the victim of that one, it
-   * is answered 503 and the caller asks again. If the worker is, it goes back to
-   * its savepoint and still records the attempt, with the endpoint left enabled
-   * (see DeliveryAttemptService.disableEndpoint).
+   * What is left goes in one transaction, the deliveries first and the
+   * application after: the worker's lock order (delivery row, then endpoint
+   * row), so the delete waits behind a worker that is recording a failure (see
+   * EndpointsService.remove).
+   *
+   * A delivery created after the first statement of that transaction can still
+   * deadlock the two, as described there, and here in a second way too: a
+   * worker that disables an endpoint locks the endpoint's row and then the
+   * application's, and the delete takes them the other way round. If the delete
+   * is the victim of that one, it is answered 503 and the caller asks again. If
+   * the worker is, it goes back to its savepoint and still records the attempt,
+   * with the endpoint left enabled (see
+   * DeliveryAttemptService.disableEndpoint). `batchSize` is a parameter for
+   * tests.
    */
-  async remove(id: string): Promise<void> {
+  async remove(
+    id: string,
+    batchSize: number = DELETE_BATCH_SIZE,
+  ): Promise<void> {
     await this.rotateKey(id, 0); // also the 404 for an unknown id
+    await deleteDeliveries(this.prisma, batchSize, id);
+    await deleteEvents(this.prisma, batchSize, id);
     await this.prisma.$transaction([
       this.prisma.delivery.deleteMany({
         where: { endpoint: { applicationId: id } },

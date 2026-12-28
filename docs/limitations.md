@@ -47,6 +47,9 @@ For anyone who is deciding whether to use Hookrelay: what it does not do.
   once is per API process, not per application, so one application's requests can
   make another's answer 503. With millions of deliveries, the first requests after
   a database restart can answer 503 too: nothing is cached yet.
+- **Deleting a long history takes a while:** the request answers only when
+  everything is gone, about a minute for an application with a million events on
+  a laptop ([Deleting](api.md#deleting-an-endpoint-or-an-application)).
 - **The dashboard's login is one shared password:** no user accounts and no audit
   trail. A stolen session cookie works until it expires (12 h) or the password
   changes, and someone flooding it with wrong passwords can keep you from logging
