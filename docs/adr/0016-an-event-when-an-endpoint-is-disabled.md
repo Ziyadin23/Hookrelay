@@ -43,8 +43,9 @@ it differently, as sentences instead of JSON.
 - Nobody is told unless an endpoint asks. Whoever wants every event *and* this
   one creates a second endpoint for it, for example a Telegram chat.
 - A disabled endpoint gets nothing more, so it doesn't get the event about
-  itself. An endpoint that fails on this event can be disabled by it, which
-  sends one more event to the others; that ends when none are left.
+  itself, and "replay missed events" leaves it out too (ADR 0013). An endpoint
+  that fails on this event can be disabled by it, which sends one more event to
+  the others; that ends when none are left.
 - One event per disabled endpoint, not per dead letter: an outage with 10,000
   waiting deliveries sends one.
 - A token in the **path** of a URL, as in Slack's incoming webhooks, stays in

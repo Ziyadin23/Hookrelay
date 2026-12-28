@@ -98,15 +98,24 @@ describe('The event about a disabled endpoint', () => {
       as,
     );
 
-  const send = async (eventType = 'order.paid') =>
+  const send = async (eventType = 'order.paid', payload: object = {}) =>
     (
       await api
         .http()
         .post('/v1/events')
         .set(auth)
-        .send({ eventType, payload: {} })
+        .send({ eventType, payload })
         .expect(202)
     ).body as { id: string };
+
+  /** "Replay missed events" for one endpoint, from long before these tests. */
+  const replay = (endpointId: string) =>
+    api
+      .http()
+      .post(`/v1/endpoints/${endpointId}/replay`)
+      .set(auth)
+      .send({ since: '2020-01-01T00:00:00Z' })
+      .expect(202);
 
   /**
    * Until no delivery is waiting. The deliveries of the event about a disabled
@@ -628,6 +637,55 @@ describe('The event about a disabled endpoint', () => {
     expect(await endpointRow(deaf.id)).toMatchObject({ enabled: false });
   });
 
+  describe('replaying what an endpoint missed', () => {
+    it('leaves out the event about the endpoint itself, and no other', async () => {
+      // Takes orders, and asks to be told about disabled endpoints.
+      const mine = await createEndpoint({
+        url: `${receiver.url}/gone/mine`,
+        eventTypes: ['order.paid', ENDPOINT_DISABLED_EVENT_TYPE],
+      });
+      await createEndpoint({
+        url: `${receiver.url}/gone/other`,
+        eventTypes: ['order.refunded'],
+      });
+      // A 410 disables each, one after the other.
+      const paid = await send();
+      await settled();
+      await send('order.refunded');
+      await settled();
+      const [aboutMine, aboutOther] = await messages();
+      // A producer may send this type too: without an endpointId, or with ours.
+      const withoutId = await send(ENDPOINT_DISABLED_EVENT_TYPE);
+      await send(ENDPOINT_DISABLED_EVENT_TYPE, { endpointId: mine.id });
+      // Repaired, and enabled again.
+      receiver.reset();
+      await api
+        .http()
+        .patch(`/v1/endpoints/${mine.id}`)
+        .set(auth)
+        .send({ enabled: true })
+        .expect(200);
+
+      const res = await replay(mine.id);
+      await settled();
+
+      expect(res.body).toEqual({ replayed: 3, nextCursor: null });
+      const received = () =>
+        requestsTo('/gone/mine')
+          .map((r) => r.headers['webhook-id'])
+          .sort();
+      expect(received()).toEqual([paid.id, aboutOther.id, withoutId.id].sort());
+
+      // Asked for by hand, it is sent all the same.
+      await api
+        .http()
+        .post(`/v1/events/${aboutMine.id}/endpoints/${mine.id}/replay`)
+        .set(auth)
+        .expect(202);
+      await waitFor(async () => received().includes(aboutMine.id));
+    });
+  });
+
   describe('the subscription rule', () => {
     it('is the same for "replay missed events"', async () => {
       await orderEndpoint('/gone');
@@ -636,13 +694,6 @@ describe('The event about a disabled endpoint', () => {
       expect(await messages()).toHaveLength(1);
       const everything = await createEndpoint({ url: `${receiver.url}/all` });
       const alerts = await listener();
-      const replay = (id: string) =>
-        api
-          .http()
-          .post(`/v1/endpoints/${id}/replay`)
-          .set(auth)
-          .send({ since: '2020-01-01T00:00:00Z' })
-          .expect(202);
 
       expect((await replay(everything.id)).body.replayed).toBe(1);
       expect((await replay(alerts.id)).body.replayed).toBe(1);

@@ -34,3 +34,16 @@ export function subscribedTo(eventType: string): Prisma.EndpointWhereInput {
   if (!inAllTypes(eventType)) return named;
   return { OR: [{ eventTypes: { isEmpty: true } }, named] };
 }
+
+/**
+ * The events that say this endpoint was disabled: Hookrelay's own, and one of
+ * that type from a producer that names it. "Replay missed events" leaves them
+ * out. The endpoint never got one, because it was disabled by then, and a
+ * replay would deliver it just when the endpoint works again.
+ */
+export function disabledEventAbout(endpointId: string): Prisma.EventWhereInput {
+  return {
+    eventType: ENDPOINT_DISABLED_EVENT_TYPE,
+    payload: { path: ['endpointId'], equals: endpointId },
+  };
+}

@@ -849,7 +849,8 @@ Changes made during Phase 7:
     `POST /v1/endpoints/:id/replay` with `{since, cursor?}`. One call looks at the
     next 500 events of the application, oldest first, and makes a new delivery of
     each one the endpoint subscribes to whose latest delivery to it `FAILED`, or
-    that has none. Test events are never replayed. One short transaction: the
+    that has none. Test events are never replayed, nor is an event that says
+    this endpoint was disabled (#179). One short transaction: the
     endpoint row is locked first (`FOR NO KEY UPDATE`), so two calls at once
     don't send twice, and events the retention purge is deleting are skipped
     (`FOR KEY SHARE SKIP LOCKED`). The jobs are queued after the commit.

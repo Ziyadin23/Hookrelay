@@ -10,7 +10,7 @@ import { DeliveryStatus } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { REPLAY_PRIORITY } from '../queue/queue.constants.js';
 import { EventsService } from './events.service.js';
-import { isSubscribed } from './subscription.js';
+import { disabledEventAbout, isSubscribed } from './subscription.js';
 
 /** How many events one call looks at. Chosen by measuring: see ADR 0013. */
 export const REPLAY_BATCH_SIZE = 500;
@@ -118,9 +118,9 @@ export class ReplayMissedService {
 
   /**
    * Of these events, the ids of those the endpoint should have and hasn't: it
-   * is subscribed to the type, it is no test event, and its latest delivery of
-   * the event FAILED, or there is none. Delivered and pending ones stay as
-   * they are.
+   * is subscribed to the type, it is no test event and doesn't say that this
+   * endpoint was disabled, and its latest delivery of the event FAILED, or
+   * there is none. Delivered and pending ones stay as they are.
    */
   private async missedBy(
     tx: Prisma.TransactionClient,
@@ -128,27 +128,34 @@ export class ReplayMissedService {
     events: { id: string; eventType: string; isTest: boolean }[],
   ): Promise<string[]> {
     const { eventTypes } = endpoint;
-    const wanted = events.filter(
-      (event) => !event.isTest && isSubscribed(eventTypes, event.eventType),
-    );
+    const subscribed = events
+      .filter(
+        (event) => !event.isTest && isSubscribed(eventTypes, event.eventType),
+      )
+      .map((event) => event.id);
+    // Not the ones that say this endpoint was disabled. Postgres looks into the
+    // payloads and returns only ids: a whole batch of payloads could be 128 MB.
+    // It is asked which ones ARE about it. "Not about it" in SQL would also drop
+    // an event of that type with no endpointId, which compares as NULL.
+    const aboutItself = await tx.event.findMany({
+      where: { id: { in: subscribed }, ...disabledEventAbout(endpoint.id) },
+      select: { id: true },
+    });
+    const leftOut = new Set(aboutItself.map((event) => event.id));
+    const wanted = subscribed.filter((id) => !leftOut.has(id));
     // Read after the events: one that is being ingested right now was either
     // not seen above, or is seen here with its delivery.
     const deliveries = await tx.delivery.findMany({
-      where: {
-        endpointId: endpoint.id,
-        eventId: { in: wanted.map((event) => event.id) },
-      },
+      where: { endpointId: endpoint.id, eventId: { in: wanted } },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       select: { eventId: true, status: true },
     });
     // Oldest first, so for each event the latest one wins.
     const latest = new Map(deliveries.map((d) => [d.eventId, d.status]));
-    return wanted
-      .map((event) => event.id)
-      .filter((id) => {
-        const status = latest.get(id);
-        return status === undefined || status === DeliveryStatus.FAILED;
-      });
+    return wanted.filter((id) => {
+      const status = latest.get(id);
+      return status === undefined || status === DeliveryStatus.FAILED;
+    });
   }
 
   /**

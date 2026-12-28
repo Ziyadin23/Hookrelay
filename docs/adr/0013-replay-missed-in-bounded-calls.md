@@ -16,9 +16,10 @@ the work per call, in one transaction, and says where to go on:
 1. lock the endpoint's row (`FOR NO KEY UPDATE`; 404, or 409 if disabled);
 2. read the next 500 events of the application after the cursor, oldest first by
    `(created_at, id)`, of every type;
-3. keep the ones the endpoint subscribes to that aren't test events, and read
-   their deliveries to it: an event is replayed if there is none, or the latest
-   one `FAILED`;
+3. keep the ones the endpoint subscribes to, without test events and without
+   events that say this endpoint was disabled (see below), and read their
+   deliveries to it: an event is replayed if there is none, or the latest one
+   `FAILED`;
 4. lock those events `FOR KEY SHARE SKIP LOCKED` and insert the deliveries;
 5. commit, then queue the jobs.
 
@@ -37,6 +38,23 @@ Why these locks:
   wins, the other skips", and the replay follows it. Waiting for the purge
   instead would keep the endpoint locked, and then fail the foreign key for the
   whole batch.
+
+## Not the events that say this endpoint was disabled
+The event about a disabled endpoint (ADR 0016) has no delivery to that
+endpoint, which was disabled by then. So a replay counted it as missed, and told
+a repaired endpoint that it had just been disabled (#179). The replay now leaves
+out the events of that type that name the endpoint in `endpointId`, a
+producer's too.
+
+Postgres looks into the payloads and returns only the ids, so the payloads of a
+batch (up to 128 MB) are never loaded. The query asks which events *are* about
+the endpoint. `NOT (that type AND that endpointId)` would look the same, and
+also drop an event of that type with no `endpointId`: a missing key is NULL, and
+`NOT NULL` is not true.
+
+Replaying such an event by hand
+(`POST /v1/events/:id/endpoints/:endpointId/replay`) still works: somebody asked
+for exactly that one.
 
 ## Why a cursor, and not "call again until it says 0"
 A caller could call until nothing is replayed. But a replay that fails again at
