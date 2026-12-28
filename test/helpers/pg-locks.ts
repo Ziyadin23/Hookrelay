@@ -2,22 +2,30 @@ import type { PrismaService } from '../../src/prisma/prisma.service.js';
 import { waitFor } from './wait-for.js';
 
 /**
+ * How many other connections of this database are blocked right now, waiting
+ * for a lock (Postgres reports `wait_event_type = 'Lock'`).
+ */
+export async function countBlockedQueries(
+  prisma: PrismaService,
+): Promise<number> {
+  const [{ blocked }] = await prisma.$queryRaw<{ blocked: bigint }[]>`
+    SELECT count(*) AS blocked
+    FROM pg_stat_activity
+    WHERE datname = current_database()
+      AND pid <> pg_backend_pid()
+      AND wait_event_type = 'Lock'`;
+  return Number(blocked);
+}
+
+/**
  * Resolves once some other connection of this database is blocked waiting for a
- * row lock (Postgres reports `wait_event_type = 'Lock'`). Lets a test hold one
- * transaction open, start a second statement, KNOW it is stuck behind the first,
- * and only then commit: a deterministic interleaving instead of a sleep.
- * `atLeast` waits until that many connections are blocked (default 1).
+ * row lock. Lets a test hold one transaction open, start a second statement,
+ * KNOW it is stuck behind the first, and only then commit: a deterministic
+ * interleaving instead of a sleep. `atLeast` waits until that many connections
+ * are blocked (default 1).
  */
 export async function waitForBlockedQuery(prisma: PrismaService, atLeast = 1) {
-  await waitFor(async () => {
-    const [{ blocked }] = await prisma.$queryRaw<{ blocked: bigint }[]>`
-      SELECT count(*) AS blocked
-      FROM pg_stat_activity
-      WHERE datname = current_database()
-        AND pid <> pg_backend_pid()
-        AND wait_event_type = 'Lock'`;
-    return blocked >= BigInt(atLeast);
-  });
+  await waitFor(async () => (await countBlockedQueries(prisma)) >= atLeast);
 }
 
 /** The client Prisma hands to an interactive transaction. */
