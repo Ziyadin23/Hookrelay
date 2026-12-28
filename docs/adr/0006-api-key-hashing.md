@@ -45,6 +45,28 @@ A table of keys, with any number of them active and each one revocable, would be
 more flexible. It is also more to manage, and one replaced key is enough to switch
 a sender over.
 
+## A rotation must not wait (#178)
+
+After a leak the old key has to stop now, while somebody keeps sending with it.
+An event being inserted holds `FOR KEY SHARE` on its application's row until it
+commits (the foreign key check). Postgres takes an `UPDATE` of a column with a
+plain unique index for a change of the row's key, because a foreign key could
+point at it, and takes `FOR UPDATE`, the one lock that conflicts with `FOR KEY
+SHARE`. New events still get that lock while the `UPDATE` waits, so with a steady
+stream there is no gap, and the old key worked for as long as its holder liked.
+
+So the unique indexes on the two hashes are **partial** (`WHERE ... IS NOT
+NULL`). A foreign key can't point at a partial index, so changing a hash is an
+ordinary update, which goes together with `FOR KEY SHARE` ([row
+locks](https://www.postgresql.org/docs/17/explicit-locking.html#LOCKING-ROWS)).
+The hashes stay unique and the lookups use the same indexes. Prisma 7.10 doesn't
+compare the `WHERE`, so `schema.prisma` keeps `@unique`; a test rotates while the
+lock is held, so a plain index can't come back unnoticed.
+
+Deleting an application does need `FOR UPDATE`: the row goes away. So `DELETE`
+first replaces the key with one that nobody is given, and then has only the
+requests that are already running to wait for.
+
 ## Related
 - The admin key is compared in constant time (`timingSafeEqual` on two SHA-256
   digests, so the lengths match).

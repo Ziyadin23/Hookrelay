@@ -236,6 +236,14 @@ Send the body as JSON (`content-type: application/json`). Any other body is
 refused, not ignored: ignoring it would stop the old key at once, the opposite of
 what you asked for.
 
+## Deleting an application
+
+`DELETE /v1/applications/:id` (admin key) deletes the application with its
+endpoints, events and deliveries. Its key stops working first, so the delete
+waits only for the requests that are already running. That also means: if the
+delete fails, the application is still there, but without a working key. Ask
+again, or get a new key with `rotate-key`.
+
 ## Rotating a signing secret
 
 `POST /v1/endpoints/:id/secret/rotate` returns the new `secret` and

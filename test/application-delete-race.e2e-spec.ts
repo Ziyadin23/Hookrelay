@@ -121,6 +121,44 @@ describe('Deleting an application while it is in use', () => {
   });
 
   /**
+   * A delete has to wait for the requests of the application that are running.
+   * With a steady stream of new ones it would never get its turn, so its key
+   * stops working first: no new request gets in.
+   */
+  describe('while one of its requests is still running', () => {
+    it('refuses its key at once, and finishes when that request is done', async () => {
+      const application = await createApplication(ctx);
+      const auth = appAuth(application.apiKey);
+      // An insert that has not committed yet: like any event on its way in, it
+      // holds a lock on the application's row (the foreign key).
+      const running = await holdTransaction(ctx.prisma, (tx) =>
+        tx.event.create({
+          data: { applicationId: application.id, ...event },
+        }),
+      );
+      let status: number | undefined;
+      // supertest sends lazily: `.then` is what starts the request.
+      const deleting = ctx
+        .http()
+        .delete(`/v1/applications/${application.id}`)
+        .set(adminAuth)
+        .then((res) => (status = res.status));
+      try {
+        await waitForBlockedQuery(ctx.prisma); // it waits for the insert
+        await ctx.http().post('/v1/events').set(auth).send(event).expect(401);
+        expect(status).toBeUndefined();
+      } finally {
+        running.commit();
+      }
+      await running.done;
+
+      expect(await deleting).toBe(204);
+      expect(await ctx.prisma.application.count()).toBe(0);
+      expect(await ctx.prisma.event.count()).toBe(0);
+    });
+  });
+
+  /**
    * Deleting an application cascades to its endpoints and from each of them to
    * its deliveries. A worker's record() locks a delivery row and then its
    * endpoint row, so the delete deletes the application's deliveries first and

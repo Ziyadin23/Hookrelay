@@ -289,7 +289,7 @@
         ]
       },
       "delete": {
-        "description": "Its endpoints, events and deliveries are deleted with it.",
+        "description": "Its endpoints, events and deliveries are deleted with it. Its key\nstops working first, so if the delete fails, the application is left without\na working key: ask again, or rotate the key.",
         "operationId": "ApplicationsController_remove",
         "parameters": [
           {

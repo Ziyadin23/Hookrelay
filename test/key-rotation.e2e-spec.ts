@@ -1,6 +1,10 @@
 import { generateApiKey, hashApiKey } from '../src/auth/api-key.js';
 import { recordReplacedKeyUse } from '../src/auth/replaced-key-use.js';
-import { holdTransaction, waitForBlockedQuery } from './helpers/pg-locks.js';
+import {
+  countBlockedQueries,
+  holdTransaction,
+  waitForBlockedQuery,
+} from './helpers/pg-locks.js';
 import {
   adminAuth,
   appAuth,
@@ -56,6 +60,15 @@ describe('Rotating an API key', () => {
       .body;
 
   const row = () => ctx.prisma.application.findUniqueOrThrow({ where: { id } });
+
+  /** Holds the application's row with `lock`, as another transaction would. */
+  const holdRow = (lock = 'FOR UPDATE') =>
+    holdTransaction(ctx.prisma, (tx) =>
+      tx.$queryRawUnsafe(
+        `SELECT id FROM applications WHERE id = $1 ${lock}`,
+        id,
+      ),
+    );
 
   it.each([
     ['without a body', undefined],
@@ -196,18 +209,61 @@ describe('Rotating an API key', () => {
     expect((await row()).previousApiKeyHash).toBeNull();
   });
 
+  // An event being inserted locks its application's row until it commits (FOR
+  // KEY SHARE, for the foreign key). A rotation that has to wait for that lock
+  // gets no turn while events keep coming, and the old key works all that time.
+  it('does not wait for events that are being accepted', async () => {
+    const { commit, done } = await holdRow('FOR KEY SHARE');
+    /** Rotates, and fails if the rotation waits for a lock instead of answering. */
+    const rotateNow = async (body?: object) => {
+      let answered = false;
+      const rotation = rotate(body).then((rotated) => {
+        answered = true;
+        return rotated;
+      });
+      // Whichever comes first: the answer, or a query that waits for a lock.
+      await waitFor(
+        async () => answered || (await countBlockedQueries(ctx.prisma)) > 0,
+      );
+      expect(answered ? 'answered' : 'waiting for a lock').toBe('answered');
+      return rotation;
+    };
+    try {
+      // The first fills previous_api_key_hash and the second empties it again:
+      // both of the hashes that a rotation changes.
+      const second = await rotateNow({ keepOldKeyHours: 24 });
+      const third = await rotateNow();
+      expect(await statuses(first, second.apiKey, third.apiKey)).toEqual([
+        401, 401, 200,
+      ]);
+    } finally {
+      commit();
+      await done;
+    }
+  });
+
+  // The indexes on the two hashes are partial (see the migration) and unique.
+  it('still refuses two applications with the same key hash', async () => {
+    const other = await createApplication(ctx);
+    const copyToOther = (data: {
+      apiKeyHash?: string;
+      previousApiKeyHash?: string;
+    }) => ctx.prisma.application.update({ where: { id: other.id }, data });
+    await rotate({ keepOldKeyHours: 1 });
+    const { apiKeyHash, previousApiKeyHash } = await row();
+
+    await expect(copyToOther({ apiKeyHash })).rejects.toMatchObject({
+      code: 'P2002',
+    });
+    await expect(
+      copyToOther({ previousApiKeyHash: previousApiKeyHash! }),
+    ).rejects.toMatchObject({ code: 'P2002' });
+  });
+
   describe('when the old key was last used', () => {
     const lastUsed = async () => (await row()).previousKeyLastUsedAt;
     /** The time is written after the answer, so a test waits for it. */
     const written = () => waitFor(lastUsed);
-    /** Holds the application's row with `lock`, as another transaction would. */
-    const holdRow = (lock = 'FOR UPDATE') =>
-      holdTransaction(ctx.prisma, (tx) =>
-        tx.$queryRawUnsafe(
-          `SELECT id FROM applications WHERE id = $1 ${lock}`,
-          id,
-        ),
-      );
 
     beforeEach(() => rotate({ keepOldKeyHours: 24 }));
 
