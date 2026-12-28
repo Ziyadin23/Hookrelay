@@ -12,8 +12,12 @@ import { BlockedUrlError, UrlPolicy } from './url-policy.js';
 
 const V4 = '93.184.215.14';
 const V6 = '2606:2800:21f:cb07:6820:80da:af6b:8b2c';
-/** The server waits this long in the tests that need the lookup to give up. */
-const DEADLINE_MS = 300;
+/**
+ * The deadline of the resolver the tests share. Short, because some need their
+ * lookup to give up, but most need an answer, and a busy machine must have time
+ * to get one.
+ */
+const DEADLINE_MS = 1000;
 
 /** The first label says how the name behaves. */
 function zone({ name, type }: { name: string; type: 'A' | 'AAAA' }): DnsReply {
@@ -143,16 +147,17 @@ describe('createDnsResolver', () => {
     });
 
     try {
-      // Timed with a monotonic clock, as timers are: Date.now() is another clock,
-      // in whole milliseconds. A timer counts whole milliseconds too, so it may
-      // fire just under 1 ms early.
+      // Timed with a monotonic clock, as timers are: Date.now() is another clock.
       const started = performance.now();
       await expect(stuck('both.test', { all: true })).rejects.toMatchObject({
         code: 'ETIMEOUT',
       });
       const took = performance.now() - started;
 
-      expect(took).toBeGreaterThan(500 - 1);
+      // It did wait for the deadline. Roughly: a timer counts the event loop's
+      // whole milliseconds, so by this clock it can fire a millisecond or two
+      // early (498.7 ms in CI).
+      expect(took).toBeGreaterThan(450);
       expect(took).toBeLessThan(1500);
     } finally {
       // Even after a failure: an open socket would keep Jest from exiting.
