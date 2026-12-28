@@ -171,13 +171,21 @@ export class ApplicationsService {
       where: { applicationId: id },
       select: { id: true },
     });
-    for (const endpoint of endpoints) {
-      await deleteDeliveries(this.prisma, batchSize, id, endpoint.id);
+    const endpointIds = endpoints.map((endpoint) => endpoint.id);
+    for (const endpointId of endpointIds) {
+      await deleteDeliveries(this.prisma, batchSize, id, endpointId);
     }
     await deleteEvents(this.prisma, batchSize, id);
     await this.prisma.$transaction([
       this.prisma.delivery.deleteMany({
-        where: { endpoint: { applicationId: id } },
+        // The endpoints by id as well, so that Postgres can use their index:
+        // without them it reads every tenant's deliveries to find what is left
+        // of these. An endpoint created since they were read goes with the
+        // cascade below, as a delivery created at this moment does.
+        where: {
+          endpointId: { in: endpointIds },
+          endpoint: { applicationId: id },
+        },
       }),
       this.prisma.application.delete({ where: { id } }),
     ]);
