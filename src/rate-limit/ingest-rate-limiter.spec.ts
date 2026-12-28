@@ -3,7 +3,10 @@ import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { Redis } from 'ioredis';
 import type { EnvironmentVariables } from '../config/env.validation.js';
-import { IngestRateLimiter } from './ingest-rate-limiter.js';
+import {
+  DEFAULT_INGEST_LIMITER_DEADLINE_MS,
+  IngestRateLimiter,
+} from './ingest-rate-limiter.js';
 
 /**
  * What the limiter does when Redis fails or is slow. The Redis client is the
@@ -31,6 +34,7 @@ describe('IngestRateLimiter when Redis misbehaves', () => {
       {
         get: () => ratePerSecond,
       } as unknown as ConfigService<EnvironmentVariables, true>,
+      DEFAULT_INGEST_LIMITER_DEADLINE_MS, // what production uses
     );
 
   it("returns Redis's answer, and leaves no timer behind", async () => {

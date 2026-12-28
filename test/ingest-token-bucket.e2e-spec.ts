@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { EnvironmentVariables } from '../src/config/env.validation.js';
 import { IngestRateLimiter } from '../src/rate-limit/ingest-rate-limiter.js';
 import { flushTestRedis } from './helpers/test-redis.js';
-import { TEST_ENV } from './test-env.js';
+import { PATIENT_LIMITER_DEADLINE_MS, TEST_ENV } from './test-env.js';
 import { waitFor } from './helpers/wait-for.js';
 
 /**
@@ -24,10 +24,16 @@ describe('Ingestion token bucket (real Redis)', () => {
     await flushTestRedis();
   });
 
+  // These tests are about the bucket, so they give Redis time to answer. What
+  // the limiter does with a slow one is in ingest-rate-limiter.spec.ts.
   const limiterFor = (ratePerSecond: number) =>
-    new IngestRateLimiter(redis, {
-      get: () => ratePerSecond,
-    } as unknown as ConfigService<EnvironmentVariables, true>);
+    new IngestRateLimiter(
+      redis,
+      {
+        get: () => ratePerSecond,
+      } as unknown as ConfigService<EnvironmentVariables, true>,
+      PATIENT_LIMITER_DEADLINE_MS,
+    );
 
   const keyOf = (applicationId: string) => `hookrelay:ingest:${applicationId}`;
 
@@ -51,18 +57,19 @@ describe('Ingestion token bucket (real Redis)', () => {
     await redis.pexpire(keyOf(applicationId), 3_600_000);
   };
 
-  /** `count` takes in a row; the answers in order. */
-  const takes = async (
+  /**
+   * `count` takes at once; the answers in order. They go down one connection
+   * together, so Redis runs them one after another with next to no time in
+   * between. One by one, a busy machine would give the bucket time to refill.
+   */
+  const takes = (
     limiter: IngestRateLimiter,
     applicationId: string,
     count: number,
-  ) => {
-    const answers: number[] = [];
-    for (let i = 0; i < count; i++) {
-      answers.push(await limiter.tryTake(applicationId));
-    }
-    return answers;
-  };
+  ) =>
+    Promise.all(
+      Array.from({ length: count }, () => limiter.tryTake(applicationId)),
+    );
 
   it('lets a new application send a burst of `rate` events at once, then refuses', async () => {
     const answers = await takes(limiterFor(3), randomUUID(), 4);
@@ -76,9 +83,18 @@ describe('Ingestion token bucket (real Redis)', () => {
   it('refills at `rate` tokens per second', async () => {
     const limiter = limiterFor(2);
     const applicationId = randomUUID();
-    await setBucket(applicationId, 0, Date.now() - 600); // 0.6 s: 1.2 tokens
+    // Empty 0.6 s ago (1.2 tokens by now) by Redis's clock, and sent together
+    // with the takes, so that a slow Redis does not add to those 0.6 s.
+    const emptied = redis.eval(
+      `local t = redis.call('TIME')
+       local now = t[1] * 1000 + math.floor(t[2] / 1000)
+       redis.call('HSET', KEYS[1], 'tokens', 0, 'ts', now - 600)`,
+      1,
+      keyOf(applicationId),
+    );
 
     const [first, second] = await takes(limiter, applicationId, 2);
+    await emptied;
 
     expect(first).toBe(0);
     // 0.2 tokens left, so 0.8 more are needed: 400 ms at 2 per second.
@@ -145,8 +161,8 @@ describe('Ingestion token bucket (real Redis)', () => {
     it('so hammering an empty bucket does not push the next token further away', async () => {
       const limiter = limiterFor(3);
       const applicationId = randomUUID();
-      await takes(limiter, applicationId, 3); // empty
-      expect(await limiter.tryTake(applicationId)).toBeGreaterThan(0);
+      const emptying = await takes(limiter, applicationId, 4);
+      expect(emptying[3]).toBeGreaterThan(0);
 
       // The delivery bucket would reserve a slot for each of these 300, which
       // here would be the next 100 seconds.

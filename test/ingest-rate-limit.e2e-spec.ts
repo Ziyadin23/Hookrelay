@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import type { TestingModuleBuilder } from '@nestjs/testing';
 import { Redis } from 'ioredis';
 import * as queueConstants from '../src/queue/queue.constants.js';
+import { INGEST_LIMITER_DEADLINE_MS } from '../src/rate-limit/ingest-rate-limiter.js';
 import { REDIS } from '../src/redis/redis.module.js';
 import { configWith } from './helpers/config-override.js';
 import { CuttableProxy } from './helpers/cuttable-proxy.js';
@@ -15,7 +16,7 @@ import {
   TestContext,
 } from './helpers/test-app.js';
 import { flushTestRedis } from './helpers/test-redis.js';
-import { TEST_ENV } from './test-env.js';
+import { PATIENT_LIMITER_DEADLINE_MS, TEST_ENV } from './test-env.js';
 import { waitFor } from './helpers/wait-for.js';
 
 const event = { eventType: 'order.paid', payload: { orderId: 42 } };
@@ -25,8 +26,13 @@ const event = { eventType: 'order.paid', payload: { orderId: 42 } };
  * test environment turns the limit off for every other suite.)
  */
 const LIMIT = 3;
-const limited = (builder: TestingModuleBuilder) =>
+/** So that a busy machine can't turn a 429 into a request that is let through. */
+const patient = (builder: TestingModuleBuilder) =>
   builder
+    .overrideProvider(INGEST_LIMITER_DEADLINE_MS)
+    .useValue(PATIENT_LIMITER_DEADLINE_MS);
+const limited = (builder: TestingModuleBuilder) =>
+  patient(builder)
     .overrideProvider(ConfigService)
     .useValue(configWith({ INGEST_RATE_LIMIT_PER_SECOND: String(LIMIT) }));
 
@@ -212,6 +218,12 @@ describe('Ingestion rate limit (POST /v1/events)', () => {
       const redis = ctx.app.get<Redis>(REDIS);
       expect(await redis.keys('hookrelay:ingest:*')).toEqual([]);
     });
+
+    // The suites that expect a 429 give Redis longer. This app is wired as
+    // production is.
+    it('gives Redis 100 ms to answer before a request is let through', () => {
+      expect(ctx.app.get(INGEST_LIMITER_DEADLINE_MS)).toBe(100);
+    });
   });
 
   describe('when Redis is cut', () => {
@@ -239,12 +251,14 @@ describe('Ingestion rate limit (POST /v1/events)', () => {
               addBulk: () => Promise.resolve([]),
               close: () => Promise.resolve(),
             }),
-          builder.overrideProvider(ConfigService).useValue(
-            configWith({
-              REDIS_URL: proxy.url,
-              INGEST_RATE_LIMIT_PER_SECOND: String(LIMIT),
-            }),
-          ),
+          patient(builder)
+            .overrideProvider(ConfigService)
+            .useValue(
+              configWith({
+                REDIS_URL: proxy.url,
+                INGEST_RATE_LIMIT_PER_SECOND: String(LIMIT),
+              }),
+            ),
         ),
       );
       redis = ctx.app.get<Redis>(REDIS);

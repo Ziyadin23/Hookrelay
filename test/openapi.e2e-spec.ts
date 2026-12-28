@@ -4,6 +4,7 @@ import { TestingModule } from '@nestjs/testing';
 import type { Response } from 'supertest';
 import { HealthController } from '../src/health/health.controller.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { INGEST_LIMITER_DEADLINE_MS } from '../src/rate-limit/ingest-rate-limiter.js';
 import { configWith } from './helpers/config-override.js';
 import { MockReceiver } from './helpers/mock-receiver.js';
 import { differences, Schema } from './helpers/schema-differences.js';
@@ -18,6 +19,7 @@ import {
 import { flushTestRedis } from './helpers/test-redis.js';
 import { createTestWorker } from './helpers/test-worker.js';
 import { waitFor } from './helpers/wait-for.js';
+import { PATIENT_LIMITER_DEADLINE_MS } from './test-env.js';
 
 type Method = 'get' | 'post' | 'patch' | 'delete';
 
@@ -456,7 +458,10 @@ describe('what the routes answer', () => {
     const limited = await createTestApp((b) =>
       b
         .overrideProvider(ConfigService)
-        .useValue(configWith({ INGEST_RATE_LIMIT_PER_SECOND: '1' })),
+        .useValue(configWith({ INGEST_RATE_LIMIT_PER_SECOND: '1' }))
+        // A busy machine must not turn the 429 into a request let through.
+        .overrideProvider(INGEST_LIMITER_DEADLINE_MS)
+        .useValue(PATIENT_LIMITER_DEADLINE_MS),
     );
     try {
       const { apiKey } = await createApplication(limited, 'Busy');
