@@ -114,6 +114,14 @@ export default withApiProblem(async function EndpointsPage({
         </TableScroll>
       )}
 
+      {/* "all" is every type but one. Said once, not in every row. */}
+      {endpoints?.data.some((endpoint) => !endpoint.eventTypes.length) && (
+        <p className="muted small">
+          “all” leaves out <code>hookrelay.endpoint.disabled</code>: to get it,
+          an endpoint has to name it.
+        </p>
+      )}
+
       {endpoints?.nextCursor && (
         <p className="pager">
           <PageLink href={nextPageHref('/endpoints', {}, endpoints.nextCursor)}>

@@ -187,9 +187,11 @@ export function EndpointForm({
       <div className="field">
         <label htmlFor="eventTypes">Event types</label>
         <p id="types-hint" className="field-hint">
-          Separate them with commas or spaces. Leave empty to receive every
-          type, except <code>hookrelay.endpoint.disabled</code>: list that one
-          to be told when Hookrelay disables an endpoint.
+          Separate them with commas or spaces. Leave empty to receive every type
+          except <code>hookrelay.endpoint.disabled</code>. If you list types,
+          only those are sent. To receive everything and also be told when
+          Hookrelay disables an endpoint, create a second endpoint that lists
+          only <code>hookrelay.endpoint.disabled</code>.
         </p>
         <input
           type="text"

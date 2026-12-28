@@ -32,7 +32,8 @@ export function ReplayMissed({
       <p className="muted">
         Sends the events this endpoint is subscribed to and never got: those
         with no delivery to it, or whose last one failed. That includes events
-        from before the endpoint was added. Test events are left out.
+        from before the endpoint was added. Test events are left out, and so is
+        the event that says this endpoint was disabled.
       </p>
       <form action={formAction} className="action-form">
         {more ? (

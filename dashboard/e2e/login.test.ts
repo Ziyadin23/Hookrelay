@@ -539,6 +539,56 @@ describe('the dashboard with a password', () => {
     assert.deepEqual(calls, []);
   });
 
+  // "all" in the list is every type but one, so the page says which.
+  it('says what “all” leaves out, under a list that says “all”', async () => {
+    const note = /“all” leaves out <code>hookrelay\.endpoint\.disabled<\/code>/;
+    const all = (await get(`${base}/endpoints`, { cookie })).body;
+    assert.match(all, note);
+
+    const named = { ...endpoint, eventTypes: ['order.paid'] };
+    instead = [
+      [/^\/v1\/endpoints\?/, 200, { data: [named], nextCursor: null }],
+    ];
+    try {
+      const { body } = await get(`${base}/endpoints`, { cookie });
+      assert.match(body, /order\.paid/);
+      assert.doesNotMatch(body, note);
+    } finally {
+      instead = [];
+    }
+  });
+
+  // An event of Hookrelay's own, sent by hand, would be a made-up outage notice.
+  it('never suggests sending one of Hookrelay’s own events yourself', async () => {
+    const nextSteps = async (eventTypes: string[]) => {
+      instead = [
+        [/^\/v1\/endpoints\/ep2$/, 200, { ...endpoint, id: 'ep2', eventTypes }],
+      ];
+      const { body } = await get(`${base}/endpoints/ep2`, { cookie });
+      return /<section[^>]*aria-labelledby="next-steps">.*?<\/section>/s.exec(
+        body,
+      )![0];
+    };
+    try {
+      const notice = await nextSteps(['hookrelay.endpoint.disabled']);
+      assert.match(notice, /Send test event/);
+      assert.doesNotMatch(notice, /POST \/v1\/events/);
+      assert.match(notice, /when Hookrelay disables another of your endpoints/);
+
+      const both = await nextSteps([
+        'hookrelay.endpoint.disabled',
+        'order.paid',
+      ]);
+      assert.match(both, /such as order\.paid,/);
+      assert.match(both, /POST \/v1\/events/);
+
+      const everything = await nextSteps([]);
+      assert.match(everything, /POST \/v1\/events/);
+    } finally {
+      instead = [];
+    }
+  });
+
   // A `td` with `display: flex` is no table cell any more, so its row's border
   // doesn't line up: the badges sit in a box inside the cell instead.
   it('keeps the cells of the events table as table cells', async () => {
